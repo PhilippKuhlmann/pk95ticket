@@ -3,6 +3,7 @@ package demo
 
 import (
 	"context"
+	_ "embed"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -18,6 +19,9 @@ const (
 	Login    = "demo"
 	Password = "pk95-demo-2026"
 )
+
+//go:embed fehler.png
+var screenshot []byte
 
 // Seed writes the sample data. All names and addresses are examples.
 func Seed(ctx context.Context, st *store.Store) error {
@@ -159,7 +163,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 		"Guten Morgen,\n\nseit heute früh kommen wir alle nicht mehr ins Praxisprogramm. Es kommt die Meldung \"Datenbank nicht erreichbar\". Das Wartezimmer ist voll!\n\nBitte dringend zurückrufen: 030 5550121\n\nPetra Klein\nPraxis Dr. Sommer", 40*time.Minute)
 	id(st.MailToTicket(ctx, &m, store.Ticket{CustomerID: praxis, Title: "Praxisprogramm: Datenbank nicht erreichbar, alle Arbeitsplätze betroffen", Status: "new", Priority: "urgent",
 		Contact: "Petra Klein", Phone: "030 5550121", Email: m.FromEmail, Source: "ai",
-		Description: "Kein Arbeitsplatz der Praxis kommt mehr in das Praxisprogramm.\n- Fehlermeldung: „Datenbank nicht erreichbar“\n- Seit heute früh\n- Wartezimmer ist voll, Rückruf dringend erbeten"}, []store.Position{{ServiceID: remote, Name: "Fernwartung", Unit: "hour", Note: "Datenbank des Praxisprogramms prüfen", Billable: true}}, nil, "Von der KI aus einer E-Mail angelegt"))
+		Description: "Kein Arbeitsplatz der Praxis kommt mehr in das Praxisprogramm.\n- Fehlermeldung im Screenshot: „Datenbank nicht erreichbar“, Server SRV-PRAXIS, Port 5432, Fehlercode DB-1042\n- Seit heute früh\n- Wartezimmer ist voll, Rückruf dringend erbeten"}, []store.Position{{ServiceID: remote, Name: "Fernwartung", Unit: "hour", Note: "Datenbank des Praxisprogramms prüfen", Billable: true}}, []store.Upload{inbox.Upload("Fehlermeldung.png", "image/png", screenshot)}, "Von der KI aus einer E-Mail angelegt"))
 	m = raw("Sven Neu <sven@neukunde.example>", "Frage Backup", "demo-2",
 		"Hallo,\n\nwir sind auf der Suche nach jemandem, der sich unsere Datensicherung ansieht. Haben Sie im Januar Zeit?\n\nGruß\nSven Neu", 3*time.Hour)
 	id(st.MailToTicket(ctx, &m, store.Ticket{Title: "Anfrage: Datensicherung prüfen lassen", Status: "new", Priority: "low", Contact: "Sven Neu", Email: m.FromEmail, Source: "ai",

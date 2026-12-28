@@ -94,3 +94,29 @@ func TestUpgradeKeepsStopwatch(t *testing.T) {
 		t.Errorf("technician: %+v", u)
 	}
 }
+
+func TestUpgradeFindsAttachments(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "pk95ticket.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(append([]string{}, migrations[:6]...), `PRAGMA user_version = 6;
+		INSERT INTO tickets (id, title, status, priority, source, created, updated) VALUES (1, 'x', 'new', 'normal', 'ai', 1, 1);
+		INSERT INTO events (id, ticket_id, kind, author, text, created) VALUES (1, 1, 'event', '', '', 100), (2, 1, 'mail', '', '', 100), (3, 1, 'note', '', '', 900);
+		INSERT INTO files (id, ticket_id, name, mime, size, path, created) VALUES (1, 1, 'Bild.png', 'image/png', 1, 'a', 100), (2, 1, 'Foto.jpg', 'image/jpeg', 1, 'b', 900);`) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d, err := st.Detail(context.Background(), 1)
+	if err != nil || d.Files[0].EventID != 2 || d.Files[1].EventID != 0 {
+		t.Errorf("a picture of a mail and one somebody uploaded: %+v, %v", d.Files, err)
+	}
+}

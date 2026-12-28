@@ -210,7 +210,7 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, services []
 					}
 				}
 			}
-			if err := s.insertFiles(ctx, tx, id, files); err != nil {
+			if err := s.insertFiles(ctx, tx, id, "mail", files); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, "UPDATE mails SET state = ?, ticket_id = ?, info = ?, follow_up = 1, next_try = 0 WHERE id = ?", MailTicket, id, info, m.ID)
@@ -261,9 +261,9 @@ func (s *Store) addSent(ctx context.Context, ticket int64, messageID, author, te
 		if _, err := tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ?", ticket); err != nil {
 			return err
 		}
-		if err := s.insertFiles(ctx, tx, ticket, files); err != nil {
+		if err := s.addEvent(ctx, tx, ticket, Event{Kind: "reply", Author: author, Text: text}); err != nil {
 			return err
 		}
-		return s.addEvent(ctx, tx, ticket, Event{Kind: "reply", Author: author, Text: text})
+		return s.insertFiles(ctx, tx, ticket, "reply", files)
 	})
 }

@@ -56,6 +56,7 @@ type Prompt struct {
 	System string
 	User   string
 	Schema any // the response_format, nil for plain text
+	Images []Image
 }
 
 // Usage is what a call used. Cached tokens are part of the input, reasoning is part of the output.
@@ -69,13 +70,18 @@ type Usage struct {
 func (c *Client) Chat(ctx context.Context, p Prompt) (string, Usage, error) {
 	body := map[string]any{
 		"model": c.Model, "max_tokens": 4000, "reasoning_effort": effort(c.Model),
-		"messages": []map[string]string{{"role": "system", "content": p.System}, {"role": "user", "content": p.User}},
+		"messages": p.messages(true),
 	}
 	if p.Schema != nil {
 		body["response_format"] = p.Schema
 	}
 	text, usage, err := c.chat(ctx, body)
 	var e *Error
+	if len(p.Images) > 0 && errors.As(err, &e) && refusesImages(e.Code) {
+		// the text alone is better than nothing
+		body["messages"] = p.messages(false)
+		text, usage, err = c.chat(ctx, body)
+	}
 	if errors.As(err, &e) && e.Code == http.StatusBadRequest {
 		// a model that cannot do a schema or the reasoning level still understands the instructions
 		delete(body, "response_format")
@@ -83,6 +89,10 @@ func (c *Client) Chat(ctx context.Context, p Prompt) (string, Usage, error) {
 		return c.chat(ctx, body)
 	}
 	return text, usage, err
+}
+
+func refusesImages(code int) bool {
+	return code == http.StatusBadRequest || code == http.StatusRequestEntityTooLarge || code == http.StatusUnsupportedMediaType || code == http.StatusUnprocessableEntity
 }
 
 func (c *Client) chat(ctx context.Context, body any) (string, Usage, error) {

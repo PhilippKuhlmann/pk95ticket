@@ -330,7 +330,7 @@ export async function detail(page, { params, title }) {
         ${field('Anhänge', input('files', '', { type: 'file', multiple: true }))}
         <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>`
       : html`<div class="tk-write" data-reply-form hidden><div class="pk-note pk-note--yellow"><div><b>Antworten ist noch nicht eingerichtet</b>${isAdmin() ? 'Dafür braucht PK95 Ticket den Server, über den es E-Mails verschickt.' : 'Ein Administrator kann es unter Einstellungen, Postfach einschalten.'}</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/mailbox">Einrichten</a>` : ''}</div></div>`}
-      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span>${work ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button>` : ''}</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
+      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}${attachments(t, e)}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span>${work ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button>` : ''}</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
@@ -385,6 +385,11 @@ export async function detail(page, { params, title }) {
     try { await api('POST', `/tickets/${t.id}/files`, body); toast('Hochgeladen.'); reload(); } catch (error) { oops(error); }
   });
 }
+/** What came or went with a mail: pictures as such, everything else by name. */
+export const attachments = (t, e) => {
+  const all = t.files.filter((f) => f.event_id === e.id), seen = all.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.mime)), rest = all.filter((f) => !seen.includes(f));
+  return html`${seen.length ? html`<div class="tk-pictures">${seen.map((f) => html`<a href="/api/files/${f.id}" target="_blank" rel="noopener"><img src="/api/files/${f.id}" alt="${f.name}" loading="lazy"></a>`)}</div>` : ''}${rest.length ? html`<div class="pk-actions tk-files">${rest.map((f) => html`<a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${c.fileSize(f.size)}</small>`)}</div>` : ''}`;
+};
 const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}`;
 
 /** The address in "Name <address>". */

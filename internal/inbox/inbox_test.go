@@ -1,9 +1,13 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -62,6 +66,7 @@ func (m *mailbox) deliver(t *testing.T, raw string) {
 type fakeAI struct {
 	*httptest.Server
 	status  int
+	blind   bool // refuses pictures
 	answer  string
 	ask     string // the answer to "are details missing?"
 	before  func()
@@ -82,6 +87,10 @@ func newAI(t *testing.T) *fakeAI {
 		f.asked, f.headers = append(f.asked, body), append(f.headers, r.Header)
 		if f.before != nil {
 			f.before()
+		}
+		if f.blind && strings.Contains(string(raw), "image_url") {
+			http.Error(w, "no images", 400)
+			return
 		}
 		if f.status != 200 {
 			http.Error(w, "error", f.status)
@@ -482,5 +491,65 @@ func TestParse(t *testing.T) {
 	}
 	if u := Upload("..", "image/png", []byte("x")); u.Name != "Anhang.png" {
 		t.Errorf("name %q", u.Name)
+	}
+}
+
+func picture(width, height int) string {
+	var b bytes.Buffer
+	_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, width, height)))
+	return base64.StdEncoding.EncodeToString(b.Bytes())
+}
+
+// As Apple Mail sends a screenshot: in the text, not as an attachment. It stands at its mail, and a
+// model that can sees it.
+func TestScreenshot(t *testing.T) {
+	x := newWorld(t)
+	set, err := x.st.Settings(x.ctx)
+	x.ok(err)
+	mail := func(id, head string) {
+		x.box.deliver(t, "From: erika@muster.example\nSubject: Fehler\nMessage-ID: <"+id+"@muster.example>\n"+head+"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nSiehe Bild "+id+"\n"+
+			"--b\nContent-Type: image/png; name=\"Bild.png\"\nContent-Disposition: inline; filename=\"Bild.png\"\nContent-Transfer-Encoding: base64\n\n"+picture(300, 200)+
+			"\n--b\nContent-Type: image/png; name=\"logo.png\"\nContent-Disposition: inline\nContent-Transfer-Encoding: base64\n\n"+picture(90, 30)+"\n--b--\n")
+		x.run()
+	}
+	images := func(call int) int {
+		raw, _ := json.Marshal(x.ai.asked[call]["messages"])
+		return strings.Count(string(raw), "data:image/png;base64,")
+	}
+	x.ai.answer = suggestion(nil)
+	mail("a", "")
+	if len(x.ai.asked) != 1 || images(0) != 0 {
+		t.Error("Bienenelfe reads no pictures, so it gets none")
+	}
+	d, err := x.st.Detail(x.ctx, x.tickets()[0].ID)
+	x.ok(err)
+	if len(d.Files) != 2 || d.Files[0].Name != "Bild.png" || d.Events[0].Kind != "mail" || d.Files[0].EventID != d.Events[0].ID {
+		t.Errorf("the picture belongs to its mail: %+v, %+v", d.Files, d.Events)
+	}
+
+	set.AIModel, set.SMTPOn = "zai-org/GLM-5.3-Flash", true
+	x.ok(x.st.SaveSettings(x.ctx, set))
+	mail("b", "")
+	if images(1) != 1 {
+		t.Errorf("the screenshot goes along, the logo does not: %d", images(1))
+	}
+	x.ai.ask = `{"ask": false, "missing": [], "text": ""}`
+	x.ok(x.w.FollowUp(x.ctx))
+	if last := len(x.ai.asked) - 1; last < 2 || images(last) != 1 {
+		t.Error("whoever looks for missing details has to see it too")
+	}
+
+	x.ai.blind = true
+	n := len(x.ai.asked)
+	mail("c", "")
+	if len(x.tickets()) != 3 || x.tickets()[0].Source != "ai" || len(x.ai.asked) != n+2 || images(n+1) != 0 {
+		t.Error("a refused picture must not cost the ticket")
+	}
+	x.ai.blind, set.AIImages = false, false
+	x.ok(x.st.SaveSettings(x.ctx, set))
+	n = len(x.ai.asked)
+	mail("d", "")
+	if images(n) != 0 {
+		t.Error("switched off means none leaves the house")
 	}
 }

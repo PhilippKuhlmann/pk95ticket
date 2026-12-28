@@ -124,7 +124,7 @@ func (s *Server) replyDraft(r *request) (any, error) {
 	}
 	q := assist.Conversation(set, d)
 	q.Author, q.Notes = r.user.Name, in.Notes
-	text, err := s.AI.Reply(r.Context(), r.user.ID, d.ID, q)
+	text, err := s.AI.Reply(r.Context(), r.user.ID, d, q)
 	var failed *ai.Error
 	switch {
 	case errors.Is(err, assist.ErrOff):

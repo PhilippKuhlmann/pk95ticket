@@ -1,6 +1,6 @@
 // Dispatch: checking what comes in, assigning people, appointments with customers.
 import * as c from './core.js';
-import { go, reload, ticketTable } from './tickets.js';
+import { go, reload, ticketTable, attachments } from './tickets.js';
 const { html, icon, api, state, can, field, input, area, select, check, dialog, toast, oops, day } = c;
 
 const people = (users, value) => users.filter((u) => u.active || u.id === value).map((u) => [u.id, u.name, u.role_names.join(', ')]);
@@ -35,7 +35,7 @@ async function checkIncoming(id) {
     title: `${t.number} prüfen`, wide: true, button: 'Annehmen',
     body: html`${field('Titel', input('title', t.title, { required: true, maxlength: 200 }), { required: true, wide: true })}
       ${field('Beschreibung', area('description', t.description, { rows: 4 }), { wide: true })}
-      ${mail ? html`<details class="pk-more pk-form__wide"><summary>${icon('chevron-down')}Original der E-Mail</summary><div class="tk-text">${mail.author}\n\n${mail.text}</div></details>` : ''}
+      ${mail ? html`<details class="pk-more pk-form__wide"><summary>${icon('chevron-down')}Original der E-Mail</summary><div class="tk-text">${mail.author}\n\n${mail.text}</div></details>${attachments(t, mail)}` : ''}
       ${field('Kunde', select('customer_id', [['0', 'Noch nicht zugeordnet'], ...customers.filter((x) => !x.archived || x.id === t.customer_id).map((x) => [x.id, x.name, x.number])], t.customer_id))}
       ${field('Priorität', select('priority', c.priorities, t.priority))}
       ${field('Zuständig', select('assignee_id', [['0', 'Noch niemand'], ...people(users, t.assignee_id)], t.assignee_id))}${field('Fällig am', input('due', t.due, { type: 'date' }))}

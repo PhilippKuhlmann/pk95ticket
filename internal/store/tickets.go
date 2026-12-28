@@ -527,6 +527,7 @@ func (s *Store) DeleteTicketMaterial(ctx context.Context, m TicketMaterial) erro
 type File struct {
 	ID       int64  `json:"id"`
 	TicketID int64  `json:"ticket_id"`
+	EventID  int64  `json:"event_id"` // the mail it came or went with, 0 = uploaded
 	Name     string `json:"name"`
 	Mime     string `json:"mime"`
 	Size     int64  `json:"size"`
@@ -534,10 +535,10 @@ type File struct {
 	Created  int64  `json:"created"`
 }
 
-const fileSelect = "SELECT id, ticket_id, name, mime, size, path, created FROM files "
+const fileSelect = "SELECT id, ticket_id, COALESCE(event_id,0), name, mime, size, path, created FROM files "
 
 func scanFile(row func(...any) error, f *File) error {
-	return row(&f.ID, &f.TicketID, &f.Name, &f.Mime, &f.Size, &f.Path, &f.Created)
+	return row(&f.ID, &f.TicketID, &f.EventID, &f.Name, &f.Mime, &f.Size, &f.Path, &f.Created)
 }
 
 // Upload is a file on its way into a ticket.
@@ -577,10 +578,12 @@ func pathsOf(files []File) (out []string) {
 	return out
 }
 
-func (s *Store) insertFiles(ctx context.Context, q querier, ticket int64, files []File) error {
+// insertFiles attaches files. kind names the entry of the history they belong to, the latest of that
+// kind; "" is none.
+func (s *Store) insertFiles(ctx context.Context, q querier, ticket int64, kind string, files []File) error {
 	for _, f := range files {
-		if _, err := q.ExecContext(ctx, "INSERT INTO files (ticket_id, name, mime, size, path, created) VALUES (?,?,?,?,?,?)",
-			ticket, f.Name, f.Mime, f.Size, f.Path, s.now().Unix()); err != nil {
+		if _, err := q.ExecContext(ctx, "INSERT INTO files (ticket_id, event_id, name, mime, size, path, created) VALUES (?,(SELECT MAX(id) FROM events WHERE ticket_id = ? AND kind = ?),?,?,?,?,?)",
+			ticket, ticket, kind, f.Name, f.Mime, f.Size, f.Path, s.now().Unix()); err != nil {
 			return err
 		}
 	}
@@ -595,7 +598,7 @@ func (s *Store) AddFiles(ctx context.Context, ticket int64, uploads []Upload) er
 			if err := changed(tx.ExecContext(ctx, "UPDATE tickets SET updated = ? WHERE id = ?", s.now().Unix(), ticket)); err != nil {
 				return err
 			}
-			return s.insertFiles(ctx, tx, ticket, files)
+			return s.insertFiles(ctx, tx, ticket, "", files)
 		})
 	}
 	if err != nil {

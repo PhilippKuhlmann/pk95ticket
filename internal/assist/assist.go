@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -26,11 +27,11 @@ type Task struct {
 
 // Tasks are all uses that can be switched on and off.
 var Tasks = []Task{
-	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff und Text, dazu die Namen deiner Leistungen.",
+	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff, Text und Bilder, dazu die Namen deiner Leistungen.",
 		"Drucker sind bei uns immer Priorität Normal.\nSchreib den Namen des Programms an den Anfang des Titels."},
 	{store.AIAsk, "Rückfragen vorschlagen", "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf.",
 		"Frag bei Störungen immer nach der TeamViewer-ID.\nHöchstens drei Fragen."},
-	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden und deine Stichworte, keine internen Notizen.",
+	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Bilder seiner letzten E-Mail und deine Stichworte, keine internen Notizen.",
 		"Schreib kurz, höchstens fünf Sätze.\nBiete bei Störungen einen Rückruf an."},
 	{store.AIPolish, "Tätigkeit ausformulieren", "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
 		"Nenne immer den Namen des Programms.\nHöchstens ein Satz."},
@@ -77,6 +78,9 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	model := set.AIModel
 	if m := set.AITasks[job.Task].Model; m != "" {
 		model = m
+	}
+	if !set.AIImages || !ai.Sees(model) {
+		p.Images = nil
 	}
 	start := time.Now()
 	client := &ai.Client{URL: set.AIURL, Token: token, Model: model}
@@ -138,8 +142,8 @@ func (s *Service) ticket(ctx context.Context, set store.Settings, token string, 
 }
 
 // Reply drafts an answer to the customer. It is only ever a draft: a person sends it.
-func (s *Service) Reply(ctx context.Context, user, ticket int64, r ai.Reply) (text string, err error) {
-	job := Job{Task: store.AIReply, UserID: user, TicketID: ticket}
+func (s *Service) Reply(ctx context.Context, user int64, d *store.Detail, r ai.Reply) (text string, err error) {
+	job := Job{Task: store.AIReply, UserID: user, TicketID: d.ID}
 	if s.Demo {
 		return s.demoReply(ctx, job, r)
 	}
@@ -147,6 +151,7 @@ func (s *Service) Reply(ctx context.Context, user, ticket int64, r ai.Reply) (te
 	if err != nil {
 		return "", err
 	}
+	r.Images = s.pictures(d)
 	err = s.run(ctx, set, token, job, ai.ReplyPrompt(r), func(answer string) (err error) {
 		text, err = ai.ParseReply(answer, r.Signed)
 		return err
@@ -166,6 +171,29 @@ func Conversation(set store.Settings, d *store.Detail) ai.Reply {
 	return r
 }
 
+// pictures are those of the latest mail of a ticket.
+func (s *Service) pictures(d *store.Detail) []ai.Image {
+	var files [][]byte
+	for _, e := range d.Events { // newest first
+		if e.Kind != "mail" {
+			continue
+		}
+		for _, f := range d.Files {
+			if f.EventID != e.ID || !strings.HasPrefix(f.Mime, "image/") {
+				continue
+			}
+			data, err := os.ReadFile(s.Store.FilePath(f.Path))
+			if err != nil {
+				slog.Error("assist: attachment is missing", "file", f.ID, "error", err)
+				continue
+			}
+			files = append(files, data)
+		}
+		break
+	}
+	return ai.Pictures(files)
+}
+
 // Asks reports whether tickets are checked for missing details: a question nobody can send is not
 // worth its tokens.
 func Asks(set store.Settings) bool { return On(set, store.AIAsk) && set.SMTPOn }
@@ -182,6 +210,7 @@ func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (*store.Sugges
 	}
 	var out *store.Suggestion
 	q := Conversation(set, d)
+	q.Images = s.pictures(d)
 	err = s.run(ctx, set, token, Job{Task: store.AIAsk, TicketID: f.TicketID, MailID: f.MailID}, ai.AskPrompt(q), func(answer string) error {
 		missing, text, err := ai.ParseAsk(answer, q.Signed)
 		if err == nil && text != "" {

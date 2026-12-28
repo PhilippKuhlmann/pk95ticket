@@ -23,6 +23,7 @@ type Mail struct {
 	Text     string
 	Received time.Time
 	Services []string // the names of the catalog the model may choose from, may be empty
+	Images   []Image
 }
 
 // Suggestion is the checked answer of the model.
@@ -85,7 +86,7 @@ func TicketPrompt(m Mail) Prompt {
 			text += fmt.Sprintf("\n%d. %s", i+1, name)
 		}
 	}
-	return Prompt{System: ticketSystem, Schema: ticketSchema, User: text}
+	return Prompt{System: ticketSystem, Schema: ticketSchema, User: text, Images: m.Images}
 }
 
 // ParseTicket reads the answer to TicketPrompt, also with a code fence or words around the JSON.
@@ -143,6 +144,7 @@ type Reply struct {
 	Thread      []Message // oldest first
 	Notes       string    // what the author wants to say, may be empty
 	Signed      bool      // the system adds a signature with a greeting
+	Images      []Image   // of the latest mail
 }
 
 // Message is a mail of the conversation with the customer.
@@ -194,7 +196,7 @@ func ReplyPrompt(r Reply) Prompt {
 	if notes == "" {
 		notes = "(keine)"
 	}
-	return Prompt{System: replySystem + r.closing(), User: r.conversation() + "\nTechniker: " + r.Author + "\nStichworte des Technikers:\n" + cut(notes, 6000)}
+	return Prompt{System: replySystem + r.closing(), User: r.conversation() + "\nTechniker: " + r.Author + "\nStichworte des Technikers:\n" + cut(notes, 6000), Images: r.Images}
 }
 
 const askSystem = `Du hilfst dem Techniker eines IT-Dienstleisters. Ein Kunde hat geschrieben. Prüfe, ob der Techniker mit den Angaben anfangen kann oder ob er erst nachfragen muss.
@@ -225,7 +227,7 @@ var askSchema = map[string]any{
 
 // AskPrompt asks whether details are missing, and for the mail that asks the customer for them.
 func AskPrompt(r Reply) Prompt {
-	return Prompt{System: askSystem + r.closing(), Schema: askSchema, User: r.conversation()}
+	return Prompt{System: askSystem + r.closing(), Schema: askSchema, User: r.conversation(), Images: r.Images}
 }
 
 // ParseAsk reads the answer to AskPrompt; an empty text means there is nothing to ask.

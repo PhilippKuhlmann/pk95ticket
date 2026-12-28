@@ -254,6 +254,11 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 	var services []store.Position
 	if assist.On(set, store.AIMail) {
 		q := ai.Mail{From: m.FromName, Subject: m.Subject, Text: m.Text, Received: time.Unix(m.Received, 0)}
+		var data [][]byte
+		for _, f := range files {
+			data = append(data, f.Data)
+		}
+		q.Images = ai.Pictures(data)
 		var catalog []store.Service // only those by time: a call-out that never happened must not be handed over
 		if set.AIServices {
 			all, err := w.Store.Services(ctx)

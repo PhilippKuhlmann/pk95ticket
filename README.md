@@ -173,8 +173,9 @@ Tokens, die Hetzner meldet, und den Preisen in den Einstellungen. Die Preise ruf
 Hetzner fällt etwas höher aus, weil dort jeder Posten auf volle Cent aufgerundet wird und die Mehrwertsteuer dazukommt.
 Fragen und Antworten stehen nicht im Protokoll.
 
-An die KI gehen bei einer E-Mail Absendername, Betreff, Text und die Namen deiner Leistungen, bei Entwurf und Rückfrage Titel, Beschreibung, der
-Schriftwechsel und deine Stichworte. Nie dorthin gehen Anhänge, interne Notizen, Zeiten oder die Kundenliste. Hetzner verarbeitet laut
+An die KI gehen bei einer E-Mail Absendername, Betreff, Text, Bilder und die Namen deiner Leistungen, bei Entwurf und Rückfrage Titel, Beschreibung, der
+Schriftwechsel, die Bilder der letzten E-Mail und deine Stichworte. Bilder liest nur ein Modell, das sie versteht (bei Hetzner GLM 5.3
+Flash und Qwen4 35B); abschalten: **Einstellungen → KI → Bilder aus E-Mails mitlesen**. Nie dorthin gehen andere Anhänge, interne Notizen, Zeiten oder die Kundenliste. Hetzner verarbeitet laut
 [eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und
 speichert Anfragen und Antworten nicht. Den Vertrag zur Auftragsverarbeitung schließt du im Hetzner-Konto ab.
 

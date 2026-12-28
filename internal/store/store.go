@@ -185,6 +185,11 @@ CREATE INDEX watch_spans_watch ON watch_spans(watch_id);
 INSERT INTO watches (id, user_id, ticket_id, position_id) SELECT user_id, user_id, ticket_id, position_id FROM timers;
 INSERT INTO watch_spans (watch_id, start) SELECT user_id, started FROM timers;
 DROP TABLE timers;
+`, `
+ALTER TABLE files ADD COLUMN event_id INTEGER REFERENCES events(id) ON DELETE SET NULL;
+CREATE INDEX files_event ON files(event_id);
+UPDATE files SET event_id = (SELECT MAX(e.id) FROM events e WHERE e.ticket_id = files.ticket_id AND e.kind IN ('mail', 'reply')
+  AND e.created BETWEEN files.created - 1 AND files.created + 1);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -361,6 +366,7 @@ type Settings struct {
 	AIModel    string            `json:"ai_model"`
 	AIFilter   bool              `json:"ai_filter"`   // the AI may sort out advertising
 	AIServices bool              `json:"ai_services"` // the AI adds fitting services to a new ticket
+	AIImages   bool              `json:"ai_images"`   // the AI sees screenshots and photos of a mail, if the model can
 	AIInfo     string            `json:"ai_info"`     // what the AI should know for every use, may be empty
 	AITasks    map[string]AITask `json:"ai_tasks"`    // what the AI is used for
 	AIPrices   map[string]Price  `json:"ai_prices"`   // by model
@@ -403,7 +409,7 @@ func hetznerPrices() map[string]Price {
 func DefaultSettings() Settings {
 	return Settings{Interval: 15, Grouping: "entry",
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
-		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true,
+		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true,
 		SMTPPort: 465, SMTPSecurity: "tls",
 		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}},
 		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
