@@ -1,0 +1,322 @@
+// Package store keeps everything in one SQLite database. The files of tickets and the raw mails
+// lie beside it (files/, mails/).
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite" // the database driver
+
+	"pk95ticket/internal/secret"
+)
+
+// ErrNotFound: no such row.
+var ErrNotFound = errors.New("not found")
+
+// ErrLocked: the ticket is billed and no longer changes.
+var ErrLocked = errors.New("ticket is billed")
+
+// ErrInUse: the row is still needed by others.
+var ErrInUse = errors.New("still in use")
+
+// Store is the database. It has a single connection: inside tx only the given *sql.Tx may be used.
+type Store struct {
+	db  *sql.DB
+	dir string
+	box *secret.Box
+	now func() time.Time
+}
+
+// The migrations; the number of those already run is the database's user_version. Only append.
+var migrations = []string{`
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY, login TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, password TEXT NOT NULL,
+  role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
+CREATE TABLE sessions (
+  token BLOB PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created INTEGER NOT NULL, seen INTEGER NOT NULL, remember INTEGER NOT NULL);
+CREATE TABLE customers (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, number TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', street TEXT NOT NULL DEFAULT '',
+  zip TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', mail_match TEXT NOT NULL DEFAULT '',
+  interval INTEGER NOT NULL DEFAULT 0, grouping TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE services (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, unit TEXT NOT NULL, price INTEGER NOT NULL,
+  interval INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE materials (
+  id INTEGER PRIMARY KEY, number TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, unit TEXT NOT NULL DEFAULT 'Stk.',
+  price INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX materials_number ON materials(number) WHERE number <> '';
+CREATE TABLE tickets (
+  id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, priority TEXT NOT NULL,
+  assignee_id INTEGER REFERENCES users(id), contact TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '', due TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, created INTEGER NOT NULL,
+  updated INTEGER NOT NULL, done INTEGER, billed INTEGER, bill TEXT);
+CREATE INDEX tickets_status ON tickets(status);
+CREATE INDEX tickets_customer ON tickets(customer_id);
+CREATE TABLE positions (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  service_id INTEGER REFERENCES services(id), name TEXT NOT NULL, unit TEXT NOT NULL, price INTEGER NOT NULL,
+  interval INTEGER NOT NULL DEFAULT 0, quantity INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+  billable INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX positions_ticket ON positions(ticket_id);
+CREATE TABLE times (
+  id INTEGER PRIMARY KEY, position_id INTEGER NOT NULL REFERENCES positions(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL, start TEXT NOT NULL, minutes INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '', billable INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX times_position ON times(position_id);
+CREATE INDEX times_day ON times(day);
+CREATE TABLE ticket_materials (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  material_id INTEGER REFERENCES materials(id), number TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,
+  unit TEXT NOT NULL, price INTEGER NOT NULL, quantity INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '',
+  billable INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX ticket_materials_ticket ON ticket_materials(ticket_id);
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX events_ticket ON events(ticket_id);
+CREATE TABLE files (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, path TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX files_ticket ON files(ticket_id);
+CREATE TABLE reports (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  signer TEXT NOT NULL, signature BLOB NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX reports_ticket ON reports(ticket_id);
+CREATE TABLE mails (
+  id INTEGER PRIMARY KEY, message_id TEXT NOT NULL UNIQUE, refs TEXT NOT NULL DEFAULT '[]',
+  from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '', received INTEGER NOT NULL, path TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+  ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL, info TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0, next_try INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX mails_state ON mails(state, next_try);
+`}
+
+// Open opens the database in dir and brings it up to date.
+func Open(dir string) (*Store, error) {
+	for _, sub := range []string{"files", "mails"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	box, err := secret.Open(filepath.Join(dir, "secret.key"))
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "pk95ticket.db")+
+		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db, dir: dir, box: box, now: time.Now}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	_ = os.Chmod(filepath.Join(dir, "pk95ticket.db"), 0o600)
+	return s, nil
+}
+
+func (s *Store) migrate() error {
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("the database is from a newer version (%d)", version)
+	}
+	for ; version < len(migrations); version++ {
+		err := s.tx(context.Background(), func(tx *sql.Tx) error {
+			if _, err := tx.Exec(migrations[version]); err != nil {
+				return err
+			}
+			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", version+1))
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("migration %d: %w", version+1, err)
+		}
+	}
+	return nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) tx(ctx context.Context, f func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := f(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// querier is the database or a transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// list reads all rows; it never leaves one open, so the next query gets the connection.
+func list[T any](ctx context.Context, q querier, scan func(row func(...any) error, v *T) error, query string, args ...any) ([]T, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		var v T
+		if err := scan(rows.Scan, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func one[T any](ctx context.Context, q querier, scan func(row func(...any) error, v *T) error, query string, args ...any) (*T, error) {
+	var v T
+	err := scan(q.QueryRowContext(ctx, query, args...).Scan, &v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+// changed turns "no row was touched" into ErrNotFound.
+func changed(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func inserted(res sql.Result, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// null stores 0 as NULL: "nobody", "no customer".
+func null(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+// Settings are what the administrator sets under "Einstellungen". Secrets are kept apart.
+type Settings struct {
+	Company        string `json:"company"`
+	CompanyAddress string `json:"company_address"`
+	CompanyContact string `json:"company_contact"`
+
+	Interval        int    `json:"interval"`
+	Grouping        string `json:"grouping"`
+	VAT             int    `json:"vat"` // hundredths of a percent
+	PricesOnReports bool   `json:"prices_on_reports"`
+
+	MailOn       bool   `json:"mail_on"`
+	MailHost     string `json:"mail_host"`
+	MailPort     int    `json:"mail_port"`
+	MailSecurity string `json:"mail_security"` // tls or starttls; none only to this machine
+	MailUser     string `json:"mail_user"`
+	MailFolder   string `json:"mail_folder"`
+	MailMinutes  int    `json:"mail_minutes"`
+	MailMarkSeen bool   `json:"mail_mark_seen"`
+
+	AIOn     bool   `json:"ai_on"`
+	AIURL    string `json:"ai_url"`
+	AIModel  string `json:"ai_model"`
+	AIFilter bool   `json:"ai_filter"` // the AI may sort out advertising
+}
+
+// DefaultSettings are the settings of a new installation.
+func DefaultSettings() Settings {
+	return Settings{Interval: 15, Grouping: "entry", VAT: 1900,
+		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
+		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true}
+}
+
+// Settings reads the settings.
+func (s *Store) Settings(ctx context.Context) (Settings, error) {
+	set := DefaultSettings()
+	_, err := s.value(ctx, "settings", &set)
+	return set, err
+}
+
+// SaveSettings stores the settings.
+func (s *Store) SaveSettings(ctx context.Context, set Settings) error {
+	return s.setValue(ctx, s.db, "settings", set)
+}
+
+func (s *Store) value(ctx context.Context, key string, v any) (bool, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(raw), v)
+}
+
+func (s *Store) setValue(ctx context.Context, q querier, key string, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, string(raw))
+	return err
+}
+
+// Names of the secrets.
+const (
+	MailPassword = "secret.mail_password"
+	AIToken      = "secret.ai_token"
+)
+
+// Secret returns a stored secret, "" if there is none.
+func (s *Store) Secret(ctx context.Context, name string) (string, error) {
+	var sealed string
+	ok, err := s.value(ctx, name, &sealed)
+	if err != nil || !ok || sealed == "" {
+		return "", err
+	}
+	return s.box.Unseal(name, sealed)
+}
+
+// SetSecret stores a secret encrypted; "" removes it.
+func (s *Store) SetSecret(ctx context.Context, name, value string) error {
+	if value == "" {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", name)
+		return err
+	}
+	return s.setValue(ctx, s.db, name, s.box.Seal(name, value))
+}

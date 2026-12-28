@@ -1,0 +1,19 @@
+# docker compose up -d --build
+# docker compose logs pk95ticket   # der Code für die Einrichtung
+services:
+  pk95ticket:
+    build: .
+    container_name: pk95ticket
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8097:8097" # davor gehört ein Reverse-Proxy mit HTTPS
+    volumes:
+      - pk95ticket-data:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: Europe/Berlin
+      # PK95_TRUSTED_PROXIES: 172.16.0.0/12   # Adresse oder Netz des Reverse-Proxys
+
+volumes:
+  pk95ticket-data:

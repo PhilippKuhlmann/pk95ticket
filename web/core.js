@@ -1,0 +1,166 @@
+// What all pages share: safe HTML, formats, the API, forms and dialogs.
+
+class Safe { constructor(text) { this.text = text; } toString() { return this.text; } }
+const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const part = (v) => v instanceof Safe ? v.text : Array.isArray(v) ? v.map(part).join('') : v === null || v === undefined ? '' : String(v).replace(/[&<>"']/g, (c) => escapes[c]);
+/** html`…` escapes every value that is not html`…` itself. */
+export const html = (strings, ...values) => new Safe(strings.reduce((all, s, i) => all + part(values[i - 1]) + s));
+
+// Symbols the design package does not have, in its style.
+const own = {
+  mail: 'M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75',
+  euro: 'M14.25 7.756a4.5 4.5 0 100 8.488M7.5 10.5h5.25m-5.25 3h5.25M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
+  briefcase: 'M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 00.75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 00-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0112 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 01-.673-.38m0 0A2.18 2.18 0 013 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 013.413-.387m7.5 0V5.25A2.25 2.25 0 0013.5 3h-3a2.25 2.25 0 00-2.25 2.25v.894m7.5 0a48.667 48.667 0 00-7.5 0',
+};
+export const icon = (name) => own[name]
+  ? html`<svg class="pk-icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${own[name]}"/></svg>`
+  : html`<svg class="pk-icon" aria-hidden="true"><use href="/ui/icons.svg#${name}"/></svg>`;
+
+// --- formats ---
+
+const euros = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+export const euro = (cents) => euros.format(cents / 100);
+export const amount = (thousandths) => (thousandths / 1000).toLocaleString('de-DE', { maximumFractionDigits: 3 });
+export const plainAmount = (thousandths) => (thousandths / 1000).toLocaleString('de-DE', { maximumFractionDigits: 3, useGrouping: false });
+/** Minutes as "1:20 Std." */
+export const hours = (minutes) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')} Std.`;
+export const plainPrice = (cents) => (cents / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, useGrouping: false });
+const two = (n) => String(n).padStart(2, '0');
+export const isoDay = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+export const day = (iso) => iso ? iso.split('-').reverse().join('.') : '';
+export const weekday = (iso) => new Date(iso + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long' });
+export function when(unix) {
+  const d = new Date(unix * 1000), clock = `${two(d.getHours())}:${two(d.getMinutes())}`, today = new Date(), before = new Date();
+  before.setDate(before.getDate() - 1);
+  return `${isoDay(d) === isoDay(today) ? 'Heute' : isoDay(d) === isoDay(before) ? 'Gestern' : day(isoDay(d))}, ${clock}`;
+}
+export function endOf(start, minutes) {
+  const [h, m] = start.split(':').map(Number), end = (h * 60 + m + minutes) % 1440;
+  return `${two(Math.floor(end / 60))}:${two(end % 60)}`;
+}
+export const fileSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KiB` : `${(n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MiB`;
+
+export const intervals = [[1, 'Minutengenau'], [5, '5 Minuten'], [10, '10 Minuten'], [15, '15 Minuten'], [30, '30 Minuten'], [60, 'Volle Stunde']];
+export const groupings = [['entry', 'Jede Zeit einzeln'], ['day', 'Je Leistung und Tag'], ['service', 'Je Leistung im Ticket'], ['ticket', 'Gleiche Leistungen im ganzen Ticket']];
+export const statuses = [['new', 'Neu'], ['open', 'In Arbeit'], ['waiting', 'Wartet'], ['done', 'Erledigt']];
+export const priorities = [['low', 'Niedrig'], ['normal', 'Normal'], ['high', 'Hoch'], ['urgent', 'Dringend']];
+export const nameIn = (list, value) => (list.find(([v]) => v === value) || ['', ''])[1];
+export const statusBadge = (t) => t.billed ? html`<span class="pk-badge">Abgerechnet</span>`
+  : html`<span class="pk-badge ${{ new: 'pk-badge--blue', open: 'pk-badge--yellow', done: 'pk-badge--green' }[t.status] || ''}">${nameIn(statuses, t.status)}</span>`;
+export const priorityBadge = (t) => t.priority === 'urgent' ? html`<span class="pk-badge pk-badge--red">Dringend</span>` : t.priority === 'high' ? html`<span class="pk-badge pk-badge--yellow">Hoch</span>` : '';
+
+// --- API ---
+
+export class Problem extends Error {
+  constructor(text, fields = {}, status = 0) { super(text); this.fields = fields; this.status = status; }
+}
+export const state = { user: null, settings: {}, version: '', demo: false };
+export const isAdmin = () => state.user?.role === 'admin';
+
+export async function api(method, path, body) {
+  let res;
+  const form = body instanceof FormData;
+  try {
+    res = await fetch('/api' + path, {
+      method, headers: { 'X-PK95': '1', ...(body && !form ? { 'Content-Type': 'application/json' } : {}) },
+      body: form ? body : body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    window.pk95ui?.checkConnection();
+    throw new Problem('PK95 Ticket ist nicht erreichbar. Deine Eingaben sind noch da.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.user) {
+    // signed out in the meantime; the dialog with its input stays until the page is loaded anew
+    throw new Problem('Du bist nicht mehr angemeldet. Lade die Seite neu, um dich anzumelden.', {}, 401);
+  }
+  if (!res.ok) throw new Problem(data.error || `Der Server antwortet mit Fehler ${res.status}.`, data.fields, res.status);
+  return data;
+}
+export const toast = (text) => window.pk95ui.toast('success', text);
+export const oops = (error) => { if (!(error instanceof Problem)) console.error(error); window.pk95ui.toast('error', error instanceof Problem ? error.message : 'Da ist etwas schiefgegangen.'); };
+
+// --- forms ---
+
+let fieldCount = 0;
+/** A labelled control. control is a function that gets the id. */
+export function field(label, control, { required, help, wide } = {}) {
+  const id = `f${++fieldCount}`;
+  return html`<div class="pk-field ${wide ? 'pk-form__wide' : ''}"><label class="pk-label ${required ? 'pk-label--required' : ''}" for="${id}">${label}</label>${control(id)}${help ? html`<span class="pk-help">${help}</span>` : ''}</div>`;
+}
+const attributes = (attrs) => Object.entries(attrs).filter(([, v]) => v !== false && v !== undefined && v !== null)
+  .map(([k, v]) => v === true ? html` ${k}` : html` ${k}="${v}"`);
+export const input = (name, value = '', attrs = {}) => (id) => html`<input class="pk-input" id="${id}" name="${name}" value="${value}"${attributes(attrs)}>`;
+export const area = (name, value = '', attrs = {}) => (id) => html`<textarea class="pk-input" id="${id}" name="${name}"${attributes(attrs)}>
+${value}</textarea>`;
+export const options = (list, value) => list.map(([v, label, hint]) => html`<option value="${v}"${String(v) === String(value ?? '') ? html` selected` : ''}${hint ? html` data-hint="${hint}"` : ''}>${label}</option>`);
+export const select = (name, list, value, attrs = {}) => (id) => html`<select class="pk-input" id="${id}" name="${name}"${attributes(attrs)}>${options(list, value)}</select>`;
+export const check = (name, label, on, help) => html`<label class="pk-check pk-form__wide"><input type="checkbox" name="${name}"${on ? html` checked` : ''}><span>${label}${help ? html`<small>${help}</small>` : ''}</span></label>`;
+
+/** All values of a form: checkboxes as true or false, everything else as text. */
+export function values(form) {
+  const out = {};
+  for (const el of form.elements) if (el.name && !el.disabled) out[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  return out;
+}
+/** "1.234,50" as 123450 with digits 2; throws a Problem for the field. */
+export function decimal(text, digits, name) {
+  let s = String(text).replace(/[\s€]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d*)?$/.test(s) || (s.split('.')[1] || '').length > digits) throw new Problem('Bitte prüfe die Eingaben.', { [name]: `Bitte eine Zahl mit höchstens ${digits} Nachkommastellen eingeben.` });
+  return Math.round(Number(s) * 10 ** digits);
+}
+
+// An error from the server goes away as soon as its field changes, before the package looks at it.
+for (const name of ['input', 'change']) window.addEventListener(name, (e) => e.target.setCustomValidity?.(''), true);
+
+/** Shows a Problem at its fields, the rest as a note on top. */
+export function showProblem(form, error) {
+  form.querySelector('[data-note]')?.remove();
+  let shown = false;
+  for (const [name, text] of Object.entries(error.fields || {})) {
+    const el = form.elements[name];
+    if (!el || !el.willValidate) continue;
+    el.setCustomValidity(text);
+    el.checkValidity();
+    shown = true;
+  }
+  if (shown) return;
+  if (!(error instanceof Problem)) console.error(error);
+  const text = Object.values(error.fields || {})[0] || (error instanceof Problem ? error.message : 'Da ist etwas schiefgegangen.');
+  const top = form.querySelector('.pk-dialog__body') || form;
+  top.insertAdjacentHTML('afterbegin', html`<div class="pk-note pk-note--red pk-form__wide" role="alert" data-note><div>${text}</div></div>`);
+  top.firstElementChild.scrollIntoView({ block: 'nearest' });
+}
+
+/** Runs save on submit, with the button locked meanwhile. */
+export function onSubmit(form, save) {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = e.submitter || form.querySelector('[type=submit]');
+    if (button.disabled) return;
+    button.disabled = true;
+    try { form.querySelector('[data-note]')?.remove(); await save(values(form), button); } catch (error) { showProblem(form, error); } finally { button.disabled = false; }
+  });
+}
+
+/** Opens a form dialog. save(values) throws a Problem to keep it open. Resolves to what save returns. */
+export function dialog({ title, body, button = 'Speichern', wide, save, ready }) {
+  return new Promise((resolve) => {
+    const el = document.createElement('dialog');
+    el.className = 'pk-dialog' + (wide ? ' pk-dialog--wide' : '');
+    el.setAttribute('aria-label', title);
+    el.innerHTML = html`<div class="pk-dialog__head"><h2 class="pk-dialog__title">${title}</h2><button type="button" class="pk-iconbtn" data-pk-close aria-label="Schließen">${icon('x')}</button></div>
+      <form><div class="pk-dialog__body"><div class="pk-form">${body}</div></div>
+      <div class="pk-dialog__foot"><button type="button" class="pk-btn pk-btn--plain" data-pk-close>${save ? 'Abbrechen' : 'Schließen'}</button>${save ? html`<button type="submit" class="pk-btn">${button}</button>` : ''}</div></form>`;
+    let result;
+    el.addEventListener('close', () => { el.remove(); resolve(result); });
+    if (save) onSubmit(el.querySelector('form'), async (v) => { result = await save(v, el) ?? true; el.close(); });
+    document.body.append(el);
+    el.showModal();
+    ready?.(el);
+  });
+}
+
+export const empty = (name, title, text, action = '') => html`<div class="pk-pad"><div class="pk-empty">${icon(name)}<div><b>${title}</b><p>${text}</p></div>${action}</div></div>`;
+export const later = (run, wait = 250) => { let timer; return (...args) => { clearTimeout(timer); timer = setTimeout(() => run(...args), wait); }; };

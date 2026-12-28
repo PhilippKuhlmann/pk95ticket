@@ -1,0 +1,82 @@
+/* Only what the PK95 Design package has no block for. Colors come from its tokens. */
+
+.tk-ticket { display: grid; gap: var(--pk-space-3); align-items: start; }
+.tk-ticket > * { min-width: 0; }
+@media (min-width: 1100px) {
+  .tk-ticket { grid-template-columns: minmax(0, 1fr) 360px; }
+}
+.tk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tk-text + .tk-text { margin-top: var(--pk-space-3); }
+
+/* A service with its times */
+.tk-service { padding: 14px 16px; border-top: 1px solid var(--pk-line-soft); }
+.tk-service:first-of-type { border-top: 0; }
+.tk-service__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.tk-service__head b { font-weight: 600; }
+.tk-service__head small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-service__head > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.tk-service__head > .pk-actions { flex: none; flex-wrap: nowrap; gap: 2px; }
+.tk-times { margin: 8px 0 0; padding: 0; list-style: none; }
+.tk-times li { display: grid; grid-template-columns: 150px 70px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 4px 0; border-top: 1px dashed var(--pk-line-soft); }
+.tk-times small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-times .pk-actions { flex-wrap: nowrap; gap: 0; }
+.tk-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 700px) {
+  .tk-times li { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .tk-times li > :nth-child(3) { grid-row: 2; grid-column: 1 / -1; }
+}
+
+/* Date, from and to: on a phone the date stands above the two times */
+.tk-when { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--pk-space-3); }
+@media (max-width: 700px) {
+  .tk-when { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tk-when > :first-child { grid-column: 1 / -1; }
+}
+
+/* The sum of a bill */
+.tk-sum { width: 100%; border-collapse: collapse; }
+.tk-sum td { padding: 6px 0; border-top: 1px solid var(--pk-line-soft); vertical-align: top; }
+.tk-sum tr:first-child td { border-top: 0; }
+.tk-sum td:last-child { padding-left: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tk-sum small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-sum .tk-total td { border-top: 1px solid var(--pk-control); font-weight: 600; }
+
+/* Choosing an article */
+.tk-results { max-height: 260px; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); list-style: none; }
+.tk-results li + li { border-top: 1px solid var(--pk-line-soft); }
+.tk-results button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tk-results button:is(:hover, :focus-visible) { background: var(--pk-hover); }
+.tk-results button[aria-pressed="true"] { background: var(--pk-blue-bg); color: var(--pk-blue-ink); }
+.tk-results small { display: block; opacity: .75; font-size: var(--pk-text-small); }
+.tk-results p { padding: 12px; color: var(--pk-muted); }
+
+/* Work report: always black on white, as on paper */
+.tk-paper { color-scheme: light; max-width: 860px; padding: 32px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); color: var(--pk-ink); }
+.tk-paper header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 32px; margin-bottom: 24px; }
+.tk-paper h1 { font-size: var(--pk-text-title); font-weight: 600; }
+.tk-paper h2 { margin: 20px 0 6px; font-size: var(--pk-text-section); font-weight: 700; }
+.tk-paper table { width: 100%; border-collapse: collapse; }
+.tk-paper :is(th, td) { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--pk-line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.tk-paper th { color: var(--pk-muted); font-size: var(--pk-text-small); font-weight: 500; }
+.tk-paper .tk-right { padding-right: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tk-paper td.tk-num { white-space: nowrap; }
+.tk-signature { width: min(100%, 320px); margin-top: 28px; }
+.tk-signature img { display: block; width: 100%; height: 110px; object-fit: contain; object-position: left bottom; }
+.tk-signature p { padding-top: 6px; border-top: 1px solid var(--pk-ink); }
+.tk-pad { display: block; width: 100%; height: 200px; border: 1px dashed var(--pk-control); border-radius: var(--pk-radius); background: #fff; touch-action: none; cursor: crosshair; }
+@media (max-width: 700px) {
+  .tk-paper { padding: 16px; }
+}
+@media screen and (max-width: 700px) { /* day, time and length in one row, the work below */
+  .tk-times-table :is(table, tbody) { display: block; }
+  .tk-times-table thead, .tk-times-table td:nth-child(3) { display: none; }
+  .tk-times-table tr { display: grid; grid-template-columns: auto auto 1fr; padding: 6px 0; border-bottom: 1px solid var(--pk-line); }
+  .tk-times-table td { padding-block: 0; border: 0; }
+  .tk-times-table td:nth-child(4) { grid-row: 2; grid-column: 1 / -1; }
+}
+@media print {
+  .pk-topbar, .pk-sidebar, .pk-scrim, .pk-pagehead, .pk-toasts, .tk-noprint { display: none !important; }
+  html, body, .pk-frame, .pk-main { display: block !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  .tk-paper { max-width: none; padding: 0; border: 0; }
+  .tk-paper :is(tr, .tk-signature) { break-inside: avoid; }
+}

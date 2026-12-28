@@ -1,0 +1,109 @@
+// Settings: general, mailbox, AI, users and the own account.
+import * as c from './core.js';
+import { reload } from './tickets.js';
+const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
+
+const areas = [['', 'cog', 'Allgemein', general, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+
+export async function page(el, { params, title }) {
+  const name = params[0] || (isAdmin() ? '' : 'account');
+  const area = areas.find(([key, , , , admin]) => key === name && (!admin || isAdmin()));
+  if (!area) throw new c.Problem('Diese Seite gibt es nicht.', {}, 404);
+  title(`Einstellungen: ${area[2]}`);
+  el.innerHTML = html`<div class="pk-pagehead"><div><h1>Einstellungen</h1><p>${name === 'account' ? 'Gelten nur für dich' : 'Gelten für alle Benutzer'}</p></div></div>
+    <nav class="pk-tabbar" aria-label="Bereiche der Einstellungen">${areas.filter((a) => !a[4] || isAdmin()).map(([key, symbol, label]) => html`<a href="/settings${key ? '/' + key : ''}"${key === name ? html` aria-current="page"` : ''}>${icon(symbol)}<span>${label}</span></a>`)}</nav><div class="pk-stack" data-area></div>`;
+  await area[3](el.querySelector('[data-area]'));
+}
+
+const panel = (title, body, foot) => html`<section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">${title}</h2></div><form class="pk-form">${body}<div class="pk-actions pk-actions--end pk-form__wide">${foot || ''}<button type="submit" class="pk-btn">Speichern</button></div></form></section>`;
+const secret = (name, label, isSet, help) => field(label, (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="${name}" type="password" autocomplete="new-password" placeholder="${isSet ? 'gesetzt, leer lassen zum Behalten' : ''}"><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Anzeigen">${icon('eye')}</button></div>`, { help });
+/** Sends the whole form of an area; the rest of the settings stays. */
+async function save(body) {
+  await api('PUT', '/settings', body);
+  Object.assign(state, await api('GET', '/session'));
+  toast('Gespeichert.');
+}
+/** A button that tests the values of the form without saving them. */
+function tester(form, path, read, answer) {
+  form.querySelector('[data-test]').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    form.querySelector('[data-result]')?.remove();
+    form.querySelector('[data-note]')?.remove();
+    try {
+      const note = answer(await api('POST', path, read()));
+      form.insertAdjacentHTML('beforeend', html`<div class="pk-note pk-note--${note.bad ? 'yellow' : 'green'} pk-form__wide" role="status" data-result><div>${note.text}</div></div>`);
+    } catch (error) { c.showProblem(form, error); } finally { b.disabled = false; }
+  });
+}
+
+async function general(el) {
+  const { settings: s } = await api('GET', '/settings');
+  el.innerHTML = html`${panel('Abrechnung', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
+      ${field('Zusammenfassen', select('grouping', c.groupings, s.grouping), { help: 'Was zusammengezählt wird, bevor aufgerundet wird.' })}
+      <div class="pk-note pk-form__wide" data-example></div>${field('Mehrwertsteuer (%)', input('vat', (s.vat / 100).toLocaleString('de-DE'), { inputmode: 'decimal', required: true }), { required: true })}
+      ${check('prices_on_reports', 'Preise auf dem Arbeitsbericht zeigen', s.prices_on_reports, 'Sonst stehen dort nur Zeiten und Mengen.')}`)}
+    ${panel('Deine Firma', html`${field('Name', input('company', s.company), { wide: true })}${field('Anschrift', area('company_address', s.company_address, { rows: 3 }))}${field('Kontakt', area('company_contact', s.company_contact, { rows: 3 }), { help: 'Steht mit Name und Anschrift auf dem Arbeitsbericht.' })}`)}`;
+  const [bill, company] = el.querySelectorAll('form'), box = el.querySelector('[data-example]');
+  // the same four times under every rule, so the choice explains itself
+  const example = () => {
+    const step = Number(bill.elements.interval.value), up = (m) => Math.ceil(m / step) * step;
+    const total = { entry: up(7) * 3 + up(12), day: up(14) + up(7) + up(12), service: up(21) + up(12), ticket: up(33) }[bill.elements.grouping.value];
+    box.innerHTML = html`<div><b>Beispiel: ${c.hours(33)} gearbeitet, ${c.hours(total)} berechnet</b>Fernwartung am Montag 7 und 7 Minuten, am Dienstag 7 Minuten. Dazu eine zweite Fernwartung im selben Ticket mit 12 Minuten.</div>`;
+  };
+  example();
+  bill.addEventListener('change', example);
+  c.onSubmit(bill, (f) => save({ ...f, interval: Number(f.interval), vat: c.decimal(f.vat, 2, 'vat') }));
+  c.onSubmit(company, (f) => save(f));
+}
+
+async function mailbox(el) {
+  const { settings: s, mail_password_set: isSet } = await api('GET', '/settings');
+  el.innerHTML = panel('Support-Postfach', html`<p class="pk-muted pk-form__wide">Neue E-Mails werden abgerufen und werden von selbst zu Tickets. Beim ersten Abruf bleibt alles liegen, was schon im Postfach ist. Gelöscht wird dort nie etwas.</p>
+      ${check('mail_on', 'Postfach abrufen', s.mail_on)}${field('Mailserver (IMAP)', input('mail_host', s.mail_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('mail_port', s.mail_port, { type: 'number', min: 1, max: 65535 }))}
+      ${field('Benutzername', input('mail_user', s.mail_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('mail_password', 'Passwort', isSet)}
+      ${field('Verschlüsselung', select('mail_security', [['tls', 'SSL/TLS (Port 993)'], ['starttls', 'STARTTLS (Port 143)'], ...(s.mail_security === 'none' ? [['none', 'Keine']] : [])], s.mail_security))}${field('Ordner', input('mail_folder', s.mail_folder))}
+      ${field('Abrufen alle (Minuten)', input('mail_minutes', s.mail_minutes, { type: 'number', min: 1, max: 1440 }))}${check('mail_mark_seen', 'Abgerufene E-Mails als gelesen markieren', s.mail_mark_seen, 'Sonst bleibt das Postfach ganz unverändert.')}`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`);
+  const form = el.querySelector('form'), read = () => { const f = c.values(form); return { ...f, mail_port: Number(f.mail_port), mail_minutes: Number(f.mail_minutes), mail_password: form.elements.mail_password.value }; };
+  form.elements.mail_security.addEventListener('change', (e) => { form.elements.mail_port.value = e.target.value === 'tls' ? 993 : 143; });
+  tester(form, '/settings/check-mail', read, (r) => ({ text: `Die Anmeldung klappt. Im Ordner ${r.messages === 1 ? 'liegt eine E-Mail' : `liegen ${r.messages} E-Mails`}.` }));
+  c.onSubmit(form, async () => { await save(read()); reload(); });
+}
+
+async function ai(el) {
+  const { settings: s, ai_token_set: isSet } = await api('GET', '/settings');
+  el.innerHTML = panel('KI für E-Mails', html`<p class="pk-muted pk-form__wide">Die KI liest jede neue E-Mail und schreibt daraus Titel, Beschreibung, Priorität, Ansprechpartner, Rückrufnummer und Termin. Dafür gehen Absendername, Betreff und Text an die Adresse unten, Anhänge nicht. Die E-Mail selbst steht immer mit am Ticket.</p>
+      ${check('ai_on', 'E-Mails von der KI lesen lassen', s.ai_on, 'Ohne KI wird jede E-Mail unverändert zum Ticket.')}${secret('ai_token', 'Inference-Token', isSet, 'Hetzner Console, dein Projekt, Inference, Create Inference Token')}
+      ${field('Modell', input('ai_model', s.ai_model, { autocapitalize: 'none' }), { help: 'Hetzner empfiehlt für deutsche Texte Aleph-Alpha/Bienenelfe-1.' })}${field('Adresse', input('ai_url', s.ai_url, { type: 'url' }), { wide: true, help: 'Hetzner: https://inference.hetzner.com/v1. Andere Dienste mit OpenAI-Schnittstelle gehen auch.' })}
+      ${check('ai_filter', 'Werbung aussortieren', s.ai_filter, 'Aussortiertes bleibt im Postfach sichtbar und lässt sich dort doch noch zum Ticket machen.')}`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>KI testen</button>`);
+  const form = el.querySelector('form'), read = () => c.values(form);
+  tester(form, '/settings/check-ai', read, (r) => r.error ? { bad: true, text: html`<b>Das Token gilt, aber das Modell antwortet nicht wie erwartet</b>${r.error} Verfügbar sind: ${r.models.join(', ')}` } : { text: html`<b>Die KI antwortet</b>Aus der Testmail wurde: „${r.sample}“. Verfügbar sind: ${r.models.join(', ')}` });
+  c.onSubmit(form, async () => { await save(read()); reload(); });
+}
+
+async function users(el) {
+  const list = await api('GET', '/users');
+  const edit = (u) => dialog({
+    title: u ? u.name : 'Neuer Benutzer', button: u ? 'Speichern' : 'Anlegen',
+    body: html`${field('Name', input('name', u?.name, { required: true }), { required: true })}${field('Benutzername', input('login', u?.login, { required: true, autocomplete: 'off', autocapitalize: 'none' }), { required: true })}
+      ${field('Rolle', select('role', [['technician', 'Techniker'], ['admin', 'Administrator']], u?.role || 'technician'), { wide: true, help: 'Nur Administratoren rechnen ab, ändern Leistungen, Benutzer und Einstellungen und bearbeiten Zeiten anderer.' })}
+      ${field(u ? 'Neues Passwort' : 'Passwort', (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="password" type="password" autocomplete="new-password"${u ? '' : html` required`}><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">${icon('eye')}</button></div>`, { required: !u, wide: true, help: u ? 'Leer lassen, um das alte zu behalten.' : 'Mindestens 10 Zeichen.' })}
+      ${u ? check('active', 'Aktiv', u.active, 'Gesperrte Benutzer werden sofort abgemeldet. Ihre Zeiten bleiben.') : ''}`,
+    save: async (f, d) => { await api(u ? 'PUT' : 'POST', u ? `/users/${u.id}` : '/users', { ...f, password: d.querySelector('[name=password]').value }); toast('Gespeichert.'); },
+  });
+  el.innerHTML = html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Benutzer</h2><button type="button" class="pk-btn pk-btn--small" data-id="">${icon('plus')} Neuer Benutzer</button></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Name</th><th>Rolle</th><th>Status</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
+    ${list.map((u) => html`<tr class="${u.active ? '' : 'pk-table__off'}"><td><b>${u.name}</b><small>${u.login}</small></td><td data-label="Rolle">${u.role === 'admin' ? 'Administrator' : 'Techniker'}</td><td data-label="Status">${u.active ? html`<span class="pk-badge pk-badge--green">Aktiv</span>` : html`<span class="pk-badge">Gesperrt</span>`}</td><td class="pk-table__act"><button type="button" class="pk-iconbtn" data-id="${u.id}" aria-label="${u.name} bearbeiten">${icon('pencil')}</button></td></tr>`)}</tbody></table></div></section>`;
+  el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-id]');
+    if (b) try { if (await edit(list.find((u) => String(u.id) === b.dataset.id))) reload(); } catch (error) { oops(error); }
+  });
+}
+
+async function account(el) {
+  const secretField = (name, label, auto, help) => field(label, (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="${name}" type="password" autocomplete="${auto}" required><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">${icon('eye')}</button></div>`, { required: true, help });
+  el.innerHTML = panel('Passwort ändern', html`${secretField('old', 'Bisheriges Passwort', 'current-password')}${secretField('new', 'Neues Passwort', 'new-password', 'Mindestens 10 Zeichen. Andere Geräte werden abgemeldet.')}`);
+  const form = el.querySelector('form');
+  c.onSubmit(form, async () => { await api('POST', '/account/password', { old: form.elements.old.value, new: form.elements.new.value }); form.reset(); toast('Passwort geändert.'); });
+}

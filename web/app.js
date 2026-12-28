@@ -1,0 +1,131 @@
+// The frame: sign-in, navigation and the router.
+import { html, icon, api, state, isAdmin, field, input, check, onSubmit, oops, toast, dialog, values, Problem } from './core.js';
+import * as tickets from './tickets.js';
+import * as report from './report.js';
+import * as pages from './pages.js';
+import * as settings from './settings.js';
+
+const routes = [
+  [/^\/$/, 'overview', 'Übersicht', tickets.overview],
+  [/^\/tickets$/, 'tickets', 'Tickets', tickets.list],
+  [/^\/tickets\/(\d+)$/, 'tickets', 'Ticket', tickets.detail],
+  [/^\/tickets\/(\d+)\/report$/, 'tickets', 'Arbeitsbericht', report.preview],
+  [/^\/reports\/(\d+)$/, 'tickets', 'Arbeitsbericht', report.signed],
+  [/^\/times$/, 'times', 'Zeiten', pages.times],
+  [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox],
+  [/^\/billing$/, 'billing', 'Abrechnung', pages.billing, true],
+  [/^\/customers$/, 'customers', 'Kunden', pages.customers],
+  [/^\/services$/, 'services', 'Leistungen', pages.services],
+  [/^\/materials$/, 'materials', 'Material', pages.materials],
+  [/^\/settings(?:\/([a-z-]+))?$/, 'settings', 'Einstellungen', settings.page],
+];
+const nav = [
+  ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach'],
+  ['/billing', 'billing', 'euro', 'Abrechnung', true], 'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen'],
+  ['/materials', 'materials', 'box', 'Material'], 'Verwaltung', ['/settings', 'settings', 'cog', 'Einstellungen'],
+];
+
+function frame() {
+  const initials = state.user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  document.body.innerHTML = html`
+  <header class="pk-topbar">
+    <div>
+      <button type="button" class="pk-iconbtn pk-iconbtn--bar" data-pk-menu aria-label="Menü ein- oder ausblenden">${icon('menu')}</button>
+      <a class="pk-brand" href="/"><img src="/logo.svg" alt=""><span>PK95 Ticket</span></a>
+      ${state.settings.company ? html`<span class="pk-tag pk-instance">${state.settings.company}</span>` : ''}
+    </div>
+    <div>
+      <button type="button" class="pk-iconbtn pk-iconbtn--bar" data-pk-theme aria-label="Zwischen hell und dunkel wechseln">${icon('moon')}${icon('sun')}</button>
+      <details class="pk-menu"><summary class="pk-user" aria-label="Benutzermenü"><span class="pk-avatar">${initials}</span><span class="pk-only-large">${state.user.name}</span></summary>
+        <div class="pk-menu__box"><p>Angemeldet als <b>${state.user.login}</b></p><a href="/settings/account">${icon('key')} Mein Konto</a><hr><button type="button" class="red" id="logout">${icon('logout')} Abmelden</button></div></details>
+    </div>
+  </header>
+  <div class="pk-frame">
+    <nav class="pk-sidebar" aria-label="Seitenleiste"><ul class="pk-nav">${nav.map((n) => typeof n === 'string' ? html`<li class="pk-nav__head">${n}</li>`
+    : n[4] && !isAdmin() ? '' : html`<li><a href="${n[0]}" data-nav="${n[1]}">${icon(n[2])}<span>${n[3]}</span></a></li>`)}</ul>
+      <div class="pk-sidebar__foot">PK95 Ticket ${state.version}</div></nav>
+    <div class="pk-scrim"></div>
+    <main class="pk-main" id="main"></main>
+  </div>`;
+  document.getElementById('logout').addEventListener('click', async () => { try { await api('POST', '/logout'); location.href = '/'; } catch (e) { oops(e); } });
+}
+
+let visit = 0;
+/** Shows the page of the current address. */
+export async function show() {
+  const mine = ++visit;
+  const path = location.pathname.replace(/(.)\/$/, '$1');
+  const route = routes.find(([pattern]) => pattern.test(path));
+  const main = document.getElementById('main');
+  document.querySelectorAll('[data-nav]').forEach((a) => a.dataset.nav === route?.[1] ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.title = `PK95 Ticket - ${route?.[2] || 'Nicht gefunden'}`;
+  // each visit draws into its own element: a slow page never overwrites the next one
+  const page = document.createElement('div');
+  page.className = 'pk-stack';
+  try {
+    if (!route || (route[4] && !isAdmin())) throw new Problem('Diese Seite gibt es nicht.', {}, 404);
+    await route[3](page, { params: path.match(route[0]).slice(1), query: new URLSearchParams(location.search), title: (t) => { if (mine === visit) document.title = `PK95 Ticket - ${t}`; } });
+  } catch (error) {
+    if (!(error instanceof Problem)) console.error(error);
+    const lost = error.status === 404, out = error.status === 401;
+    page.innerHTML = html`<div class="pk-note pk-note--${lost ? 'yellow' : 'red'}" role="alert"><div><b>${lost ? 'Nicht gefunden' : out ? 'Abgemeldet' : 'Die Seite lässt sich nicht laden'}</b>${error instanceof Problem ? error.message : 'Da ist etwas schiefgegangen.'}</div>
+      <a class="pk-btn pk-btn--plain pk-btn--small" href="${lost ? '/' : location.pathname}" ${out ? 'data-reload' : ''}>${lost ? 'Zur Übersicht' : 'Neu laden'}</a></div>`;
+  }
+  if (mine === visit) main.replaceChildren(page);
+}
+/** Goes to another page of the app. */
+export function go(path, replace) {
+  history[replace ? 'replaceState' : 'pushState'](null, '', path);
+  document.documentElement.classList.remove('pk-menu-open');
+  if (!replace) window.scrollTo(0, 0);
+  return show();
+}
+document.addEventListener('tk-go', (e) => go(e.detail.path, e.detail.replace));
+document.addEventListener('tk-reload', () => show());
+window.addEventListener('popstate', () => { if (state.user) show(); });
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="/"]');
+  if (!a || !state.user || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || a.target || a.hasAttribute('download') || 'reload' in a.dataset || a.getAttribute('href').startsWith('/api/')) return;
+  e.preventDefault();
+  go(a.getAttribute('href'));
+});
+
+// --- sign-in and first start ---
+
+function sheet(strip, body, foot) {
+  document.title = `PK95 Ticket - ${strip}`;
+  document.body.innerHTML = html`<div class="pk-sheetpage">
+    <button type="button" class="pk-iconbtn pk-iconbtn--bar pk-sheetpage__corner" data-pk-theme aria-label="Zwischen hell und dunkel wechseln">${icon('moon')}${icon('sun')}</button>
+    <main class="pk-sheet"><div class="pk-sheet__strip"><span>${strip}</span><span>${state.version}</span></div>
+      <div class="pk-sheet__body"><h1 class="pk-sheet__brand"><img src="/logo.svg" alt=""><span>PK95 Ticket</span></h1>${body}</div>
+      <div class="pk-sheet__foot">${foot}</div></main></div>`;
+  return document.querySelector('form');
+}
+const password = (name, auto, value = '') => (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="${name}" type="password" autocomplete="${auto}" value="${value}" required><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">${icon('eye')}</button></div>`;
+
+function signIn() {
+  const form = sheet('Anmeldung', html`${state.demo ? html`<div class="pk-note pk-note--slim">${icon('info')}<div><b>Demo:</b> demo / pk95-demo-2026</div></div>` : ''}
+    <form>${field('Benutzername', input('login', state.demo ? 'demo' : '', { autocomplete: 'username', required: true, autocapitalize: 'none' }))}
+    ${field('Passwort', password('password', 'current-password', state.demo ? 'pk95-demo-2026' : ''))}
+    ${check('remember', 'Angemeldet bleiben')}<button type="submit" class="pk-btn pk-btn--wide">Anmelden</button></form>`, 'Tickets, Zeiten und Material für die IT.');
+  onSubmit(form, async (v) => { await api('POST', '/login', { ...v, password: form.elements.password.value }); await start(); });
+  (state.demo ? form.querySelector('[type=submit]') : form.elements.login).focus();
+}
+function setup() {
+  const form = sheet('Einrichtung', html`<p class="pk-muted">Lege den ersten Administrator an. Den Code findest du im Protokoll des Servers.</p>
+    <form>${field('Code', input('code', '', { required: true, autocomplete: 'off' }))}${field('Dein Name', input('name', '', { required: true, autocomplete: 'name' }))}
+    ${field('Benutzername', input('login', '', { required: true, autocomplete: 'username', autocapitalize: 'none' }))}
+    ${field('Passwort', password('password', 'new-password'), { help: 'Mindestens 10 Zeichen.' })}<button type="submit" class="pk-btn pk-btn--wide">Einrichten</button></form>`, 'Tickets, Zeiten und Material für die IT.');
+  onSubmit(form, async (v) => { await api('POST', '/setup', { ...v, password: form.elements.password.value }); await start(); });
+}
+
+async function start() {
+  try {
+    Object.assign(state, { user: null, setup: false }, await api('GET', '/session'));
+  } catch (error) {
+    document.body.innerHTML = html`<div class="pk-pad"><div class="pk-note pk-note--red" role="alert"><div>${error.message}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="">Neu laden</a></div></div>`;
+    return;
+  }
+  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); await show(); }
+}
+start();

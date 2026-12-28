@@ -1,0 +1,98 @@
+# PK95 Ticket
+
+Ticketsystem für IT-Dienstleister, im Büro und auf dem Handy beim Kunden: vom Anruf oder der E-Mail über Zeiten,
+Leistungen und Material bis zum unterschriebenen Arbeitsbericht und zur Abrechnung. Ein einziges Go-Programm mit
+SQLite, Oberfläche im PK95-Design.
+
+## Funktionen
+
+- **Tickets** mit Kunde, Priorität, Zuständigem, Termin, Notizen und Dateien.
+- **Leistungen und Zeiten:** Ein Ticket hat beliebig viele Leistungen, nach Zeit oder als Pauschale. Zeiten trägst du
+  am Ticket ein oder zentral unter „Zeiten“.
+- **Abrechnungstakt:** minutengenau, 5, 10, 15, 30 Minuten oder volle Stunde, siehe unten.
+- **Material** aus der eigenen Datenbank (CSV-Import) oder frei eingetragen.
+- **Arbeitsbericht** mit Unterschrift auf dem Handy oder Tablet, zum Drucken oder als PDF. Der unterschriebene Stand
+  bleibt, wie er war.
+- **Abrechnung:** erledigte Tickets sammeln, als CSV herunterladen und als abgerechnet markieren. Danach stehen die
+  Beträge fest. Rechnungen schreibt PK95 Ticket nicht.
+- **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
+
+## Ausprobieren
+
+```bash
+make demo
+```
+
+Dann <http://localhost:8097> öffnen, Anmeldung `demo` / `pk95-demo-2026`. Die Demo beginnt bei jedem Start von vorn
+und verbindet sich mit keinem Postfach und keiner KI.
+
+## Betreiben
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+docker compose logs pk95ticket
+```
+
+Im Protokoll steht der Code, mit dem du im Browser den ersten Administrator anlegst. PK95 Ticket spricht nur HTTP:
+Davor gehört ein Reverse-Proxy mit HTTPS, zum Beispiel PK95 Proxy.
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `PK95TICKET_LISTEN` | `:8097` | Adresse und Port |
+| `PK95TICKET_DATA_DIR` | `data`, im Container `/data` | Datenbank, Dateien, E-Mails und Schlüssel |
+| `PK95_TRUSTED_PROXIES` | – | Adressen oder Netze des Reverse-Proxys, mit Komma getrennt. Nur von dort zählen `X-Forwarded-For` und `X-Forwarded-Proto` |
+| `PK95_DEMO` | – | `1` = Demo mit Beispieldaten |
+| `TZ` | im Container `Europe/Berlin` | Zeitzone |
+
+**Sichern:** den ganzen Datenordner, am besten bei angehaltenem Container. `secret.key` gehört dazu, ohne sie lassen
+sich Postfach-Passwort und KI-Token nicht mehr lesen.
+
+## So wird abgerechnet
+
+Unter **Einstellungen → Allgemein** stehen Takt und Zusammenfassung für alle. Aufgerundet wird immer auf den vollen Takt.
+
+- **Takt:** Hat der Kunde einen eigenen, gilt der. Sonst der Takt der Leistung, sonst der allgemeine.
+- **Zusammenfassen** legt fest, was vor dem Aufrunden zusammengezählt wird. Ein Kunde kann davon abweichen.
+
+Beispiel im 15-Minuten-Takt: Fernwartung am Montag 7 und 7 Minuten, am Dienstag 7 Minuten, dazu im selben Ticket eine
+zweite Fernwartung mit 12 Minuten. Gearbeitet sind 33 Minuten.
+
+| Zusammenfassen | Berechnet |
+|---|---|
+| Jede Zeit einzeln | 15 + 15 + 15 + 15 = 60 Minuten |
+| Je Leistung und Tag | 15 + 15 + 15 = 45 Minuten |
+| Je Leistung im Ticket | 30 + 15 = 45 Minuten |
+| Gleiche Leistungen im ganzen Ticket | 45 Minuten |
+
+Preis und Takt einer Leistung übernimmt das Ticket beim Hinzufügen; spätere Änderungen am Katalog lassen es in Ruhe.
+
+## Postfach und KI einrichten
+
+1. **Einstellungen → Postfach:** IMAP-Server, Benutzername und Passwort eintragen und „Verbindung prüfen“. Beim ersten
+   Abruf bleibt liegen, was schon im Postfach ist. Microsoft 365 nimmt keine Anmeldung mit Passwort mehr an und geht
+   deshalb noch nicht.
+2. In der [Hetzner Console](https://console.hetzner.com/) im Projekt unter **Inference** ein Inference-Token anlegen.
+   Ein niedriges Ausgabenlimit genügt.
+3. **Einstellungen → KI:** Token eintragen, „KI testen“, einschalten.
+4. **Kunden:** unter „Absender im Postfach“ die Domains der Kunden eintragen, dann ist der Kunde gleich zugeordnet.
+
+Was mit einer E-Mail passiert:
+
+- Antwortet sie auf eine E-Mail, aus der schon ein Ticket wurde, kommt sie in dieses Ticket und öffnet es wieder.
+  Ebenso mit der Ticketnummer im Betreff, wenn der Absender zum Ticket oder zum Kunden gehört.
+- Sonst schreibt die KI Titel, Beschreibung, Priorität, Ansprechpartner, Rückrufnummer und Termin. Die E-Mail selbst
+  und ihre Anhänge stehen immer mit am Ticket.
+- Werbung sortiert die KI aus (abschaltbar). Aussortiertes bleibt unter „Postfach“ sichtbar.
+- Antwortet die KI nicht, folgen drei weitere Versuche in rund 20 Minuten. Danach wird die E-Mail ohne KI zum Ticket.
+
+An die KI gehen Absendername, Betreff und Text, nie Anhänge oder die Kundenliste. Hetzner verarbeitet laut
+[eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und
+speichert Anfragen und Antworten nicht. Den Vertrag zur Auftragsverarbeitung schließt du im Hetzner-Konto ab.
+
+## Entwickeln
+
+`make check` und `make test`. Der Test des Postfachs läuft gegen einen echten IMAP-Server im Test und eine
+nachgebaute KI. `web/ui` ist die unveränderte Kopie des Pakets aus `pk95design`.

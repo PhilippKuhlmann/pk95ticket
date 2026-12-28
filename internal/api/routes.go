@@ -1,0 +1,1263 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/text/encoding/charmap"
+
+	"pk95ticket/internal/ai"
+	"pk95ticket/internal/billing"
+	"pk95ticket/internal/inbox"
+	"pk95ticket/internal/store"
+)
+
+func (s *Server) routes() {
+	s.handle("GET /api/health", everybody, func(*request) (any, error) { return map[string]string{"status": "ok", "version": s.Version}, nil })
+	s.handle("GET /api/session", everybody, s.session)
+	s.handle("POST /api/setup", everybody, s.setup)
+	s.handle("POST /api/login", everybody, s.login)
+	s.handle("POST /api/logout", everybody, s.logout)
+	s.handle("POST /api/account/password", staff, s.changePassword)
+
+	s.handle("GET /api/overview", staff, s.overview)
+	s.handle("GET /api/tickets", staff, s.tickets)
+	s.handle("POST /api/tickets", staff, s.saveTicket)
+	s.handle("GET /api/tickets/{id}", staff, func(r *request) (any, error) { return s.Store.Detail(r.Context(), r.id()) })
+	s.handle("PUT /api/tickets/{id}", staff, s.saveTicket)
+	s.handle("DELETE /api/tickets/{id}", admins, func(r *request) (any, error) { return done(s.Store.DeleteTicket(r.Context(), r.id())) })
+	s.handle("POST /api/tickets/{id}/notes", staff, s.addNote)
+	s.handle("POST /api/tickets/{id}/positions", staff, s.addPosition)
+	s.handle("PUT /api/positions/{id}", staff, s.changePosition)
+	s.handle("DELETE /api/positions/{id}", staff, s.deletePosition)
+	s.handle("POST /api/tickets/{id}/times", staff, s.addTime)
+	s.handle("PUT /api/times/{id}", staff, s.changeTime)
+	s.handle("DELETE /api/times/{id}", staff, s.deleteTime)
+	s.handle("POST /api/tickets/{id}/materials", staff, s.addMaterial)
+	s.handle("PUT /api/ticket-materials/{id}", staff, s.changeMaterial)
+	s.handle("DELETE /api/ticket-materials/{id}", staff, s.deleteMaterial)
+	s.handle("POST /api/tickets/{id}/files", staff, s.addFiles)
+	s.handle("GET /api/files/{id}", staff, s.file)
+	s.handle("DELETE /api/files/{id}", staff, s.deleteFile)
+	s.handle("GET /api/tickets/{id}/report", staff, s.reportPreview)
+	s.handle("POST /api/tickets/{id}/reports", staff, s.signReport)
+	s.handle("GET /api/reports/{id}", staff, func(r *request) (any, error) { return s.Store.Report(r.Context(), r.id()) })
+
+	s.handle("GET /api/times", staff, s.times)
+	s.handle("GET /api/billing", admins, s.billing)
+	s.handle("GET /api/billing.csv", admins, s.billingCSV)
+	s.handle("POST /api/billing", admins, s.bill)
+	s.handle("DELETE /api/billing/{id}", admins, func(r *request) (any, error) { return done(s.Store.Unbill(r.Context(), r.id(), r.user.Name)) })
+
+	s.handle("GET /api/customers", staff, func(r *request) (any, error) { return s.Store.Customers(r.Context()) })
+	s.handle("GET /api/customers/{id}", staff, func(r *request) (any, error) { return s.Store.Customer(r.Context(), r.id()) })
+	s.handle("POST /api/customers", staff, s.saveCustomer)
+	s.handle("PUT /api/customers/{id}", staff, s.saveCustomer)
+	s.handle("GET /api/services", staff, func(r *request) (any, error) { return s.Store.Services(r.Context()) })
+	s.handle("POST /api/services", admins, s.saveService)
+	s.handle("PUT /api/services/{id}", admins, s.saveService)
+	s.handle("GET /api/materials", staff, s.materials)
+	s.handle("POST /api/materials", staff, s.saveMaterial)
+	s.handle("PUT /api/materials/{id}", staff, s.saveMaterial)
+	s.handle("POST /api/materials/import", admins, s.importMaterials)
+
+	s.handle("GET /api/mails", staff, s.mails)
+	s.handle("GET /api/mails/{id}", staff, func(r *request) (any, error) { return s.Store.Mail(r.Context(), r.id()) })
+	s.handle("POST /api/mails/{id}/ticket", staff, s.mailToTicket)
+	s.handle("POST /api/mails/fetch", staff, s.fetchMails)
+
+	s.handle("GET /api/settings", admins, s.settings)
+	s.handle("PUT /api/settings", admins, s.saveSettings)
+	s.handle("POST /api/settings/check-mail", admins, s.checkMail)
+	s.handle("POST /api/settings/check-ai", admins, s.checkAI)
+	s.handle("GET /api/users", staff, func(r *request) (any, error) { return s.Store.Users(r.Context()) })
+	s.handle("POST /api/users", admins, s.saveUser)
+	s.handle("PUT /api/users/{id}", admins, s.saveUser)
+
+	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		s.fail(w, bad(http.StatusNotFound, "Diese Adresse gibt es nicht."))
+	})
+}
+
+type object map[string]any
+
+func done(err error) (any, error) { return object{"ok": true}, err }
+
+func created(id int64, err error) (any, error) { return object{"id": id}, err }
+
+// checks collects what is wrong with the fields of a form.
+type checks map[string]string
+
+func (c checks) require(name, value string, limit int, text string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		c[name] = text
+	}
+	return c.limit(name, value, limit)
+}
+
+func (c checks) limit(name, value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if utf8.RuneCountInString(value) > limit {
+		c[name] = fmt.Sprintf("Höchstens %d Zeichen.", limit)
+	}
+	return value
+}
+
+func (c checks) add(ok bool, name, text string) {
+	if !ok && c[name] == "" {
+		c[name] = text
+	}
+}
+
+func (c checks) err() error {
+	if len(c) == 0 {
+		return nil
+	}
+	return &problem{Status: http.StatusUnprocessableEntity, Text: "Bitte prüfe die Eingaben.", Fields: c}
+}
+
+const (
+	maxPrice    = 100_000_000 // a million euros, in cents
+	maxQuantity = 100_000_000 // 100,000 pieces
+)
+
+func (c checks) price(v int64) {
+	c.add(v >= 0 && v <= maxPrice, "price", "Bitte einen Preis ab 0 eingeben.")
+}
+func (c checks) quantity(v int64) {
+	c.add(v > 0 && v <= maxQuantity, "quantity", "Bitte eine Menge über 0 eingeben.")
+}
+
+func validDay(v string) bool { _, err := time.Parse(time.DateOnly, v); return err == nil }
+
+func (c checks) email(name, value string) string {
+	value = c.limit(name, value, 200)
+	if value != "" {
+		a, err := mail.ParseAddress(value)
+		c.add(err == nil && a.Address == value, name, "Das ist keine E-Mail-Adresse. Beispiel: max@example.com")
+	}
+	return value
+}
+
+// --- session and accounts ---
+
+func (s *Server) session(r *request) (any, error) {
+	out := object{"version": s.Version, "demo": s.Demo}
+	if r.user == nil {
+		users, err := s.Store.Users(r.Context())
+		out["setup"] = len(users) == 0
+		return out, err
+	}
+	set, err := s.Store.Settings(r.Context())
+	out["user"] = r.user
+	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "vat": set.VAT, "mail_on": set.MailOn, "ai_on": set.AIOn}
+	return out, err
+}
+
+const minPassword = 10
+
+func (c checks) password(name, v string) {
+	c.add(utf8.RuneCountInString(v) >= minPassword, name, fmt.Sprintf("Mindestens %d Zeichen.", minPassword))
+	c.add(len(v) <= 72, name, "Höchstens 72 Zeichen, Umlaute zählen doppelt.") // all bcrypt looks at
+}
+
+func hash(password string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return string(h), err
+}
+
+func (s *Server) setup(r *request) (any, error) {
+	in, err := decode[struct{ Code, Name, Login, Password string }](r)
+	if err != nil {
+		return nil, err
+	}
+	if !s.brake.take("setup") {
+		return nil, bad(http.StatusTooManyRequests, "Zu viele Versuche. Bitte warte 15 Minuten.")
+	}
+	want, err := os.ReadFile(s.codeFile())
+	if err != nil || len(want) < 16 || subtle.ConstantTimeCompare(want, []byte(strings.TrimSpace(in.Code))) != 1 {
+		return nil, &problem{Status: http.StatusUnprocessableEntity, Text: "Bitte prüfe die Eingaben.", Fields: checks{"code": "Der Code stimmt nicht. Er steht im Protokoll des Servers."}}
+	}
+	s.brake.reset("setup")
+	c := checks{}
+	in.Name = c.require("name", in.Name, 120, "Bitte einen Namen eingeben.")
+	in.Login = c.require("login", in.Login, 60, "Bitte einen Benutzernamen eingeben.")
+	c.password("password", in.Password)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	pw, err := hash(in.Password)
+	if err != nil {
+		return nil, err
+	}
+	id, ok, err := s.Store.AddFirstUser(r.Context(), store.User{Login: in.Login, Name: in.Name, Password: pw})
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, bad(http.StatusConflict, "PK95 Ticket ist schon eingerichtet.")
+	}
+	_ = os.Remove(s.codeFile())
+	return done(s.signIn(r, id, false))
+}
+
+// dummy makes an unknown login name take as long as a wrong password.
+var dummy, _ = bcrypt.GenerateFromPassword([]byte("pk95ticket"), bcrypt.DefaultCost)
+
+func (s *Server) login(r *request) (any, error) {
+	in, err := decode[struct {
+		Login, Password string
+		Remember        bool
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	in.Login = strings.TrimSpace(in.Login)
+	keys := []string{"ip:" + s.visitor(r.Request), "login:" + strings.ToLower(in.Login)}
+	if !s.Demo && !s.brake.take(keys...) {
+		return nil, bad(http.StatusTooManyRequests, "Zu viele Versuche. Bitte warte 15 Minuten.")
+	}
+	u, err := s.Store.UserByLogin(r.Context(), in.Login)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	stored := dummy
+	if u != nil {
+		stored = []byte(u.Password)
+	}
+	if bcrypt.CompareHashAndPassword(stored, []byte(in.Password)) != nil || u == nil || !u.Active {
+		return nil, bad(http.StatusUnauthorized, "Benutzername oder Passwort ist falsch.")
+	}
+	s.brake.reset(keys...)
+	return done(s.signIn(r, u.ID, in.Remember))
+}
+
+func (s *Server) logout(r *request) (any, error) {
+	http.SetCookie(r.w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	return done(s.Store.EndSession(r.Context(), r.token()))
+}
+
+func (s *Server) changePassword(r *request) (any, error) {
+	in, err := decode[struct{ Old, New string }](r)
+	if err != nil {
+		return nil, err
+	}
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "In der Demo bleibt das Passwort, wie es ist.")
+	}
+	key := "password:" + strconv.FormatInt(r.user.ID, 10)
+	if !s.brake.take(key) {
+		return nil, bad(http.StatusTooManyRequests, "Zu viele Versuche. Bitte warte 15 Minuten.")
+	}
+	c := checks{}
+	c.password("new", in.New)
+	if bcrypt.CompareHashAndPassword([]byte(r.user.Password), []byte(in.Old)) != nil {
+		c["old"] = "Das bisherige Passwort stimmt nicht."
+	} else {
+		s.brake.reset(key)
+	}
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	u := *r.user
+	if u.Password, err = hash(in.New); err != nil {
+		return nil, err
+	}
+	return done(s.Store.UpdateUser(r.Context(), u, r.token()))
+}
+
+func (s *Server) saveUser(r *request) (any, error) {
+	in, err := decode[struct {
+		store.User
+		Password string `json:"password"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "In der Demo bleiben die Benutzer, wie sie sind.")
+	}
+	u := in.User
+	u.ID = r.id()
+	c := checks{}
+	u.Name = c.require("name", u.Name, 120, "Bitte einen Namen eingeben.")
+	u.Login = c.require("login", u.Login, 60, "Bitte einen Benutzernamen eingeben.")
+	c.add(u.Role == store.Admin || u.Role == store.Technician, "role", "Bitte eine Rolle wählen.")
+	if u.ID == 0 || in.Password != "" {
+		c.password("password", in.Password)
+	}
+	if other, err := s.Store.UserByLogin(r.Context(), u.Login); err == nil && other.ID != u.ID {
+		c["login"] = "Diesen Benutzernamen gibt es schon."
+	}
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	if in.Password != "" {
+		if u.Password, err = hash(in.Password); err != nil {
+			return nil, err
+		}
+	}
+	if u.ID == 0 {
+		u.Active = true
+		return created(s.Store.AddUser(r.Context(), u))
+	}
+	if in.Password == "" {
+		old, err := s.Store.User(r.Context(), u.ID)
+		if err != nil {
+			return nil, err
+		}
+		u.Password = old.Password
+	}
+	err = s.Store.UpdateUser(r.Context(), u, r.token())
+	if errors.Is(err, store.ErrInUse) {
+		return nil, bad(http.StatusConflict, "Mindestens ein aktiver Administrator muss bleiben.")
+	}
+	return done(err)
+}
+
+// --- tickets ---
+
+func (s *Server) overview(r *request) (any, error) {
+	counts, err := s.Store.Counts(r.Context(), r.user.ID)
+	if err != nil {
+		return nil, err
+	}
+	mine, err := s.Store.Tickets(r.Context(), store.Filter{Assignee: r.user.ID, Limit: 8})
+	if err != nil {
+		return nil, err
+	}
+	free, err := s.Store.Tickets(r.Context(), store.Filter{Assignee: -1, Limit: 8})
+	if err != nil {
+		return nil, err
+	}
+	cur, err := s.Store.Cursor(r.Context())
+	return object{"counts": counts, "mine": mine, "unassigned": free, "mail_error": cur.Error}, err
+}
+
+func (s *Server) tickets(r *request) (any, error) {
+	q := r.URL.Query()
+	return s.Store.Tickets(r.Context(), store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee")})
+}
+
+func (s *Server) saveTicket(r *request) (any, error) {
+	t, err := decode[store.Ticket](r)
+	if err != nil {
+		return nil, err
+	}
+	t.ID, t.Source = r.id(), "app"
+	if t.Status == "" {
+		t.Status = store.StatusNew
+	}
+	if t.Priority == "" {
+		t.Priority = "normal"
+	}
+	c := checks{}
+	t.Title = c.require("title", t.Title, 200, "Bitte einen Titel eingeben.")
+	t.Description = c.limit("description", t.Description, 200000)
+	t.Contact = c.limit("contact", t.Contact, 200)
+	t.Phone = c.limit("phone", t.Phone, 60)
+	t.Email = c.email("email", t.Email)
+	c.add(store.StatusNames[t.Status] != "", "status", "Diesen Status gibt es nicht.")
+	c.add(store.PriorityNames[t.Priority] != "", "priority", "Diese Priorität gibt es nicht.")
+	c.add(t.Due == "" || validDay(t.Due), "due", "Das ist kein Datum.")
+	if t.CustomerID != 0 {
+		_, err := s.Store.Customer(r.Context(), t.CustomerID)
+		c.add(err == nil, "customer_id", "Diesen Kunden gibt es nicht.")
+	}
+	if t.AssigneeID != 0 {
+		_, err := s.Store.User(r.Context(), t.AssigneeID)
+		c.add(err == nil, "assignee_id", "Diesen Benutzer gibt es nicht.")
+	}
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	if t.ID == 0 {
+		return created(s.Store.AddTicket(r.Context(), t, r.user.Name))
+	}
+	return done(s.Store.UpdateTicket(r.Context(), t, r.user.Name))
+}
+
+func (s *Server) addNote(r *request) (any, error) {
+	in, err := decode[struct{ Text string }](r)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	in.Text = c.require("text", in.Text, 50000, "Bitte einen Text eingeben.")
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return done(s.Store.AddNote(r.Context(), r.id(), r.user.Name, in.Text))
+}
+
+func checkPosition(c checks, p *store.Position) {
+	p.Name = c.require("name", p.Name, 200, "Bitte einen Namen eingeben.")
+	p.Note = c.limit("note", p.Note, 5000)
+	c.add(p.Unit == billing.Hour || p.Unit == billing.Flat, "unit", "Bitte die Art wählen.")
+	c.price(p.Price)
+	c.add(p.Interval == 0 || billing.ValidInterval(p.Interval), "interval", "Diesen Takt gibt es nicht.")
+	if p.Unit == billing.Flat {
+		c.quantity(p.Quantity)
+	} else {
+		p.Quantity = 0
+	}
+}
+
+// fromCatalog starts a position with the values of a service.
+func (s *Server) fromCatalog(ctx context.Context, ticket, service int64) (store.Position, error) {
+	v, err := s.Store.Service(ctx, service)
+	if err != nil {
+		return store.Position{}, err
+	}
+	return store.Position{TicketID: ticket, ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Price: v.Price, Interval: v.Interval, Billable: true}, nil
+}
+
+func (s *Server) addPosition(r *request) (any, error) {
+	in, err := decode[store.Position](r)
+	if err != nil {
+		return nil, err
+	}
+	p := in
+	if in.ServiceID != 0 {
+		if p, err = s.fromCatalog(r.Context(), r.id(), in.ServiceID); err != nil {
+			return nil, err
+		}
+		p.Price, p.Quantity, p.Note, p.Billable = in.Price, in.Quantity, in.Note, in.Billable
+	}
+	p.ID, p.TicketID = 0, r.id()
+	c := checks{}
+	checkPosition(c, &p)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SavePosition(r.Context(), p))
+}
+
+func (s *Server) changePosition(r *request) (any, error) {
+	in, err := decode[store.Position](r)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.Store.Position(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	p.Name, p.Price, p.Interval, p.Quantity, p.Note, p.Billable = in.Name, in.Price, in.Interval, in.Quantity, in.Note, in.Billable
+	c := checks{}
+	checkPosition(c, p)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SavePosition(r.Context(), *p))
+}
+
+func (s *Server) deletePosition(r *request) (any, error) {
+	p, err := s.Store.Position(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	err = s.Store.DeletePosition(r.Context(), *p)
+	if errors.Is(err, store.ErrInUse) {
+		return nil, bad(http.StatusConflict, "Die Leistung hat noch Zeiten. Lösche zuerst die Zeiten.")
+	}
+	return done(err)
+}
+
+type timeInput struct {
+	PositionID int64  `json:"position_id"`
+	ServiceID  int64  `json:"service_id"` // instead of a position: add this service first
+	UserID     int64  `json:"user_id"`
+	Day        string `json:"day"`
+	Start      string `json:"start"`
+	End        string `json:"end"`
+	Note       string `json:"note"`
+	Billable   bool   `json:"billable"`
+}
+
+const maxShift = 16 * 60
+
+// readTime checks a time. An end before the start is on the next day.
+func (s *Server) readTime(r *request, ticket int64) (store.Time, store.Position, error) {
+	in, err := decode[timeInput](r)
+	if err != nil {
+		return store.Time{}, store.Position{}, err
+	}
+	c := checks{}
+	x := store.Time{UserID: r.user.ID, Day: in.Day, Start: in.Start, Note: c.limit("note", in.Note, 5000), Billable: in.Billable}
+	c.add(validDay(in.Day), "day", "Bitte ein Datum wählen.")
+	start, err1 := time.Parse("15:04", in.Start)
+	end, err2 := time.Parse("15:04", in.End)
+	c.add(err1 == nil, "start", "Bitte eine Uhrzeit eingeben.")
+	c.add(err2 == nil, "end", "Bitte eine Uhrzeit eingeben.")
+	if err1 == nil && err2 == nil {
+		x.Minutes = int(end.Sub(start).Minutes())
+		if x.Minutes < 0 {
+			x.Minutes += 24 * 60
+		}
+		c.add(x.Minutes > 0, "end", "Das Ende ist gleich dem Beginn.")
+		c.add(x.Minutes <= maxShift, "end", "Das wären mehr als 16 Stunden. Stimmen Beginn und Ende?")
+	}
+	if r.user.Role == store.Admin && in.UserID != 0 {
+		_, err := s.Store.User(r.Context(), in.UserID)
+		c.add(err == nil, "user_id", "Diesen Benutzer gibt es nicht.")
+		x.UserID = in.UserID
+	}
+	var p store.Position
+	if in.PositionID != 0 {
+		if found, err := s.Store.Position(r.Context(), in.PositionID); err == nil {
+			p = *found
+		}
+	} else if in.ServiceID != 0 {
+		p, _ = s.fromCatalog(r.Context(), ticket, in.ServiceID)
+	}
+	c.add(p.TicketID == ticket && p.Unit == billing.Hour, "position_id", "Bitte eine Leistung wählen, die nach Zeit abgerechnet wird.")
+	return x, p, c.err()
+}
+
+func (s *Server) addTime(r *request) (any, error) {
+	if _, err := s.Store.Ticket(r.Context(), r.id()); err != nil {
+		return nil, err
+	}
+	x, p, err := s.readTime(r, r.id())
+	if err != nil {
+		return nil, err
+	}
+	return created(s.Store.SaveTime(r.Context(), x, p, r.user.Name))
+}
+
+// ownTime returns a time the user may change: technicians only their own.
+func (s *Server) ownTime(r *request) (*store.Time, error) {
+	x, err := s.Store.Time(r.Context(), r.id())
+	if err == nil && r.user.Role != store.Admin && x.UserID != r.user.ID {
+		err = bad(http.StatusForbidden, "Zeiten anderer ändern nur Administratoren.")
+	}
+	return x, err
+}
+
+func (s *Server) changeTime(r *request) (any, error) {
+	old, err := s.ownTime(r)
+	if err != nil {
+		return nil, err
+	}
+	x, p, err := s.readTime(r, old.TicketID)
+	if err != nil {
+		return nil, err
+	}
+	x.ID = old.ID
+	return created(s.Store.SaveTime(r.Context(), x, p, r.user.Name))
+}
+
+func (s *Server) deleteTime(r *request) (any, error) {
+	x, err := s.ownTime(r)
+	if err != nil {
+		return nil, err
+	}
+	return done(s.Store.DeleteTime(r.Context(), *x))
+}
+
+func checkMaterial(c checks, m *store.TicketMaterial) {
+	m.Name = c.require("name", m.Name, 300, "Bitte einen Namen eingeben.")
+	m.Unit = c.require("unit", m.Unit, 20, "Bitte eine Einheit eingeben.")
+	m.Note = c.limit("note", m.Note, 2000)
+	c.price(m.Price)
+	c.quantity(m.Quantity)
+}
+
+func (s *Server) addMaterial(r *request) (any, error) {
+	m, err := decode[store.TicketMaterial](r)
+	if err != nil {
+		return nil, err
+	}
+	m.ID, m.TicketID, m.Number = 0, r.id(), ""
+	if m.MaterialID != 0 {
+		a, err := s.Store.Material(r.Context(), m.MaterialID)
+		if err != nil {
+			return nil, err
+		}
+		m.Number, m.Name, m.Unit = a.Number, a.Name, a.Unit
+	}
+	c := checks{}
+	checkMaterial(c, &m)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SaveTicketMaterial(r.Context(), m))
+}
+
+func (s *Server) changeMaterial(r *request) (any, error) {
+	in, err := decode[store.TicketMaterial](r)
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.Store.TicketMaterial(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	m.Name, m.Unit, m.Price, m.Quantity, m.Note, m.Billable = in.Name, in.Unit, in.Price, in.Quantity, in.Note, in.Billable
+	c := checks{}
+	checkMaterial(c, m)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SaveTicketMaterial(r.Context(), *m))
+}
+
+func (s *Server) deleteMaterial(r *request) (any, error) {
+	m, err := s.Store.TicketMaterial(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	return done(s.Store.DeleteTicketMaterial(r.Context(), *m))
+}
+
+// uploads reads the files of a multipart form.
+func uploads(r *request) ([]store.Upload, error) {
+	parts, err := r.MultipartReader()
+	if err != nil {
+		return nil, bad(http.StatusBadRequest, "Es kam keine Datei an.")
+	}
+	var out []store.Upload
+	for {
+		p, err := parts.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if p.FileName() == "" {
+			continue
+		}
+		data, err := io.ReadAll(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, inbox.Upload(p.FileName(), p.Header.Get("Content-Type"), data))
+	}
+	if len(out) == 0 {
+		return nil, bad(http.StatusBadRequest, "Es kam keine Datei an.")
+	}
+	return out, nil
+}
+
+func (s *Server) addFiles(r *request) (any, error) {
+	list, err := uploads(r)
+	if err != nil {
+		return nil, err
+	}
+	return done(s.Store.AddFiles(r.Context(), r.id(), list))
+}
+
+func (s *Server) file(r *request) (any, error) {
+	f, err := s.Store.File(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.Open(s.Store.FilePath(f.Path))
+	if err != nil {
+		return nil, err
+	}
+	defer data.Close()
+	h := r.w.Header()
+	// files come from strangers: only pictures open in the browser, everything else is saved
+	kind := "attachment"
+	h.Set("Content-Type", "application/octet-stream")
+	switch f.Mime {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		kind = "inline"
+		h.Set("Content-Type", f.Mime)
+	}
+	h.Set("Content-Disposition", mime.FormatMediaType(kind, map[string]string{"filename": f.Name}))
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "private, no-store")
+	http.ServeContent(r.w, r.Request, "", time.Unix(f.Created, 0), data)
+	return nil, nil
+}
+
+func (s *Server) deleteFile(r *request) (any, error) {
+	f, err := s.Store.File(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	return done(s.Store.DeleteFile(r.Context(), *f))
+}
+
+// --- work report ---
+
+// report is the content of a work report. Without prices it does not contain any.
+type report struct {
+	Company        string                 `json:"company"`
+	CompanyAddress string                 `json:"company_address"`
+	CompanyContact string                 `json:"company_contact"`
+	Prices         bool                   `json:"prices"`
+	Number         string                 `json:"number"`
+	Title          string                 `json:"title"`
+	Description    string                 `json:"description"`
+	Contact        string                 `json:"contact"`
+	Customer       *store.Customer        `json:"customer"`
+	Positions      []store.Position       `json:"positions"`
+	Materials      []store.TicketMaterial `json:"materials"`
+	Bill           billing.Result         `json:"bill"`
+}
+
+func (s *Server) buildReport(set store.Settings, customer *store.Customer) func(d *store.Detail) (any, error) {
+	return func(d *store.Detail) (any, error) {
+		out := report{Company: set.Company, CompanyAddress: set.CompanyAddress, CompanyContact: set.CompanyContact, Prices: set.PricesOnReports,
+			Number: d.Number, Title: d.Title, Description: d.Description, Contact: d.Contact, Positions: d.Positions, Materials: d.Materials, Bill: d.Bill}
+		if customer != nil && customer.ID == d.CustomerID {
+			c := *customer
+			c.Note, c.MailMatch = "", "" // internal
+			out.Customer = &c
+		}
+		if !out.Prices {
+			for i := range out.Positions {
+				out.Positions[i].Price = 0
+			}
+			for i := range out.Materials {
+				out.Materials[i].Price = 0
+			}
+			for i := range out.Bill.Lines {
+				out.Bill.Lines[i].Price, out.Bill.Lines[i].Amount = 0, 0
+			}
+			out.Bill.Net, out.Bill.VAT, out.Bill.Gross = 0, 0, 0
+		}
+		return out, nil
+	}
+}
+
+func (s *Server) reportFor(r *request) (func(d *store.Detail) (any, error), *store.Detail, error) {
+	d, err := s.Store.Detail(r.Context(), r.id())
+	if err != nil {
+		return nil, nil, err
+	}
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, nil, err
+	}
+	var customer *store.Customer
+	if d.CustomerID != 0 {
+		if customer, err = s.Store.Customer(r.Context(), d.CustomerID); err != nil {
+			return nil, nil, err
+		}
+	}
+	return s.buildReport(set, customer), d, nil
+}
+
+func (s *Server) reportPreview(r *request) (any, error) {
+	build, d, err := s.reportFor(r)
+	if err != nil {
+		return nil, err
+	}
+	return build(d)
+}
+
+func (s *Server) signReport(r *request) (any, error) {
+	in, err := decode[struct{ Signer, Signature string }](r)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	in.Signer = c.require("signer", in.Signer, 120, "Bitte den Namen eingeben.")
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(in.Signature, "data:image/png;base64,"))
+	if err == nil {
+		_, err = png.DecodeConfig(bytes.NewReader(raw))
+	}
+	c.add(err == nil, "signature", "Bitte unterschreiben.")
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	build, _, err := s.reportFor(r)
+	if err != nil {
+		return nil, err
+	}
+	return created(s.Store.AddReport(r.Context(), r.id(), in.Signer, raw, r.user.Name, build))
+}
+
+// --- times and billing ---
+
+func (s *Server) period(r *request) (from, to string, err error) {
+	from, to = r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	if !validDay(from) || !validDay(to) {
+		return "", "", bad(http.StatusBadRequest, "Bitte einen Zeitraum wählen.")
+	}
+	return from, to, nil
+}
+
+func (s *Server) times(r *request) (any, error) {
+	from, to, err := s.period(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.Times(r.Context(), from, to, r.number("user"), r.number("customer"))
+}
+
+func (s *Server) billingTickets(r *request) ([]*store.Detail, error) {
+	state := store.StatusDone
+	if r.URL.Query().Get("state") == "billed" {
+		state = "billed"
+	}
+	list, err := s.Store.Tickets(r.Context(), store.Filter{State: state, Customer: r.number("customer")})
+	if err != nil {
+		return nil, err
+	}
+	out := []*store.Detail{}
+	for _, t := range list {
+		d, err := s.Store.Detail(r.Context(), t.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+func (s *Server) billing(r *request) (any, error) {
+	list, err := s.billingTickets(r)
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		store.Ticket
+		Bill   billing.Result `json:"bill"`
+		Signed bool           `json:"signed"`
+	}
+	out := []row{}
+	for _, d := range list {
+		out = append(out, row{d.Ticket, d.Bill, len(d.Reports) > 0})
+	}
+	return out, nil
+}
+
+func (s *Server) bill(r *request) (any, error) {
+	in, err := decode[struct{ IDs []int64 }](r)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.IDs) == 0 {
+		return nil, bad(http.StatusBadRequest, "Bitte mindestens ein Ticket auswählen.")
+	}
+	err = s.Store.Bill(r.Context(), in.IDs, r.user.Name)
+	if errors.Is(err, store.ErrLocked) {
+		return nil, bad(http.StatusConflict, "Ein Ticket ist nicht erledigt oder schon abgerechnet. Lade die Seite neu.")
+	}
+	return done(err)
+}
+
+// cell protects against text that a spreadsheet would run as a formula.
+func cell(v string) string {
+	if t := strings.TrimLeft(v, " \t\r\n"); t != "" && strings.ContainsRune("=+-@", rune(t[0])) {
+		return "'" + v
+	}
+	return v
+}
+
+func decimal(v int64, digits int) string {
+	s := fmt.Sprintf("%0*d", digits+1, v)
+	return s[:len(s)-digits] + "," + s[len(s)-digits:]
+}
+
+func (s *Server) billingCSV(r *request) (any, error) {
+	list, err := s.billingTickets(r)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	b.WriteString("\xef\xbb\xbf") // tells Excel that this is UTF-8
+	w := csv.NewWriter(&b)
+	w.Comma, w.UseCRLF = ';', true
+	_ = w.Write([]string{"Kunde", "Ticket", "Titel", "Erledigt", "Artikelnummer", "Bezeichnung", "Menge", "Einheit", "Einzelpreis", "Netto", "MwSt. %"})
+	for _, d := range list {
+		for _, l := range d.Bill.Lines {
+			quantity, unit := decimal(l.Quantity, 3), l.Unit
+			if l.Kind == billing.Hour {
+				quantity = decimal((int64(l.Billed)*10000+30)/60, 4)
+			}
+			_ = w.Write([]string{cell(d.Customer), d.Number, cell(d.Title), time.Unix(d.Done, 0).Format("02.01.2006"), cell(l.Number), cell(l.Name),
+				quantity, cell(unit), decimal(l.Price, 2), decimal(l.Amount, 2), decimal(int64(d.Bill.VATRate), 2)})
+		}
+	}
+	w.Flush()
+	r.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	r.w.Header().Set("Content-Disposition", `attachment; filename="abrechnung-`+time.Now().Format(time.DateOnly)+`.csv"`)
+	_, _ = r.w.Write(b.Bytes())
+	return nil, w.Error()
+}
+
+// --- customers and catalog ---
+
+func (s *Server) saveCustomer(r *request) (any, error) {
+	v, err := decode[store.Customer](r)
+	if err != nil {
+		return nil, err
+	}
+	v.ID = r.id()
+	c := checks{}
+	v.Name = c.require("name", v.Name, 200, "Bitte einen Namen eingeben.")
+	v.Number, v.Contact, v.Phone = c.limit("number", v.Number, 40), c.limit("contact", v.Contact, 200), c.limit("phone", v.Phone, 60)
+	v.Street, v.Zip, v.City = c.limit("street", v.Street, 200), c.limit("zip", v.Zip, 20), c.limit("city", v.City, 120)
+	v.Note, v.Email = c.limit("note", v.Note, 10000), strings.ToLower(c.email("email", v.Email))
+	c.add(v.Interval == 0 || billing.ValidInterval(v.Interval), "interval", "Diesen Takt gibt es nicht.")
+	c.add(v.Grouping == "" || billing.ValidGrouping(billing.Grouping(v.Grouping)), "grouping", "Diese Zusammenfassung gibt es nicht.")
+	var match []string
+	for _, m := range strings.FieldsFunc(strings.ToLower(v.MailMatch), func(r rune) bool { return strings.ContainsRune(", ;\n\t", r) }) {
+		local, domain, ok := strings.Cut(m, "@")
+		if !ok {
+			domain = local
+		}
+		c.add(strings.Contains(domain, ".") && !strings.ContainsAny(domain, "@/"), "mail_match", "„"+m+"“ ist weder eine Adresse noch eine Domain. Beispiel: example.com")
+		match = append(match, m)
+	}
+	v.MailMatch = c.limit("mail_match", strings.Join(match, ", "), 2000)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SaveCustomer(r.Context(), v))
+}
+
+func (s *Server) saveService(r *request) (any, error) {
+	v, err := decode[store.Service](r)
+	if err != nil {
+		return nil, err
+	}
+	v.ID = r.id()
+	c := checks{}
+	v.Name = c.require("name", v.Name, 200, "Bitte einen Namen eingeben.")
+	c.add(v.Unit == billing.Hour || v.Unit == billing.Flat, "unit", "Bitte die Art wählen.")
+	c.add(v.Interval == 0 || billing.ValidInterval(v.Interval), "interval", "Diesen Takt gibt es nicht.")
+	c.price(v.Price)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SaveService(r.Context(), v))
+}
+
+func (s *Server) materials(r *request) (any, error) {
+	list, total, err := s.Store.Materials(r.Context(), r.URL.Query().Get("q"), r.URL.Query().Get("archived") == "1", 200)
+	return object{"items": list, "total": total}, err
+}
+
+func checkArticle(c checks, v *store.Material) {
+	v.Number = c.limit("number", v.Number, 60)
+	v.Name = c.require("name", v.Name, 300, "Bitte einen Namen eingeben.")
+	if strings.TrimSpace(v.Unit) == "" {
+		v.Unit = "Stk."
+	}
+	v.Unit = c.limit("unit", v.Unit, 20)
+	c.price(v.Price)
+}
+
+func (s *Server) saveMaterial(r *request) (any, error) {
+	v, err := decode[store.Material](r)
+	if err != nil {
+		return nil, err
+	}
+	v.ID = r.id()
+	c := checks{}
+	checkArticle(c, &v)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	id, err := s.Store.SaveMaterial(r.Context(), v)
+	if err != nil && strings.Contains(err.Error(), "materials.number") {
+		return nil, &problem{Status: http.StatusUnprocessableEntity, Text: "Bitte prüfe die Eingaben.", Fields: checks{"number": "Diese Artikelnummer gibt es schon."}}
+	}
+	return created(id, err)
+}
+
+// parsePrice reads "1.234,56", "1234.56" and "12,5" as cents.
+func parsePrice(s string) (int64, bool) {
+	s = strings.NewReplacer("€", "", "EUR", "", " ", "", "\u00a0", "", "'", "").Replace(s)
+	if i := strings.LastIndexAny(s, ",."); i >= 0 {
+		whole, frac := s[:i], s[i+1:]
+		// a dot before exactly three digits separates thousands, unless there already is a comma
+		if s[i] == '.' && len(frac) == 3 && !strings.Contains(whole, ",") {
+			whole, frac = whole+frac, ""
+		}
+		s = strings.NewReplacer(",", "", ".", "").Replace(whole) + "." + frac
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || !(v >= 0 && v <= maxPrice/100) {
+		return 0, false
+	}
+	return int64(v*100 + 0.5), true
+}
+
+// importMaterials reads a CSV file with the columns number, name, unit and price in any order.
+func (s *Server) importMaterials(r *request) (any, error) {
+	list, err := uploads(r)
+	if err != nil {
+		return nil, err
+	}
+	data := bytes.TrimPrefix(list[0].Data, []byte("\xef\xbb\xbf"))
+	if !utf8.Valid(data) { // what Excel writes on Windows
+		if data, err = charmap.Windows1252.NewDecoder().Bytes(data); err != nil {
+			return nil, bad(http.StatusUnprocessableEntity, "Die Datei ist kein Text.")
+		}
+	}
+	head, _, _ := bytes.Cut(data, []byte("\n"))
+	cr := csv.NewReader(bytes.NewReader(data))
+	cr.FieldsPerRecord, cr.LazyQuotes, cr.TrimLeadingSpace = -1, true, true
+	for _, sep := range []rune{',', '\t', ';'} {
+		if bytes.ContainsRune(head, sep) {
+			cr.Comma = sep
+		}
+	}
+	rows, err := cr.ReadAll()
+	if err != nil || len(rows) < 2 {
+		return nil, bad(http.StatusUnprocessableEntity, "Die Datei ist keine CSV-Datei mit Kopfzeile und Artikeln.")
+	}
+	columns := map[string]int{}
+	names := map[string]string{"artikelnummer": "number", "artikelnr": "number", "artikelnr.": "number", "artnr": "number", "nummer": "number", "nr.": "number", "nr": "number", "number": "number", "sku": "number",
+		"name": "name", "bezeichnung": "name", "artikel": "name", "artikelbezeichnung": "name", "beschreibung": "name",
+		"einheit": "unit", "me": "unit", "unit": "unit",
+		"preis": "price", "vk": "price", "verkaufspreis": "price", "nettopreis": "price", "netto": "price", "einzelpreis": "price", "price": "price"}
+	for i, h := range rows[0] {
+		if key := names[strings.ToLower(strings.TrimSpace(h))]; key != "" {
+			if _, taken := columns[key]; !taken {
+				columns[key] = i
+			}
+		}
+	}
+	_, hasName := columns["name"]
+	_, hasPrice := columns["price"]
+	if !hasName || !hasPrice {
+		return nil, bad(http.StatusUnprocessableEntity, "In der Kopfzeile fehlen „Bezeichnung“ oder „Preis“.")
+	}
+	var items []store.Material
+	for n, row := range rows[1:] {
+		get := func(key string) string {
+			if i, ok := columns[key]; ok && i < len(row) {
+				return strings.TrimSpace(row[i])
+			}
+			return ""
+		}
+		if strings.Join(row, "") == "" {
+			continue
+		}
+		price, ok := parsePrice(get("price"))
+		v := store.Material{Number: get("number"), Name: get("name"), Unit: get("unit"), Price: price}
+		c := checks{}
+		c.add(ok, "price", "Der Preis „"+get("price")+"“ ist keine Zahl.")
+		checkArticle(c, &v)
+		for _, text := range c {
+			return nil, bad(http.StatusUnprocessableEntity, fmt.Sprintf("Zeile %d: %s Es wurde nichts übernommen.", n+2, text))
+		}
+		items = append(items, v)
+	}
+	added, updated, err := s.Store.ImportMaterials(r.Context(), items)
+	return object{"added": added, "updated": updated}, err
+}
+
+// --- mailbox ---
+
+func (s *Server) mails(r *request) (any, error) {
+	list, err := s.Store.Mails(r.Context(), r.URL.Query().Get("state"), 200)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		list[i].Text = ""
+	}
+	cur, err := s.Store.Cursor(r.Context())
+	return object{"items": list, "fetched": cur.Time, "error": cur.Error}, err
+}
+
+func (s *Server) mailToTicket(r *request) (any, error) {
+	return created(s.Inbox.MakeTicket(r.Context(), r.id()))
+}
+
+func (s *Server) fetchMails(r *request) (any, error) {
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo ist mit keinem Postfach verbunden.")
+	}
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	if !set.MailOn {
+		return nil, bad(http.StatusConflict, "Der Abruf ist ausgeschaltet. Einschalten kannst du ihn unter Einstellungen, Postfach.")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	defer cancel()
+	if err := s.Inbox.Fetch(ctx); err != nil {
+		cur, _ := s.Store.Cursor(r.Context())
+		if cur.Error == "" {
+			cur.Error = "Der Abruf dauert ungewöhnlich lange. Er wird in Kürze fortgesetzt."
+		}
+		return nil, bad(http.StatusBadGateway, cur.Error)
+	}
+	s.Inbox.Wake()
+	return object{"ok": true}, nil
+}
+
+// --- settings ---
+
+func (s *Server) settings(r *request) (any, error) {
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	password, err := s.Store.Secret(r.Context(), store.MailPassword)
+	if err != nil {
+		return nil, err
+	}
+	token, err := s.Store.Secret(r.Context(), store.AIToken)
+	return object{"settings": set, "mail_password_set": password != "", "ai_token_set": token != ""}, err
+}
+
+// settingsInput are the settings with new secrets; an empty secret keeps the stored one.
+type settingsInput struct {
+	store.Settings
+	MailPassword string `json:"mail_password"`
+	AIToken      string `json:"ai_token"`
+}
+
+func local(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// readSettings checks the settings and fills in the stored secrets. A stored secret is only sent
+// to the server it was entered for: a new address needs it again.
+func (s *Server) readSettings(r *request) (*settingsInput, error) {
+	old, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	in := settingsInput{Settings: old}
+	if in, err = decodeInto(r, in); err != nil {
+		return nil, err
+	}
+	c := checks{}
+	in.Company, in.CompanyAddress = c.limit("company", in.Company, 200), c.limit("company_address", in.CompanyAddress, 500)
+	in.CompanyContact = c.limit("company_contact", in.CompanyContact, 500)
+	c.add(billing.ValidInterval(in.Interval), "interval", "Diesen Takt gibt es nicht.")
+	c.add(billing.ValidGrouping(billing.Grouping(in.Grouping)), "grouping", "Diese Zusammenfassung gibt es nicht.")
+	c.add(in.VAT >= 0 && in.VAT <= 10000, "vat", "Bitte einen Satz von 0 bis 100 eingeben.")
+
+	in.MailHost, in.MailUser, in.MailFolder = c.limit("mail_host", in.MailHost, 200), c.limit("mail_user", in.MailUser, 200), c.limit("mail_folder", in.MailFolder, 200)
+	c.add(!strings.ContainsAny(in.MailHost, "/: ") || net.ParseIP(in.MailHost) != nil, "mail_host", "Nur der Name des Servers, zum Beispiel mail.example.com")
+	c.add(in.MailPort > 0 && in.MailPort < 65536, "mail_port", "Bitte einen Port von 1 bis 65535 eingeben.")
+	c.add(in.MailMinutes >= 1 && in.MailMinutes <= 1440, "mail_minutes", "Bitte 1 bis 1440 Minuten eingeben.")
+	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
+	in.AIURL, in.AIModel = strings.TrimRight(c.limit("ai_url", in.AIURL, 300), "/"), c.limit("ai_model", in.AIModel, 200)
+	u, err := url.Parse(in.AIURL)
+	c.add(err == nil && u.Host != "" && u.User == nil && (u.Scheme == "https" || (u.Scheme == "http" && local(u.Hostname()))), "ai_url", "Bitte eine Adresse mit https:// eingeben.")
+
+	if in.MailPassword == "" && old.MailHost == in.MailHost && old.MailUser == in.MailUser && old.MailPort == in.MailPort && old.MailSecurity == in.MailSecurity {
+		if in.MailPassword, err = s.Store.Secret(r.Context(), store.MailPassword); err != nil {
+			return nil, err
+		}
+	}
+	if in.AIToken = strings.TrimSpace(in.AIToken); in.AIToken == "" && old.AIURL == in.AIURL {
+		if in.AIToken, err = s.Store.Secret(r.Context(), store.AIToken); err != nil {
+			return nil, err
+		}
+	}
+	if in.MailOn {
+		c.add(in.MailHost != "", "mail_host", "Bitte den Mailserver eingeben.")
+		c.add(in.MailUser != "", "mail_user", "Bitte den Benutzernamen eingeben.")
+		c.add(in.MailFolder != "", "mail_folder", "Bitte den Ordner eingeben, meist INBOX.")
+		c.add(in.MailPassword != "", "mail_password", "Bitte das Passwort eingeben. Nach einer Änderung am Server ist es noch einmal nötig.")
+	}
+	if in.AIOn {
+		c.add(in.AIModel != "", "ai_model", "Bitte ein Modell wählen.")
+		c.add(in.AIToken != "", "ai_token", "Bitte das Token eingeben. Nach einer Änderung der Adresse ist es noch einmal nötig.")
+	}
+	return &in, c.err()
+}
+
+func decodeInto[T any](r *request, v T) (T, error) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return v, err
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return v, bad(http.StatusBadRequest, "Die Anfrage war nicht lesbar.")
+	}
+	return v, nil
+}
+
+func (s *Server) saveSettings(r *request) (any, error) {
+	in, err := s.readSettings(r)
+	if err != nil {
+		return nil, err
+	}
+	if s.Demo && (in.MailOn || in.AIOn) {
+		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach und keiner KI.")
+	}
+	if err := s.Store.SetSecret(r.Context(), store.MailPassword, in.MailPassword); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.AIToken, in.AIToken); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SaveSettings(r.Context(), in.Settings); err != nil {
+		return nil, err
+	}
+	s.Inbox.Wake()
+	return object{"ok": true}, nil
+}
+
+func (s *Server) checkMail(r *request) (any, error) {
+	in, err := s.readSettings(r)
+	if err != nil {
+		return nil, err
+	}
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach.")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	n, err := inbox.Check(ctx, inbox.AccountOf(in.Settings, in.MailPassword))
+	if err != nil {
+		return nil, bad(http.StatusBadGateway, err.Error())
+	}
+	return object{"messages": n}, nil
+}
+
+func (s *Server) checkAI(r *request) (any, error) {
+	in, err := s.readSettings(r)
+	if err != nil {
+		return nil, err
+	}
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keiner KI.")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	defer cancel()
+	client := &ai.Client{URL: in.AIURL, Token: in.AIToken, Model: in.AIModel}
+	models, err := client.Models(ctx)
+	if err != nil {
+		return nil, bad(http.StatusBadGateway, err.Error())
+	}
+	out := object{"models": models}
+	sample, err := client.Ticket(ctx, ai.Mail{From: "Erika Muster", Subject: "Drucker druckt nicht", Received: time.Now(),
+		Text: "Hallo,\n\nseit heute Morgen druckt der Drucker im Empfang nicht mehr, er zeigt Papierstau. Papier ist keins drin.\n\nViele Grüße\nErika Muster"})
+	if err != nil {
+		out["error"] = err.Error()
+	} else {
+		out["sample"] = sample.Title
+	}
+	return out, nil
+}
