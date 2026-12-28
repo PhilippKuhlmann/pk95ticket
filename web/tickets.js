@@ -4,6 +4,7 @@ import { watchOf, watchButtons, loadWatches, stopWatch } from './watch.js';
 import { editAppointment, appointmentText } from './dispatch.js';
 import { quotaBar, quotaLeft } from './contracts.js';
 import { solve, sumUp, entry, takeSteps } from './helper.js';
+import { ticketActions, onTicketActions } from './customer.js';
 const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
 
 export const go = (path, replace) => document.dispatchEvent(new CustomEvent('tk-go', { detail: { path, replace } }));
@@ -78,6 +79,22 @@ export async function list(page, { query }) {
   await draw();
 }
 
+/** Makes a ticket one's own; asks first if it is a colleague's. */
+export async function take(t) {
+  if (t.assignee_id && t.assignee_id !== state.user.id && !await window.pk95ui.confirm({ title: `${t.number} übernehmen?`, text: `Das Ticket gehört ${t.assignee}. Danach bist du zuständig, im Verlauf steht der Wechsel. Sag am besten kurz Bescheid.`, button: 'Übernehmen', tone: 'blue' })) return false;
+  const r = await api('POST', '/tickets/bulk', { ids: [t.id], assignee: state.user.id });
+  if (r.refused.length) throw new c.Problem(r.refused[0]);
+  toast(`${t.number} gehört jetzt dir.`);
+  return true;
+}
+/** Goes on with a ticket: starts its stopwatch and opens it. Others keep running. */
+export async function startOn(t) {
+  await api('POST', `/tickets/${t.id}/watch`, {});
+  await loadWatches();
+  toast(`Stoppuhr für ${t.number} läuft.`);
+  go(`/tickets/${t.id}`);
+}
+
 /** The bar for changing several tickets at once. Returns what draws it anew. */
 function bulk(page, users, done) {
   const el = page.querySelector('[data-bulk]'), picked = () => [...page.querySelectorAll('[data-pick]:checked')].map((x) => Number(x.dataset.pick)), plan = can('plan');
@@ -106,9 +123,9 @@ function bulk(page, users, done) {
 }
 
 /** The form of a ticket, new or existing. */
-export async function editTicket(t) {
+export async function editTicket(t, preset = {}) {
   const [customers, users, models] = await Promise.all([api('GET', '/customers'), api('GET', '/users'), t ? [] : api('GET', '/templates')]);
-  const v = t || { priority: 'normal', status: 'new', assignee_id: can('plan') ? 0 : state.user.id }, plan = can('plan');
+  const v = t || { priority: 'normal', status: 'new', assignee_id: can('plan') ? 0 : state.user.id, ...preset }, plan = can('plan');
   return dialog({
     title: t ? `${t.number} bearbeiten` : 'Neues Ticket', wide: true, button: t ? 'Speichern' : 'Anlegen',
     body: html`${models.length ? field('Vorlage', select('template', [['', 'Ohne Vorlage'], ...models.map((x) => [x.id, x.name, x.service])], ''), { wide: true }) : ''}${field('Titel', input('title', v.title, { required: true, maxlength: 200, placeholder: 'Was ist zu tun?' }), { required: true, wide: true })}
@@ -346,6 +363,7 @@ const closed = (title, action, label) => html`<section class="pk-panel tk-closed
 
 export async function detail(page, { params, title }) {
   const [t, users, customers, , similar, snippets] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`), api('GET', '/snippets')]);
+  const others = t.customer_id ? (await api('GET', `/tickets?customer=${t.customer_id}`)).filter((x) => x.id !== t.id) : [];
   const watch = watchOf(t.id), work = can('work', 'plan'), edits = can('work', 'plan', 'judge'), plan = can('plan');
   title(`${t.number} ${t.title}`);
   const customer = customers.find((x) => x.id === t.customer_id), locked = !!t.billed || !!t.merged_into || !edits, address = customer && [customer.street, `${customer.zip} ${customer.city}`.trim()].filter(Boolean).join(', ');
@@ -353,7 +371,7 @@ export async function detail(page, { params, title }) {
   const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
   const free = html`<span class="pk-badge">Nicht berechnet</span>`;
   page.innerHTML = html`
-  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}</h1><p>${t.number} · ${t.customer || 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : t.source === 'plan' ? ' · aus dem Wartungsplan' : t.source === 'portal' ? ' · aus dem Kundenportal' : ''}${t.hidden ? ' · im Kundenportal verborgen' : ''}</p></div>
+  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}</h1><p>${t.number} · ${t.customer ? html`<a class="pk-link" href="/customers/${t.customer_id}">${t.customer}</a>` : 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : t.source === 'plan' ? ' · aus dem Wartungsplan' : t.source === 'portal' ? ' · aus dem Kundenportal' : ''}${t.hidden ? ' · im Kundenportal verborgen' : ''}</p></div>
     <div class="pk-actions">${locked ? '' : html`${work ? watchButtons(watch) : ''}<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
       <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
@@ -389,10 +407,11 @@ export async function detail(page, { params, title }) {
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
-      ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Priorität', select('priority', c.priorities.slice().reverse(), t.priority, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Priorität</span><b>${c.nameIn(c.priorities, t.priority)}</b></div>`}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && !t.assignee_id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
+      ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Priorität', select('priority', c.priorities.slice().reverse(), t.priority, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Priorität</span><b>${c.nameIn(c.priorities, t.priority)}</b></div>`}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && t.assignee_id !== state.user.id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
       <dl class="pk-kv">${t.respond_by ? html`<div><dt>Reaktion</dt><dd>${t.responded ? `${when(t.responded)}, ${t.responded <= t.respond_by ? 'rechtzeitig' : 'zu spät'}` : `bis ${when(t.respond_by)}`}</dd></div>` : ''}${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
+    ${others.length ? html`<section class="pk-panel pk-stack" data-others><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Auch offen bei diesem Kunden <span class="pk-count pk-count--plain">${others.length}</span></h2><a class="pk-link" href="/customers/${t.customer_id}">Alles</a></div>${others.slice(0, 6).map((x) => html`<div class="tk-other"><a class="pk-link" href="/tickets/${x.id}">${x.title}</a><small>${x.number} · ${c.nameIn(c.statuses, x.status)} · ${x.assignee || 'niemand zuständig'}${x.due ? ` · fällig ${day(x.due)}` : ''}</small>${ticketActions(x)}</div>`)}${others.length > 6 ? html`<a class="pk-link" href="/customers/${t.customer_id}">${others.length - 6} weitere</a>` : ''}</section>` : ''}
     ${work && !locked && (state.settings.ai_solve || state.settings.ai_summary) ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Hilfe der KI</h2></div><div class="pk-actions">${state.settings.ai_solve ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="solve">${icon('sparkles')} Lösung vorschlagen</button>` : ''}${state.settings.ai_summary ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="summary">${icon('list')} Zusammenfassen</button>` : ''}</div></section>` : ''}
     ${t.appointments.length || plan ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Termine</h2>${plan && !t.billed ? html`<button type="button" class="pk-link" data-act="date">Termin vereinbaren</button>` : ''}</div>${t.appointments.length ? t.appointments.map((a) => html`<div class="tk-service__head"><div><b>${c.weekday(a.day)}, ${day(a.day)}</b><small>${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}${a.note ? ` · ${a.note}` : ''}</small>${dateBadge(a)}</div>${plan ? html`<div class="pk-actions">${state.settings.smtp_on ? act('tell', a.id, 'Dem Kunden mailen', 'arrow-right') : ''}${act('edit-date', a.id, 'Termin ändern', 'pencil')}${act('delete-date', a.id, 'Termin absagen', 'trash', true)}</div>` : ''}</div>`) : html`<p class="pk-muted">Noch kein Termin.</p>`}</section>` : ''}
     ${t.quota ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Kontingent des Kunden</h2></div>${quotaBar(t.quota)}<p class="pk-help">${hours(t.quota.used)} von ${hours(t.quota.minutes)} bis ${day(t.quota.to)}, ${quotaLeft(t.quota)}</p></section>` : ''}
@@ -417,7 +436,7 @@ export async function detail(page, { params, title }) {
     link: () => pickTicket(t, 'Mit Ticket verknüpfen', 'Verknüpfen', (id) => api('POST', `/tickets/${t.id}/links`, { ticket: id })), unlink: async (id) => { await api('DELETE', `/tickets/${t.id}/links/${id}`); return true; },
     merge: async () => { const into = await pickTicket(t, 'Zusammenführen mit', 'Zusammenführen', (id) => api('POST', `/tickets/${t.id}/merge`, { into: id }), true); if (into) { toast('Zusammengeführt.'); go(`/tickets/${into}`); } },
     accept: async () => { await api('POST', `/tickets/${t.id}/accept`); toast('Angenommen.'); return true; },
-    take: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: state.user.id }); toast('Das Ticket gehört jetzt dir.'); return true; },
+    take: () => take(t),
     leave: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: 0 }); toast('Abgegeben.'); return true; },
     tasks: () => dialog({ title: 'Punkte hinzufügen', button: 'Hinzufügen', body: field('Punkte', area('text', '', { rows: 5, required: true, placeholder: 'Ein Punkt je Zeile' }), { required: true, wide: true }), save: async (f) => { await api('POST', `/tickets/${t.id}/tasks`, f); } }),
     'delete-task': async (id) => { await api('DELETE', `/tasks/${id}`); return true; },
@@ -447,6 +466,7 @@ export async function detail(page, { params, title }) {
     reload();
   });
   c.onSubmit(page.querySelector('[data-note-form]'), async (f) => { await api('POST', `/tickets/${t.id}/notes`, f); reload(); });
+  onTicketActions(page, others);
   writeReply(page, t, snippets, customer);
   page.querySelector('[data-files]').addEventListener('change', async (e) => {
     const body = new FormData();

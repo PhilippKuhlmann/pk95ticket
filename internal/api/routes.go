@@ -113,6 +113,7 @@ func (s *Server) routes() {
 
 	s.handle("GET /api/customers", staff, func(r *request) (any, error) { return s.Store.Customers(r.Context()) })
 	s.handle("GET /api/customers/{id}", staff, func(r *request) (any, error) { return s.Store.Customer(r.Context(), r.id()) })
+	s.handle("GET /api/customers/{id}/overview", staff, s.customerOverview)
 	s.handle("POST /api/customers", catalog, s.saveCustomer)
 	s.handle("PUT /api/customers/{id}", catalog, s.saveCustomer)
 	s.handle("GET /api/services", staff, func(r *request) (any, error) { return s.Store.Services(r.Context()) })
@@ -1025,6 +1026,34 @@ func (s *Server) timesCSV(r *request) (any, error) {
 }
 
 // --- customers and catalog ---
+
+// customerOverview is everything one needs with a customer on the phone.
+func (s *Server) customerOverview(r *request) (any, error) {
+	ctx, id := r.Context(), r.id()
+	c, err := s.Store.Customer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	open, err := s.Store.Tickets(ctx, store.Filter{Customer: id})
+	if err != nil {
+		return nil, err
+	}
+	finished, err := s.Store.Tickets(ctx, store.Filter{Customer: id, State: "finished", Limit: 8})
+	if err != nil {
+		return nil, err
+	}
+	dates, err := s.Store.CustomerAppointments(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	quota, err := s.Store.Quota(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	plans, err := s.Store.Plans(ctx)
+	plans = slices.DeleteFunc(plans, func(p store.Plan) bool { return p.CustomerID != id || !p.Active })
+	return object{"customer": c, "open": open, "done": finished, "appointments": dates, "quota": quota, "plans": plans}, err
+}
 
 func (s *Server) saveCustomer(r *request) (any, error) {
 	v, err := decode[store.Customer](r)

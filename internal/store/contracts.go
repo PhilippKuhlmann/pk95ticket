@@ -263,6 +263,11 @@ func (s *Store) Quotas(ctx context.Context) ([]Quota, error) {
 	return out, err
 }
 
+// Quota is that of one customer, nil if there is none.
+func (s *Store) Quota(ctx context.Context, customer int64) (*Quota, error) {
+	return s.quota(ctx, s.db, customer)
+}
+
 // quota is that of one customer, nil if there is none.
 func (s *Store) quota(ctx context.Context, db querier, customer int64) (*Quota, error) {
 	found, err := list(ctx, db, scanQuota, quotaSelect+"AND id = ?", customer)

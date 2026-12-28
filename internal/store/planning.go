@@ -70,6 +70,11 @@ func (s *Store) Appointments(ctx context.Context, from, to string, user int64) (
 	return list(ctx, s.db, scanAppointment, appointmentSelect+"WHERE a.day BETWEEN ? AND ? AND (? = 0 OR a.user_id = ?) ORDER BY a.day, a.start, u.name", from, to, user, user)
 }
 
+// CustomerAppointments are those with a customer that are still to come.
+func (s *Store) CustomerAppointments(ctx context.Context, customer int64) ([]Appointment, error) {
+	return list(ctx, s.db, scanAppointment, appointmentSelect+"WHERE t.customer_id = ? AND a.day >= ? ORDER BY a.day, a.start LIMIT 10", customer, s.now().Format(time.DateOnly))
+}
+
 // Appointment returns one.
 func (s *Store) Appointment(ctx context.Context, id int64) (*Appointment, error) {
 	return one(ctx, s.db, scanAppointment, appointmentSelect+"WHERE a.id = ?", id)

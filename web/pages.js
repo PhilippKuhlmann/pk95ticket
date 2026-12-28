@@ -138,7 +138,7 @@ export const slaFields = (minutes) => c.priorities.slice().reverse().map(([p, na
 export const slaValues = (f) => Object.fromEntries(c.priorities.map(([p]) => [p, c.minutesOf(f[`sla:${p}`], `sla:${p}`)]));
 
 /** Who of a customer may sign in to the portal. */
-async function portalAccess(x) {
+export async function portalAccess(x) {
   const smtp = state.settings.smtp_on;
   const draw = async (el) => {
     const list = await api('GET', `/customers/${x.id}/contacts`), box = el.querySelector('[data-list]');
@@ -175,7 +175,7 @@ async function portalAccess(x) {
   });
 }
 
-async function editCustomer(x) {
+export async function editCustomer(x) {
   const v = x || {};
   return dialog({
     title: x ? x.name : 'Neuer Kunde', wide: true, button: x ? 'Speichern' : 'Anlegen',
@@ -216,8 +216,8 @@ export async function customers(page) {
   const list = await api('GET', '/customers');
   page.innerHTML = html`${head('Kunden', list.length === 1 ? 'Ein Kunde' : `${list.length} Kunden`, can('catalog') ? html`<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neuer Kunde</button>` : '')}
     <section class="pk-panel pk-panel--flush">${list.length ? html`<div class="pk-panel__head">${searchBox('Name, Nummer, Ort')}</div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Kunde</th><th>Kontakt</th><th>Ort</th><th>Takt</th><th>Offen</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-      ${list.map((x) => html`<tr class="${x.archived ? 'pk-table__off' : ''}"><td>${can('catalog') ? html`<button type="button" class="pk-link" data-act="edit" data-id="${x.id}">${x.name}</button>` : html`<b>${x.name}</b>`}<small>${x.number}${x.archived ? ' archiviert' : ''}</small></td><td data-label="Kontakt"><span>${x.contact}<small>${x.phone}</small></span></td><td data-label="Ort">${x.city}</td>
-        <td data-label="Takt"><span>${x.interval ? c.nameIn(c.intervals, x.interval) : html`<span class="pk-muted">Wie allgemein</span>`}<small>${x.grouping ? c.nameIn(c.groupings, x.grouping) : ''}</small></span></td><td data-label="Offen">${x.open ? html`<a class="pk-link" href="/tickets?customer=${x.id}">${x.open === 1 ? 'Ein Ticket' : `${x.open} Tickets`}</a>` : html`<span class="pk-muted">–</span>`}</td>
+      ${list.map((x) => html`<tr class="${x.archived ? 'pk-table__off' : ''}"><td><a href="/customers/${x.id}">${x.name}</a><small>${x.number}${x.archived ? ' archiviert' : ''}</small></td><td data-label="Kontakt"><span>${x.contact}<small>${x.phone}</small></span></td><td data-label="Ort">${x.city}</td>
+        <td data-label="Takt"><span>${x.interval ? c.nameIn(c.intervals, x.interval) : html`<span class="pk-muted">Wie allgemein</span>`}<small>${x.grouping ? c.nameIn(c.groupings, x.grouping) : ''}</small></span></td><td data-label="Offen">${x.open ? html`<a class="pk-link" href="/customers/${x.id}">${x.open === 1 ? 'Ein Ticket' : `${x.open} Tickets`}</a>` : html`<span class="pk-muted">–</span>`}</td>
         <td class="pk-table__act">${can('catalog') ? html`${act('portal', x.id, `Kundenportal für ${x.name}`, 'key')}${act('edit', x.id, `${x.name} bearbeiten`, 'pencil')}` : ''}</td></tr>`)}</tbody></table></div>` : c.empty('user', 'Noch keine Kunden', 'Lege den ersten Kunden an.')}</section>`;
   searchable(page);
   onAct(page, { edit: (id) => editCustomer(list.find((x) => String(x.id) === id)), portal: (id) => portalAccess(list.find((x) => String(x.id) === id)) });

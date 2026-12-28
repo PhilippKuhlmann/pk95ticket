@@ -166,7 +166,7 @@ async function ai(el) {
   });
 }
 
-const rights = [['work', 'Tickets bearbeiten', 'Tickets anlegen und abarbeiten, eigene Zeiten, Material, Antworten, Arbeitsbericht. Freie Tickets übernehmen.'],
+const rights = [['work', 'Tickets bearbeiten', 'Tickets anlegen und abarbeiten, eigene Zeiten, Material, Antworten, Arbeitsbericht. Tickets übernehmen, auch von Kollegen.'],
   ['plan', 'Disponieren', 'Eingang prüfen und annehmen, Personen zuordnen, Priorität, Fälligkeit und Kundentermine, Postfach.'],
   ['judge', 'Abrechenbarkeit entscheiden', 'Bei erledigten Tickets bestimmen, was berechnet wird. Zeiten anderer berichtigen.'],
   ['handover', 'Zusammenfassen und übergeben', 'Freigegebene Tickets zusammenfassen und ans Abrechnungssystem geben.'],

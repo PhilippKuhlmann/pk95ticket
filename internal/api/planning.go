@@ -72,9 +72,10 @@ func (r *request) allowed(old *store.Ticket, t store.Ticket) error {
 	if t.Priority != old.Priority || t.Due != old.Due {
 		return bad(http.StatusForbidden, "Priorität und Fälligkeit legt die Disposition fest.")
 	}
-	takes, returns := old.AssigneeID == 0 && t.AssigneeID == me, old.AssigneeID == me && t.AssigneeID == 0
+	// whoever has the customer on the phone goes on with it, also with a colleague's ticket
+	takes, returns := t.AssigneeID == me, old.AssigneeID == me && t.AssigneeID == 0
 	if t.AssigneeID != old.AssigneeID && !takes && !returns {
-		return bad(http.StatusForbidden, "Personen ordnet die Disposition zu. Du kannst nur freie Tickets übernehmen und eigene abgeben.")
+		return bad(http.StatusForbidden, "Personen ordnet die Disposition zu. Du kannst Tickets nur selbst übernehmen und eigene abgeben.")
 	}
 	return nil
 }

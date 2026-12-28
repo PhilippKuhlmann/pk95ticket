@@ -166,3 +166,10 @@ button.tk-away { cursor: pointer; }
 
 /* A part of the ticket with nothing in it */
 .tk-closed { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 12px; }
+
+/* Other open tickets of the customer */
+.tk-other small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-other + .tk-other { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line-soft); }
+.tk-other .tk-do { margin-top: 6px; }
+.pk-table .tk-do { flex-wrap: nowrap; justify-content: flex-end; }
+@media (max-width: 700px) { .pk-table .tk-do { justify-content: flex-start; } }

@@ -337,3 +337,39 @@ func TestAppointmentByMail(t *testing.T) {
 		t.Errorf("noted: %v", d["appointments"])
 	}
 }
+
+func TestCustomerOverview(t *testing.T) {
+	admin, tech := newServer(t)
+	mine := admin.id("POST", "/api/customers", object{"name": "Kunde", "quota": 60})
+	other := admin.id("POST", "/api/customers", object{"name": "Andere"})
+	add := func(customer int64, status string) int64 {
+		t.Helper()
+		return admin.id("POST", "/api/tickets", object{"title": status, "customer_id": customer, "status": status})
+	}
+	open, waiting, finished, merged := add(mine, "new"), add(mine, "waiting"), add(mine, "done"), add(mine, "new")
+	add(other, "new")
+	admin.do("POST", ticketPath(merged)+"/merge", object{"into": open}, 200)
+	for i, days := range []int{-2, 2} {
+		admin.do("POST", ticketPath(open)+"/appointments", object{"user_id": 2, "day": time.Now().AddDate(0, 0, days).Format(time.DateOnly), "start": fmt.Sprintf("1%d:00", i), "end": "13:00"}, 200)
+	}
+	for _, c := range []int64{mine, other} {
+		admin.do("POST", "/api/plans", object{"title": "Wartung", "customer_id": c, "priority": "normal", "unit": "month", "step": 1, "next": "2030-01-31", "active": true}, 200)
+	}
+	d := tech.do("GET", fmt.Sprintf("/api/customers/%d/overview", mine), nil, 200)
+	ids := func(key string) (out []int64) {
+		for _, x := range d[key].([]any) {
+			out = append(out, int64(x.(map[string]any)["id"].(float64)))
+		}
+		return out
+	}
+	if got := fmt.Sprint(ids("open")); got != fmt.Sprint([]int64{open, waiting}) {
+		t.Errorf("open: %s", got)
+	}
+	if got := ids("done"); len(got) != 1 || got[0] != finished {
+		t.Errorf("done, without merged ones: %v", got)
+	}
+	if len(ids("appointments")) != 1 || len(ids("plans")) != 1 || d["quota"].(map[string]any)["minutes"] != 60.0 {
+		t.Errorf("only theirs, and what is still to come: %v", d)
+	}
+	tech.do("GET", "/api/customers/99/overview", nil, 404)
+}

@@ -102,7 +102,7 @@ func words(where string, args []any, query, expr string) (string, []any) {
 
 // Filter narrows the list of tickets.
 type Filter struct {
-	State    string // open (default), incoming, new, waiting, overdue, respond, suggested, done (not handed over), judge, ready, free, billed, all
+	State    string // open (default), incoming, new, waiting, overdue, respond, suggested, done (not handed over), finished (all done), judge, ready, free, billed, all
 	Query    string
 	Customer int64
 	Assignee int64 // -1 = nobody
@@ -135,6 +135,9 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 		order = "ORDER BY c.name COLLATE NOCASE, t.done, t.id"
 	case StatusDone:
 		where += " AND t.status = 'done' AND t.billed IS NULL"
+		order = "ORDER BY t.done DESC, t.id DESC"
+	case "finished": // done, handed over or not
+		where += " AND t.status = 'done'"
 		order = "ORDER BY t.done DESC, t.id DESC"
 	case "billed":
 		where += " AND t.billed IS NOT NULL"

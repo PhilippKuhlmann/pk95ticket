@@ -23,6 +23,8 @@ SQLite, Oberfläche im PK95-Design.
 - **Reaktionszeiten** je Priorität und Kunde, gerechnet nach Geschäftszeiten, mit Warnung vor dem Ablauf. **Auswertung**
   je Kunde, Person und Monat.
 - **Kundenportal:** Kunden schreiben Anliegen, sehen den Stand und antworten, mit eigenem Zugang.
+- **Kundenseite** fürs Telefonat: alles Offene, Termine, Kontakt und Kontingent auf einen Blick. Im Ticket steht rechts, was
+  bei diesem Kunden sonst noch offen ist; ein Klick übernimmt es oder startet dort die Stoppuhr.
 - **Schneller arbeiten:** doppelte Tickets zusammenführen, Tickets verknüpfen, mehrere auf einmal ändern. Ticketvorlagen
   mit Leistung und Checkliste, Textbausteine für Antworten.
 - **Einsatzplan als Kalender-Abo** auf Handy und Computer, mit Urlaub und Abwesenheiten. Termine gehen als Kalenderdatei
@@ -100,7 +102,7 @@ Benutzer des Dienstes geben und wieder starten.
 
 | Rolle | Darf |
 |---|---|
-| Techniker | Tickets anlegen und bearbeiten, eigene Zeiten eintragen, freie Tickets übernehmen |
+| Techniker | Tickets anlegen und bearbeiten, eigene Zeiten eintragen, Tickets übernehmen, auch von Kollegen |
 | Disposition | dazu den Eingang prüfen, Personen zuordnen, Priorität, Fälligkeit, Kundentermine, Postfach, Stammdaten |
 | Abrechnung | entscheiden, was berechnet wird, Zeiten anderer berichtigen, zusammenfassen und übergeben, Stammdaten |
 | Administrator | alles, dazu Einstellungen, KI, Benutzer und Rollen |

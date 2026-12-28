@@ -7,6 +7,7 @@ import * as planning from './dispatch.js';
 import { billing } from './billing.js';
 import { contracts } from './contracts.js';
 import { stats } from './stats.js';
+import { customer } from './customer.js';
 import { templates } from './templates.js';
 import { loadWatches } from './watch.js';
 import * as settings from './settings.js';
@@ -25,6 +26,7 @@ const routes = [
   [/^\/billing$/, 'billing', 'Abrechnung', billing, ['judge', 'handover']],
   [/^\/contracts$/, 'contracts', 'Verträge', contracts],
   [/^\/stats$/, 'stats', 'Auswertung', stats, ['plan', 'judge', 'handover']],
+  [/^\/customers\/(\d+)$/, 'customers', 'Kunde', customer],
   [/^\/customers$/, 'customers', 'Kunden', pages.customers],
   [/^\/templates$/, 'templates', 'Vorlagen', templates, ['catalog']],
   [/^\/services$/, 'services', 'Leistungen', pages.services, ['catalog']],

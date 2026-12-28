@@ -63,6 +63,7 @@ func TestRights(t *testing.T) {
 		{"POST", "/api/tickets/1/tasks", true, true, false, true},
 		{"PUT", "/api/tasks/9", true, true, false, true},
 		{"DELETE", "/api/tasks/9", true, true, false, true},
+		{"GET", "/api/customers/1/overview", true, true, true, true},
 		{"GET", "/api/plans", true, true, true, true},
 		{"GET", "/api/quotas", true, true, true, true},
 		{"POST", "/api/plans", false, true, false, true},
@@ -152,7 +153,11 @@ func TestDispatch(t *testing.T) {
 	if d["accepted"] != true || d["assignee"] != "Chef" {
 		t.Errorf("assigned means checked: %v", d)
 	}
-	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 2, "priority": "high"}), 403) // not free
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 2, "priority": "high"}), 200) // a colleague's
+	if d = tech.do("GET", "/api/tickets/1", nil, 200); d["assignee"] != "Technik" || d["events"].([]any)[0].(map[string]any)["text"] != "Zuständig: Technik" {
+		t.Errorf("taken over, and everybody can see it: %v", d["assignee"])
+	}
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 3, "priority": "high"}), 403) // but not to somebody else
 
 	// appointments: nobody is sent to two places at once without being asked
 	date := object{"user_id": 2, "day": "2026-12-30", "start": "09:00", "end": "11:00"}
