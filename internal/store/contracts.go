@@ -39,6 +39,20 @@ func insertTasks(ctx context.Context, q querier, ticket int64, points []string) 
 	return nil
 }
 
+// plan gives a new ticket a service of the catalog, without times yet, and a checklist.
+func plan(ctx context.Context, q querier, ticket, service int64, points []string) error {
+	if service != 0 {
+		v, err := one(ctx, q, scanService, "SELECT "+serviceColumns+" FROM services WHERE id = ?", service)
+		if err != nil {
+			return err
+		}
+		if _, err := savePosition(ctx, q, Position{TicketID: ticket, ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Interval: v.Interval, Quantity: map[string]int64{"flat": 1000}[v.Unit], Billable: true}); err != nil {
+			return err
+		}
+	}
+	return insertTasks(ctx, q, ticket, points)
+}
+
 // AddTasks adds points to a ticket's checklist.
 func (s *Store) AddTasks(ctx context.Context, ticket int64, points []string) error {
 	return s.edit(ctx, ticket, func(tx *sql.Tx) error { return insertTasks(ctx, tx, ticket, points) })
@@ -163,9 +177,9 @@ func (s *Store) RunPlans(ctx context.Context) (int, error) {
 }
 
 // RunPlan makes the next ticket of a plan. now: also before its time.
-func (s *Store) RunPlan(ctx context.Context, plan int64, author string, now bool) (id int64, err error) {
+func (s *Store) RunPlan(ctx context.Context, planID int64, author string, now bool) (id int64, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		p, err := one(ctx, tx, scanPlan, planSelect+"WHERE p.id = ?", plan)
+		p, err := one(ctx, tx, scanPlan, planSelect+"WHERE p.id = ?", planID)
 		if err != nil {
 			return err
 		}
@@ -188,16 +202,7 @@ func (s *Store) RunPlan(ctx context.Context, plan int64, author string, now bool
 		if err := s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: "Aus dem Wartungsplan angelegt"}); err != nil {
 			return err
 		}
-		if p.ServiceID != 0 {
-			v, err := one(ctx, tx, scanService, "SELECT "+serviceColumns+" FROM services WHERE id = ?", p.ServiceID)
-			if err != nil {
-				return err
-			}
-			if _, err := savePosition(ctx, tx, Position{TicketID: id, ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Interval: v.Interval, Quantity: map[string]int64{"flat": 1000}[v.Unit], Billable: true}); err != nil {
-				return err
-			}
-		}
-		if err := insertTasks(ctx, tx, id, Points(p.Checklist)); err != nil {
+		if err := plan(ctx, tx, id, p.ServiceID, Points(p.Checklist)); err != nil {
 			return err
 		}
 		if err := s.addNotice(ctx, tx, NoticeNew, id, ""); err != nil {

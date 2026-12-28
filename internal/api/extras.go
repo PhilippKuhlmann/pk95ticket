@@ -14,7 +14,6 @@ import (
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/notify"
-	"pk95ticket/internal/similar"
 	"pk95ticket/internal/store"
 )
 
@@ -129,18 +128,12 @@ func (s *Server) similarTickets(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.Store.Solved(r.Context(), maxSolved)
+	list, err := s.alike(r, *t, 3, func(store.Solved) bool { return true })
 	if err != nil {
 		return nil, err
 	}
-	list = slices.DeleteFunc(list, func(v store.Solved) bool { return v.ID == t.ID })
-	docs := make([]similar.Doc, len(list))
-	for i, v := range list {
-		docs[i] = similar.Doc{Title: v.Title, Text: v.Description}
-	}
 	out := []object{}
-	for _, m := range similar.Find(similar.Doc{Title: t.Title, Text: t.Description}, docs, 3) {
-		v := list[m.Index]
+	for _, v := range list {
 		out = append(out, object{"id": v.ID, "number": v.Number, "title": v.Title, "customer": v.Customer, "done": v.Done, "work": v.Work})
 	}
 	return out, nil
@@ -311,6 +304,7 @@ const maxReplyFiles = 20 << 20 // together; many mail servers take no more
 
 type replyInput struct {
 	To, Subject, Text string
+	Appointment       int64 // goes along as a file for the calendar
 	files             []store.Upload
 }
 
@@ -351,6 +345,8 @@ func readReply(r *request) (replyInput, error) {
 			in.Subject = string(data)
 		case "text":
 			in.Text = string(data)
+		case "appointment":
+			in.Appointment, _ = strconv.ParseInt(string(data), 10, 64)
 		}
 	}
 }

@@ -43,15 +43,18 @@ type Appointment struct {
 	Start    string `json:"start"`
 	Minutes  int    `json:"minutes"`
 	Note     string `json:"note"`
-	Done     bool   `json:"done"` // the ticket is
+	Done     bool   `json:"done"`   // the ticket is
+	Told     int64  `json:"told"`   // when it was mailed to the customer
+	Answer   string `json:"answer"` // of the customer: yes, other (another time) or ""
+	Wish     string `json:"wish"`   // what they wrote
 }
 
 const appointmentSelect = `SELECT a.id, a.ticket_id, t.title, COALESCE(c.name,''), TRIM(COALESCE(c.street || ', ' || c.zip || ' ' || c.city,''), ', '),
-	a.user_id, u.name, a.day, a.start, a.minutes, a.note, t.status = 'done'
+	a.user_id, u.name, a.day, a.start, a.minutes, a.note, t.status = 'done', COALESCE(a.told,0), a.answer, a.answer_note
 	FROM appointments a JOIN tickets t ON t.id = a.ticket_id JOIN users u ON u.id = a.user_id LEFT JOIN customers c ON c.id = t.customer_id `
 
 func scanAppointment(row func(...any) error, a *Appointment) error {
-	err := row(&a.ID, &a.TicketID, &a.Title, &a.Customer, &a.Address, &a.UserID, &a.User, &a.Day, &a.Start, &a.Minutes, &a.Note, &a.Done)
+	err := row(&a.ID, &a.TicketID, &a.Title, &a.Customer, &a.Address, &a.UserID, &a.User, &a.Day, &a.Start, &a.Minutes, &a.Note, &a.Done, &a.Told, &a.Answer, &a.Wish)
 	a.Number = Number(a.TicketID)
 	return err
 }
@@ -100,7 +103,9 @@ func (s *Store) SaveAppointment(ctx context.Context, a Appointment, author strin
 			id, err = inserted(tx.ExecContext(ctx, "INSERT INTO appointments (ticket_id, user_id, day, start, minutes, note, created) VALUES (?,?,?,?,?,?,?)", a.TicketID, a.UserID, a.Day, a.Start, a.Minutes, a.Note, s.now().Unix()))
 		} else {
 			text = "Termin geändert: "
-			err = changed(tx.ExecContext(ctx, "UPDATE appointments SET user_id=?, day=?, start=?, minutes=?, note=? WHERE id=? AND ticket_id=?", a.UserID, a.Day, a.Start, a.Minutes, a.Note, a.ID, a.TicketID))
+			err = changed(tx.ExecContext(ctx, `UPDATE appointments SET told = CASE WHEN day = ?2 AND start = ?3 AND minutes = ?4 THEN told END,
+				answer = CASE WHEN day = ?2 AND start = ?3 AND minutes = ?4 THEN answer ELSE '' END, user_id = ?1, day = ?2, start = ?3, minutes = ?4, note = ?5
+				WHERE id = ?6 AND ticket_id = ?7`, a.UserID, a.Day, a.Start, a.Minutes, a.Note, a.ID, a.TicketID))
 		}
 		if err != nil {
 			return err

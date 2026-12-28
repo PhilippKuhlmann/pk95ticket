@@ -85,12 +85,20 @@ async function ticket(page, id) {
   const t = await api('GET', `/tickets/${id}`), src = (f) => `/api/portal/tickets/${t.id}/files/${f.id}`, picture = (f) => /^image\/(png|jpeg|gif|webp)$/.test(f.mime);
   title(t.number);
   page.innerHTML = html`<div class="pk-pagehead"><div><a class="pk-back" href="/portal">${icon('back')} Ihre Tickets</a><h1>${t.title} ${badge(t)}</h1><p>${t.number} · ${when(t.created)}</p></div></div>
-    ${t.appointments.length ? html`<section class="pk-panel pk-stack"><h2 class="pk-panel__title">Termine</h2>${t.appointments.map((a) => html`<p><b>${c.weekday(a.day)}, ${day(a.day)}</b>, ${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}</p>`)}</section>` : ''}
+    ${t.appointments.length ? html`<section class="pk-panel pk-stack"><h2 class="pk-panel__title">Termine</h2>${t.appointments.map((a) => html`<p><b>${c.weekday(a.day)}, ${day(a.day)}</b>, ${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user} ${a.answer === 'yes' ? html`<span class="pk-badge pk-badge--green">Zugesagt</span>` : a.answer === 'other' ? html`<span class="pk-badge pk-badge--yellow">Anderer Termin gewünscht</span>` : ''}</p>${a.open ? html`<div class="pk-actions">${a.answer === 'yes' ? '' : html`<button type="button" class="pk-btn pk-btn--small" data-yes="${a.id}">Passt</button>`}<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-other="${a.id}">Anderer Termin</button></div>` : ''}`)}</section>` : ''}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Nachrichten</h2></div>${t.messages.length ? html`<ul class="pk-list tk-thread">${t.messages.map((m) => html`<li class="${m.own ? '' : 'tk-theirs'}"><time>${when(m.created)}</time><div><b>${m.own ? m.author : `${m.author}, ${me.company}`}</b><p class="tk-text">${m.text}</p>
       ${m.files.some(picture) ? html`<div class="tk-pictures">${m.files.filter(picture).map((f) => html`<a href="${src(f)}" target="_blank" rel="noopener"><img src="${src(f)}" alt="${f.name}" loading="lazy"></a>`)}</div>` : ''}${m.files.filter((f) => !picture(f)).map((f) => html`<a class="pk-link" href="${src(f)}" target="_blank" rel="noopener">${f.name}</a> <small>${c.fileSize(f.size)}</small><br>`)}</div></li>`)}</ul>` : c.empty('mail', 'Noch keine Nachrichten', 'Schreiben Sie uns, wenn Sie etwas ergänzen möchten.')}</section>
     ${t.reports.length ? html`<section class="pk-panel pk-stack"><h2 class="pk-panel__title">Arbeitsberichte</h2>${t.reports.map((r) => html`<a class="pk-link" href="/portal/tickets/${t.id}/reports/${r.id}">Unterschrieben von ${r.signer}, ${when(r.created)}</a>`)}</section>` : ''}
     ${t.closed ? html`<div class="pk-note"><div>Dieses Ticket ist abgeschlossen. Für etwas Neues legen Sie bitte ein neues Anliegen an.</div></div>` : html`<section class="pk-panel"><form class="pk-stack">${field(t.status === 'done' ? 'Noch etwas offen? Mit einer Nachricht nehmen wir es wieder auf.' : 'Nachricht an uns', area('text', '', { required: true, rows: 4, maxlength: 20000 }))}${field('Fotos oder Dateien', files)}<div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn">Senden</button></div></form></section>`}`;
-  const el = page.querySelector('form');
+  page.addEventListener('click', async (e) => {
+    const yes = e.target.closest('[data-yes]')?.dataset.yes, other = e.target.closest('[data-other]')?.dataset.other;
+    if (!yes && !other) return;
+    try {
+      if (yes) { await api('POST', `/tickets/${t.id}/appointments/${yes}`, { answer: 'yes' }); c.toast('Danke, der Termin steht.'); show(); return; }
+      if (await c.dialog({ title: 'Anderer Termin', button: 'Absenden', body: field('Wann passt es Ihnen?', area('text', '', { required: true, rows: 4, maxlength: 2000, placeholder: 'Zum Beispiel: Mittwoch oder Donnerstag ab 14 Uhr' }), { required: true, wide: true }), save: async (f) => { await api('POST', `/tickets/${t.id}/appointments/${other}`, { answer: 'other', text: f.text }); } })) { c.toast('Wir melden uns mit einem neuen Vorschlag.'); show(); }
+    } catch (error) { oops(error); }
+  });
+  const el = page.querySelector('main form, section form');
   if (el) onSubmit(el, async (v) => { await api('POST', `/tickets/${t.id}/messages`, form(el, v)); c.toast('Gesendet.'); show(); });
 }
 

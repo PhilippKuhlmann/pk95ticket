@@ -3,6 +3,7 @@ import * as c from './core.js';
 import { watchOf, watchButtons, loadWatches, stopWatch } from './watch.js';
 import { editAppointment, appointmentText } from './dispatch.js';
 import { quotaBar, quotaLeft } from './contracts.js';
+import { solve, sumUp } from './helper.js';
 const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
 
 export const go = (path, replace) => document.dispatchEvent(new CustomEvent('tk-go', { detail: { path, replace } }));
@@ -18,9 +19,9 @@ export function respondBadge(t) {
   return html`<span class="pk-badge ${left < 0 ? 'pk-badge--red' : left < 3600 ? 'pk-badge--yellow' : ''}">${left < 0 ? 'Reaktion überfällig' : `Reagieren bis ${when(t.respond_by)}`}</span>`;
 }
 
-export function ticketTable(list, columns = true) {
-  return html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Ticket</th><th>Status</th>${columns ? html`<th>Kunde</th><th>Zuständig</th>` : ''}<th>Fällig</th><th class="pk-table__num">Zeit</th></tr></thead><tbody>
-    ${list.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}${columns ? '' : ` · ${t.customer || 'ohne Kunde'}`}</small></td>
+export function ticketTable(list, columns = true, pick = false) {
+  return html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${pick ? html`<th class="tk-pickcell"><label class="pk-check"><input type="checkbox" data-pick-all aria-label="Alle auswählen"><span></span></label></th>` : ''}<th>Ticket</th><th>Status</th>${columns ? html`<th>Kunde</th><th>Zuständig</th>` : ''}<th>Fällig</th><th class="pk-table__num">Zeit</th></tr></thead><tbody>
+    ${list.map((t) => html`<tr>${pick ? html`<td class="tk-pickcell">${t.billed || t.merged_into ? '' : html`<label class="pk-check"><input type="checkbox" data-pick="${t.id}" aria-label="${t.number} auswählen"><span></span></label>`}</td>` : ''}<td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}${columns ? '' : ` · ${t.customer || 'ohne Kunde'}`}</small></td>
       <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}${t.accepted ? '' : html`<span class="pk-badge pk-badge--yellow">Ungeprüft</span>`}${t.suggested ? html`<span class="pk-badge pk-badge--blue">Rückfrage bereit</span>` : ''}</span></td>
       ${columns ? html`<td data-label="Kunde">${t.customer || html`<span class="pk-badge pk-badge--yellow">Nicht zugeordnet</span>`}</td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td>` : ''}
       <td data-label="Fällig">${dueText(t)}</td><td data-label="Zeit" class="pk-table__num">${t.minutes ? hours(t.minutes) : '–'}</td></tr>`)}</tbody></table></div>`;
@@ -57,7 +58,7 @@ export async function list(page, { query }) {
       <label class="pk-search">${icon('search')}<span class="pk-sr">Tickets suchen</span><input class="pk-input" name="q" type="search" placeholder="Nummer, Titel, Kunde" value="${f.q}"></label>
       <select class="pk-input" name="state" aria-label="Status">${c.options(states, f.state)}</select>
       <select class="pk-input" name="customer" aria-label="Kunde">${c.options([['', 'Alle Kunden'], ...customers.map((x) => [x.id, x.name, x.number])], f.customer)}</select>
-      <select class="pk-input" name="assignee" aria-label="Zuständig">${c.options([['', 'Alle Zuständigen'], ['-1', 'Niemand'], ...users.map((u) => [u.id, u.name])], f.assignee)}</select></form></div><div data-list></div></section>`;
+      <select class="pk-input" name="assignee" aria-label="Zuständig">${c.options([['', 'Alle Zuständigen'], ['-1', 'Niemand'], ...users.map((u) => [u.id, u.name])], f.assignee)}</select></form></div><div data-list></div></section><div data-bulk hidden class="tk-bulk"></div>`;
   const form = page.querySelector('form');
   let run = 0;
   const draw = async () => {
@@ -66,8 +67,10 @@ export async function list(page, { query }) {
     if (mine !== run) return;
     if (page.isConnected) history.replaceState(null, '', '/tickets' + (String(params) ? '?' + params : ''));
     page.querySelector('[data-count]').textContent = found.length === 1 ? 'Ein Ticket' : `${found.length} Tickets`;
-    page.querySelector('[data-list]').innerHTML = found.length ? ticketTable(found) : c.empty('search', 'Kein Ticket gefunden', 'Ändere die Suche oder lege ein neues Ticket an.');
+    page.querySelector('[data-list]').innerHTML = found.length ? ticketTable(found, true, can('work', 'plan')) : c.empty('search', 'Kein Ticket gefunden', 'Ändere die Suche oder lege ein neues Ticket an.');
+    bar();
   };
+  const bar = bulk(page, users, () => draw());
   form.addEventListener('submit', (e) => e.preventDefault());
   form.addEventListener('input', c.later(() => draw().catch(oops)));
   form.addEventListener('change', () => draw().catch(oops));
@@ -75,13 +78,40 @@ export async function list(page, { query }) {
   await draw();
 }
 
+/** The bar for changing several tickets at once. Returns what draws it anew. */
+function bulk(page, users, done) {
+  const el = page.querySelector('[data-bulk]'), picked = () => [...page.querySelectorAll('[data-pick]:checked')].map((x) => Number(x.dataset.pick)), plan = can('plan');
+  const draw = () => {
+    const n = picked().length;
+    el.hidden = !n;
+    if (!n || el.firstElementChild) { const b = el.querySelector('b'); if (b) b.textContent = n === 1 ? 'Ein Ticket' : `${n} Tickets`; return; }
+    el.innerHTML = html`<form class="pk-filters"><b>${n === 1 ? 'Ein Ticket' : `${n} Tickets`}</b>
+      <select class="pk-input" name="status" aria-label="Neuer Status">${c.options([['', 'Status …'], ...c.statuses], '')}</select>
+      <select class="pk-input" name="assignee" aria-label="Neuer Zuständiger">${c.options([['', 'Zuständig …'], ['0', 'Niemand'], ...users.filter((u) => u.active && (plan || u.id === state.user.id)).map((u) => [u.id, u.name])], '')}</select>
+      ${plan ? html`<select class="pk-input" name="priority" aria-label="Neue Priorität">${c.options([['', 'Priorität …'], ...c.priorities], '')}</select>` : ''}
+      <button type="submit" class="pk-btn">Ändern</button></form>`;
+    c.onSubmit(el.querySelector('form'), async (f) => {
+      const r = await api('POST', '/tickets/bulk', { ids: picked(), status: f.status, priority: f.priority || '', assignee: f.assignee === '' ? null : Number(f.assignee) });
+      if (r.changed) toast(r.changed === 1 ? 'Ein Ticket geändert.' : `${r.changed} Tickets geändert.`);
+      el.innerHTML = '';
+      await done();
+      if (r.refused.length) await dialog({ title: 'Nicht alles ging', body: html`<div class="pk-form__wide"><p>Diese Tickets sind, wie sie waren:</p><ul class="pk-bullets">${r.refused.map((x) => html`<li>${x}</li>`)}</ul></div>` });
+    });
+  };
+  page.addEventListener('change', (e) => {
+    if (e.target.matches('[data-pick-all]')) page.querySelectorAll('[data-pick]').forEach((x) => { x.checked = e.target.checked; });
+    if (e.target.matches('[data-pick], [data-pick-all]')) { e.stopPropagation(); draw(); }
+  });
+  return draw;
+}
+
 /** The form of a ticket, new or existing. */
 export async function editTicket(t) {
-  const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);
+  const [customers, users, models] = await Promise.all([api('GET', '/customers'), api('GET', '/users'), t ? [] : api('GET', '/templates')]);
   const v = t || { priority: 'normal', status: 'new', assignee_id: can('plan') ? 0 : state.user.id }, plan = can('plan');
   return dialog({
     title: t ? `${t.number} bearbeiten` : 'Neues Ticket', wide: true, button: t ? 'Speichern' : 'Anlegen',
-    body: html`${field('Titel', input('title', v.title, { required: true, maxlength: 200, placeholder: 'Was ist zu tun?' }), { required: true, wide: true })}
+    body: html`${models.length ? field('Vorlage', select('template', [['', 'Ohne Vorlage'], ...models.map((x) => [x.id, x.name, x.service])], ''), { wide: true }) : ''}${field('Titel', input('title', v.title, { required: true, maxlength: 200, placeholder: 'Was ist zu tun?' }), { required: true, wide: true })}
       ${field('Kunde', select('customer_id', [['0', 'Noch nicht zugeordnet'], ...customers.filter((x) => !x.archived || x.id === v.customer_id).map((x) => [x.id, x.name, x.number])], v.customer_id || 0))}
       ${field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => plan ? u.active || u.id === v.assignee_id : u.id === state.user.id || u.id === v.assignee_id).map((u) => [u.id, u.name])], v.assignee_id || 0), { help: plan ? '' : 'Andere Personen ordnet die Disposition zu.' })}
       ${field('Beschreibung', area('description', v.description, { rows: 5 }), { wide: true })}
@@ -91,6 +121,16 @@ export async function editTicket(t) {
     ready: (el) => {
       const form = el.querySelector('form');
       form.elements.title.focus();
+      let filled = {}; // what the template wrote may go again, what somebody typed stays
+      form.elements.template?.addEventListener('change', () => {
+        const x = models.find((one) => String(one.id) === form.elements.template.value) || { title: '', description: '', priority: 'normal' };
+        for (const k of ['title', 'description', 'priority']) {
+          const e = form.elements[k];
+          if (k !== 'priority' && e.value && e.value !== filled[k]) continue;
+          e.value = filled[k] = x[k];
+          e.dispatchEvent(new Event(k === 'priority' ? 'change' : 'input', { bubbles: true }));
+        }
+      });
       // the contact of the customer, as long as nothing else was typed
       form.elements.customer_id.addEventListener('change', () => {
         const x = customers.find((one) => String(one.id) === form.elements.customer_id.value);
@@ -99,7 +139,7 @@ export async function editTicket(t) {
     },
     save: async (f) => {
       const body = { ...v, ...f, customer_id: Number(f.customer_id), assignee_id: Number(f.assignee_id) };
-      if (t) { await api('PUT', `/tickets/${t.id}`, body); toast('Gespeichert.'); if (can('catalog') && body.customer_id && body.customer_id !== t.customer_id && body.email) setTimeout(() => rememberSender(body.email, customers.find((x) => x.id === body.customer_id)).catch(oops)); reload(); } else { const { id } = await api('POST', '/tickets', body); toast('Ticket angelegt.'); go(`/tickets/${id}`); }
+      if (t) { await api('PUT', `/tickets/${t.id}`, body); toast('Gespeichert.'); if (can('catalog') && body.customer_id && body.customer_id !== t.customer_id && body.email) setTimeout(() => rememberSender(body.email, customers.find((x) => x.id === body.customer_id)).catch(oops)); reload(); } else { const { id } = await api('POST', '/tickets', { ...body, template_id: Number(f.template || 0) }); toast('Ticket angelegt.'); go(`/tickets/${id}`); }
     },
   });
 }
@@ -302,10 +342,10 @@ export function billTable(bill) {
 }
 
 export async function detail(page, { params, title }) {
-  const [t, users, customers, , similar] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`)]);
+  const [t, users, customers, , similar, snippets] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`), api('GET', '/snippets')]);
   const watch = watchOf(t.id), work = can('work', 'plan'), edits = can('work', 'plan', 'judge'), plan = can('plan');
   title(`${t.number} ${t.title}`);
-  const customer = customers.find((x) => x.id === t.customer_id), locked = !!t.billed || !edits, address = customer && [customer.street, `${customer.zip} ${customer.city}`.trim()].filter(Boolean).join(', ');
+  const customer = customers.find((x) => x.id === t.customer_id), locked = !!t.billed || !!t.merged_into || !edits, address = customer && [customer.street, `${customer.zip} ${customer.city}`.trim()].filter(Boolean).join(', ');
   const phone = t.phone || customer?.phone;
   const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
   const free = html`<span class="pk-badge">Nicht berechnet</span>`;
@@ -314,7 +354,8 @@ export async function detail(page, { params, title }) {
     <div class="pk-actions">${locked ? '' : html`${work ? watchButtons(watch) : ''}<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
       <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
-        ${t.billed ? html`<p>Übergeben, nichts mehr zu ändern.</p>` : html`${work ? html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button>` : ''}${edits ? html`<button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>` : ''}${plan ? html`<button type="button" data-act="date">${icon('calendar')} Termin vereinbaren</button>` : ''}${isAdmin() ? html`<a href="/ai?ticket=${t.id}&amp;from=${c.isoDay(new Date(t.created * 1000))}&amp;to=${c.isoDay(new Date())}">${icon('sparkles')} KI-Aufrufe ansehen</a><hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
+        ${t.billed || t.merged_into ? html`<p>${t.billed ? 'Übergeben' : 'Zusammengeführt'}, nichts mehr zu ändern.</p>` : html`${work ? html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button>` : ''}${edits ? html`<button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>` : ''}${plan ? html`<button type="button" data-act="date">${icon('calendar')} Termin vereinbaren</button>` : ''}${work ? html`<button type="button" data-act="link">${icon('link')} Mit Ticket verknüpfen</button>` : ''}${plan ? html`<button type="button" data-act="merge">${icon('sync')} Zusammenführen mit …</button>` : ''}${isAdmin() ? html`<a href="/ai?ticket=${t.id}&amp;from=${c.isoDay(new Date(t.created * 1000))}&amp;to=${c.isoDay(new Date())}">${icon('sparkles')} KI-Aufrufe ansehen</a><hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
+  ${t.merged_into ? html`<div class="pk-note"><div><b>Zusammengeführt mit T-${t.merged_into + 1000}</b>Alles aus diesem Ticket steht jetzt dort. Antworten auf die alte Nummer kommen auch dort an.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets/${t.merged_into}">Öffnen</a></div>` : ''}
   ${!t.accepted && t.status !== 'done' ? html`<div class="pk-note pk-note--yellow"><div><b>Noch nicht geprüft</b>${plan ? 'Stimmen Kunde, Priorität und Zuständiger?' : 'Die Disposition hat dieses Ticket noch nicht angenommen.'}</div>${plan ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="accept">Annehmen</button>` : ''}</div>` : ''}
   ${!t.customer_id && !locked && work ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">Zuordnen</button></div>` : ''}
   <div class="tk-ticket"><div class="pk-stack">
@@ -336,6 +377,7 @@ export async function detail(page, { params, title }) {
       ${state.settings.smtp_on ? html`<form class="pk-stack tk-write" data-reply-form${t.suggestion ? '' : html` hidden`}>
         ${t.suggestion ? html`<div class="pk-note" data-suggestion><div><b>Die KI schlägt eine Rückfrage vor</b>${t.suggestion.missing ? html`Es fehlt noch:<ul class="pk-bullets">${t.suggestion.missing.split('\n').map((m) => html`<li>${m}</li>`)}</ul>` : 'Es fehlen noch Angaben.'}</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-drop>Verwerfen</button></div>` : ''}
         <div class="pk-form">${field('An', input('to', t.suggestion?.to || t.email || customer?.email, { type: 'email', required: true }), { required: true })}${field('Betreff', input('subject', `[${t.number}] ${t.title}`, { required: true, maxlength: 300 }), { required: true })}</div>
+        ${snippets.length ? field('Textbaustein', select('snippet', [['', 'Einfügen …'], ...snippets.map((x) => [x.id, x.name])], '')) : ''}<input type="hidden" name="appointment">
         ${field('Text', area('text', t.suggestion?.text, { rows: 6, required: true, placeholder: state.settings.ai_reply ? 'Schreib selbst, oder nur Stichworte und lass die KI daraus einen Text machen.' : '' }), { required: true, help: state.settings.signature ? 'Die Signatur kommt beim Senden von selbst dazu.' : '' })}
         ${field('Anhänge', input('files', '', { type: 'file', multiple: true }))}
         <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>`
@@ -344,13 +386,15 @@ export async function detail(page, { params, title }) {
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
-      ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && !t.assignee_id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
+      ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Priorität', select('priority', c.priorities.slice().reverse(), t.priority, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Priorität</span><b>${c.nameIn(c.priorities, t.priority)}</b></div>`}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && !t.assignee_id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
       <dl class="pk-kv">${t.respond_by ? html`<div><dt>Reaktion</dt><dd>${t.responded ? `${when(t.responded)}, ${t.responded <= t.respond_by ? 'rechtzeitig' : 'zu spät'}` : `bis ${when(t.respond_by)}`}</dd></div>` : ''}${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
-    ${t.appointments.length || plan ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Termine</h2>${plan && !t.billed ? html`<button type="button" class="pk-link" data-act="date">Termin vereinbaren</button>` : ''}</div>${t.appointments.length ? t.appointments.map((a) => html`<div class="tk-service__head"><div><b>${c.weekday(a.day)}, ${day(a.day)}</b><small>${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}${a.note ? ` · ${a.note}` : ''}</small></div>${plan ? html`<div class="pk-actions">${state.settings.smtp_on ? act('tell', a.id, 'Dem Kunden mailen', 'arrow-right') : ''}${act('edit-date', a.id, 'Termin ändern', 'pencil')}${act('delete-date', a.id, 'Termin absagen', 'trash', true)}</div>` : ''}</div>`) : html`<p class="pk-muted">Noch kein Termin.</p>`}</section>` : ''}
+    ${work && !locked && (state.settings.ai_solve || state.settings.ai_summary) ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Hilfe der KI</h2></div><div class="pk-actions">${state.settings.ai_solve ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="solve">${icon('sparkles')} Lösung vorschlagen</button>` : ''}${state.settings.ai_summary ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="summary">${icon('list')} Zusammenfassen</button>` : ''}</div></section>` : ''}
+    ${t.appointments.length || plan ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Termine</h2>${plan && !t.billed ? html`<button type="button" class="pk-link" data-act="date">Termin vereinbaren</button>` : ''}</div>${t.appointments.length ? t.appointments.map((a) => html`<div class="tk-service__head"><div><b>${c.weekday(a.day)}, ${day(a.day)}</b><small>${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}${a.note ? ` · ${a.note}` : ''}</small>${dateBadge(a)}</div>${plan ? html`<div class="pk-actions">${state.settings.smtp_on ? act('tell', a.id, 'Dem Kunden mailen', 'arrow-right') : ''}${act('edit-date', a.id, 'Termin ändern', 'pencil')}${act('delete-date', a.id, 'Termin absagen', 'trash', true)}</div>` : ''}</div>`) : html`<p class="pk-muted">Noch kein Termin.</p>`}</section>` : ''}
     ${t.quota ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Kontingent des Kunden</h2></div>${quotaBar(t.quota)}<p class="pk-help">${hours(t.quota.used)} von ${hours(t.quota.minutes)} bis ${day(t.quota.to)}, ${quotaLeft(t.quota)}</p></section>` : ''}
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Berechnete Zeit</h2>${t.status === 'done' ? html`<span class="pk-badge ${{ yes: 'pk-badge--green', no: '' }[t.charge] ?? 'pk-badge--yellow'}">${t.billed ? 'Übergeben' : { yes: 'Abrechenbar', no: 'Nicht abrechenbar' }[t.charge] || 'Wird geprüft'}</span>` : ''}</div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
+    ${t.links.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Verknüpft</h2></div>${t.links.map((l) => html`<div class="tk-service__head"><div><a class="pk-link" href="/tickets/${l.id}">${l.title}</a><small>${l.number} · ${c.nameIn(c.statuses, l.status)}</small></div>${work ? html`<div class="pk-actions">${act('unlink', l.id, 'Verknüpfung lösen', 'x')}</div>` : ''}</div>`)}</section>` : ''}
     ${similar.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Ähnliche Tickets</h2></div>${similar.map((x) => html`<div class="tk-similar"><a class="pk-link" href="/tickets/${x.id}">${x.title}</a><small>${x.number}${x.customer ? ` · ${x.customer}` : ''} · ${when(x.done).split(',')[0]}</small>${x.work ? html`<p>${x.work}</p>` : ''}</div>`)}</section>` : ''}
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Dateien und Berichte</h2></div>
       ${t.reports.map((r) => html`<a class="pk-link" href="/reports/${r.id}">Arbeitsbericht, ${r.signer}, ${when(r.created)}</a>`)}
@@ -365,13 +409,16 @@ export async function detail(page, { params, title }) {
     start: async () => { await api('POST', `/tickets/${t.id}/watch`, {}); await loadWatches(); return true; },
     pause: async () => { await api('POST', `/watches/${watch.id}/pause`); await loadWatches(); return true; },
     stop: async () => { const services = await api('GET', '/services'), next = position(String(watch.position_id)) || nextService(t); return stopWatch(watchOf(t.id), serviceOptions(t, services, next ? `p${next.id}` : ''), planned(next), { button: polishButton, ready: polish }); },
+    solve: (id, b) => solve(t, b), summary: (id, b) => sumUp(t, b),
+    link: () => pickTicket(t, 'Mit Ticket verknüpfen', 'Verknüpfen', (id) => api('POST', `/tickets/${t.id}/links`, { ticket: id })), unlink: async (id) => { await api('DELETE', `/tickets/${t.id}/links/${id}`); return true; },
+    merge: async () => { const into = await pickTicket(t, 'Zusammenführen mit', 'Zusammenführen', (id) => api('POST', `/tickets/${t.id}/merge`, { into: id }), true); if (into) { toast('Zusammengeführt.'); go(`/tickets/${into}`); } },
     accept: async () => { await api('POST', `/tickets/${t.id}/accept`); toast('Angenommen.'); return true; },
     take: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: state.user.id }); toast('Das Ticket gehört jetzt dir.'); return true; },
     leave: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: 0 }); toast('Abgegeben.'); return true; },
     tasks: () => dialog({ title: 'Punkte hinzufügen', button: 'Hinzufügen', body: field('Punkte', area('text', '', { rows: 5, required: true, placeholder: 'Ein Punkt je Zeile' }), { required: true, wide: true }), save: async (f) => { await api('POST', `/tickets/${t.id}/tasks`, f); } }),
     'delete-task': async (id) => { await api('DELETE', `/tasks/${id}`); return true; },
     date: () => editAppointment({ ticket: t }), 'edit-date': (id) => editAppointment({ a: t.appointments.find((a) => String(a.id) === id) }), 'delete-date': (id) => remove('Termin absagen?', `/appointments/${id}`, 'Dem Kunden musst du selbst Bescheid geben.')(),
-    tell: (id) => { const a = t.appointments.find((x) => String(x.id) === id), f = page.querySelector('[data-reply-form]'); page.querySelector('[data-write] [value=reply]').click(); f.elements.text.value = appointmentText(a); f.elements.text.dispatchEvent(new Event('input', { bubbles: true })); f.elements.subject.value = `[${t.number}] Termin am ${day(a.day)}`; page.querySelector('[data-write]').scrollIntoView({ block: 'start', behavior: 'smooth' }); },
+    tell: (id) => { const a = t.appointments.find((x) => String(x.id) === id), f = page.querySelector('[data-reply-form]'); page.querySelector('[data-write] [value=reply]').click(); f.elements.text.value = appointmentText(a); f.elements.text.dispatchEvent(new Event('input', { bubbles: true })); f.elements.subject.value = `[${t.number}] Termin am ${day(a.day)}`; f.elements.appointment.value = a.id; toast('Der Termin geht als Kalenderdatei mit.'); page.querySelector('[data-write]').scrollIntoView({ block: 'start', behavior: 'smooth' }); },
     time: (id) => recordTime({ ticket: t, position: position(id) }), 'edit-time': (id) => recordTime({ ticket: t, time: time(id) }), 'delete-time': (id) => remove('Zeit löschen?', `/times/${id}`)(),
     service: () => editPosition(t), 'edit-service': (id) => editPosition(t, position(id)), 'delete-service': (id) => remove(`${position(id).name} löschen?`, `/positions/${id}`)(),
     material: () => editMaterial(t), 'edit-material': (id) => editMaterial(t, material(id)), 'delete-material': (id) => remove(`${material(id).name} löschen?`, `/ticket-materials/${id}`)(),
@@ -382,7 +429,7 @@ export async function detail(page, { params, title }) {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     b.closest('details')?.removeAttribute('open');
-    try { if (await actions[b.dataset.act](b.dataset.id)) reload(); } catch (error) { oops(error); }
+    try { if (await actions[b.dataset.act](b.dataset.id, b)) reload(); } catch (error) { oops(error); }
   });
   page.addEventListener('change', async (e) => {
     const k = e.target.closest('[data-task]');
@@ -392,11 +439,11 @@ export async function detail(page, { params, title }) {
   page.querySelector('[data-quick]').addEventListener('change', async (e) => {
     const f = c.values(e.currentTarget), left = t.tasks - t.tasks_done;
     if (f.status === 'done' && t.status !== 'done' && left && !await window.pk95ui.confirm({ title: 'Trotzdem erledigt?', text: left === 1 ? 'In der Checkliste ist noch ein Punkt offen.' : `In der Checkliste sind noch ${left} Punkte offen.`, button: 'Erledigt', tone: 'blue' })) { reload(); return; }
-    try { await api('PUT', `/tickets/${t.id}`, { ...t, status: f.status, assignee_id: 'assignee_id' in f ? Number(f.assignee_id) : t.assignee_id }); toast('Gespeichert.'); } catch (error) { oops(error); }
+    try { await api('PUT', `/tickets/${t.id}`, { ...t, status: f.status, priority: f.priority || t.priority, assignee_id: 'assignee_id' in f ? Number(f.assignee_id) : t.assignee_id }); toast('Gespeichert.'); } catch (error) { oops(error); }
     reload();
   });
   c.onSubmit(page.querySelector('[data-note-form]'), async (f) => { await api('POST', `/tickets/${t.id}/notes`, f); reload(); });
-  writeReply(page, t);
+  writeReply(page, t, snippets, customer);
   page.querySelector('[data-files]').addEventListener('change', async (e) => {
     const body = new FormData();
     for (const f of e.target.files || []) body.append('file', f);
@@ -404,6 +451,22 @@ export async function detail(page, { params, title }) {
     try { await api('POST', `/tickets/${t.id}/files`, body); toast('Hochgeladen.'); reload(); } catch (error) { oops(error); }
   });
 }
+/** What the customer says to an appointment. */
+export const dateBadge = (a) => a.answer === 'yes' ? html`<span class="pk-badge pk-badge--green">Zugesagt</span>` : a.answer === 'other' ? html`<span class="pk-badge pk-badge--yellow">Wünscht anderen Termin</span>` : a.told ? html`<span class="pk-badge">Verschickt</span>` : '';
+
+/** Asks for another ticket and does something with it. Resolves to its id. */
+async function pickTicket(t, title, button, run, merge) {
+  const list = (await api('GET', `/tickets?state=${merge ? 'open' : 'all'}`)).filter((x) => x.id !== t.id && !x.merged_into && (!merge || !t.customer_id || !x.customer_id || x.customer_id === t.customer_id));
+  if (!list.length) throw new c.Problem(merge ? 'Es gibt kein passendes offenes Ticket dieses Kunden.' : 'Es gibt kein anderes Ticket.');
+  let chosen = 0;
+  const ok = await dialog({
+    title, button, body: html`${field('Ticket', select('ticket', [['', 'Bitte wählen'], ...list.map((x) => [x.id, `${x.number} ${x.title}`, x.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
+      ${merge ? html`<div class="pk-note pk-note--yellow pk-form__wide"><div><b>Das lässt sich nicht rückgängig machen</b>Verlauf, Zeiten, Material, Dateien und Termine von ${t.number} wandern in das gewählte Ticket. ${t.number} bleibt leer zurück und verweist darauf.</div></div>` : ''}`,
+    save: async (f) => { chosen = Number(f.ticket); await run(chosen); },
+  });
+  return ok ? chosen : 0;
+}
+
 /** What came or went with a mail: pictures as such, everything else by name. */
 export const attachments = (t, e) => {
   const all = t.files.filter((f) => f.event_id === e.id), seen = all.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.mime)), rest = all.filter((f) => !seen.includes(f));
@@ -415,7 +478,7 @@ const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}`;
 const sender = (author) => author.match(/<([^<>]+)>$/)?.[1] || author;
 
 /** The form for an answer: written by hand, drafted by the AI, or its question to send. Only a click sends it. */
-function writeReply(page, t) {
+function writeReply(page, t, snippets, customer) {
   const form = page.querySelector('[data-reply-form]'), note = page.querySelector('[data-note-form]'), text = form.elements?.text;
   const show = (reply) => {
     form.hidden = !reply;
@@ -434,6 +497,16 @@ function writeReply(page, t) {
   if (!text) return; // sending is not set up
   form.querySelector('[data-drop]')?.addEventListener('click', async () => { try { await api('DELETE', `/tickets/${t.id}/suggestion`); reload(); } catch (error) { oops(error); } });
   const put = (value) => { text.value = value; text.dispatchEvent(new Event('input', { bubbles: true })); };
+  form.elements.snippet?.addEventListener('change', (e) => {
+    const x = snippets.find((one) => String(one.id) === e.target.value);
+    if (!x) return;
+    const known = { kontakt: t.contact || customer?.contact, kunde: t.customer, ticket: t.number, titel: t.title, techniker: state.user.name, firma: state.settings.company };
+    const filled = x.text.replace(/\{(\p{L}+)\}/gu, (all, name) => name.toLowerCase() in known ? known[name.toLowerCase()] || `[${name}]` : all), at = text.selectionStart ?? text.value.length;
+    put(text.value.slice(0, at) + filled + text.value.slice(text.selectionEnd ?? at));
+    text.focus();
+    e.target.value = '';
+    e.target.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   const draft = form.querySelector('[data-draft]'), undo = form.querySelector('[data-undo]');
   let mine = '';
   draft?.addEventListener('click', async () => {
@@ -454,7 +527,7 @@ function writeReply(page, t) {
     const gap = f.text.match(/\[[^\]\n]{1,60}\]/);
     if (gap && !await window.pk95ui.confirm({ title: 'Platzhalter stehen lassen?', text: `Im Text steht noch „${gap[0]}“.`, button: 'Trotzdem senden', tone: 'blue' })) return;
     const body = new FormData();
-    for (const k of ['to', 'subject', 'text']) body.append(k, f[k]);
+    for (const k of ['to', 'subject', 'text', 'appointment']) body.append(k, f[k]);
     for (const file of form.querySelector('[name=files]').files) body.append('files', file);
     await api('POST', `/tickets/${t.id}/reply`, body);
     toast('E-Mail verschickt.');

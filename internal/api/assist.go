@@ -78,6 +78,16 @@ func (s *Server) reply(r *request) (any, error) {
 	if !strings.Contains(in.Subject, t.Number) { // brings an answer back into this ticket
 		in.Subject = "[" + t.Number + "] " + in.Subject
 	}
+	if in.Appointment != 0 {
+		a, err := s.Store.Appointment(r.Context(), in.Appointment)
+		if err != nil {
+			return nil, err
+		}
+		if a.TicketID != t.ID {
+			return nil, store.ErrNotFound
+		}
+		in.files = append(in.files, invitation(set, a))
+	}
 	text := in.Text
 	if set.Signature != "" {
 		text += "\n\n" + set.Signature
@@ -103,6 +113,11 @@ func (s *Server) reply(r *request) (any, error) {
 	if err := s.Store.AddSent(ctx, t.ID, id, r.user.Name, "An: "+in.To+"\n"+in.Subject+note+"\n\n"+text, in.files); err != nil {
 		slog.Error("reply sent but not noted", "ticket", t.Number, "error", err)
 		return nil, bad(http.StatusInternalServerError, "Die E-Mail ist verschickt, steht aber nicht im Verlauf. Bitte nicht noch einmal senden.")
+	}
+	if in.Appointment != 0 {
+		if err := s.Store.Told(ctx, in.Appointment); err != nil {
+			slog.Error("appointment sent but not noted", "ticket", t.Number, "error", err)
+		}
 	}
 	return object{"ok": true}, nil
 }

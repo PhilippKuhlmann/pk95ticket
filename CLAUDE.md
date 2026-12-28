@@ -14,7 +14,8 @@ Features and rules for users: `README.md` (German, keep current).
   comes from the sender's address, never from the model.
 - `internal/assist` is the only way to the AI: it checks whether a use is on, picks the model and logs every call with
   its cost, also failed ones. A new use = constant in `store`, entry in `assist.Tasks`, prompt and parser in
-  `ai/tasks.go`, method in `assist`. Internal notes and times never go to the AI.
+  `ai/tasks.go`, method in `assist`. Internal notes and working hours never go to the AI; what
+  was done (the texts of the times) only for solving and summing up, similar tickets without their customer.
 - `internal/outbox` sends only what a person has just sent; no automatic mails to customers.
 - What the AI was asked and answered (`ai_texts`) is customer data: administrators only, gone after `ai_keep` days and with
   its ticket. Ticket numbers are never used twice (`ticket.last`).
@@ -29,6 +30,9 @@ Features and rules for users: `README.md` (German, keep current).
 - Portal (`internal/api/portal.go`, `store/contacts.go`, `web/portal.*`): for strangers. A `Contact` is never a `User`; own
   tables, cookie and routes (`s.portal`). Every ticket goes through `theirs`, every answer is put together field by field:
   never send a store type out. New things in a ticket stay inside until `TestPortalKeepsSecrets` says otherwise.
+- A merged ticket stays as an empty row (`merged_into`): `unlocked` refuses it, lists and numbers leave it out, answers to its
+  number go to the other. A new table with a `ticket_id` belongs into `Merge`.
+- `GET /api/calendar/{token}` is the only page of a user without a session: read only, a token of its own, only its hash is kept.
 - Response times: `respond_by` is set when a ticket is made, `respond` notes the first reaction; business hours are
   `internal/worktime`. `internal/routine` runs what is due by the clock.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.

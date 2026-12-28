@@ -130,6 +130,13 @@ func (s *Server) saveAppointment(r *request) (any, error) {
 		return nil, err
 	}
 	if !in.Force {
+		away, err := s.Store.Absences(r.Context(), a.Day, a.Day, a.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if len(away) > 0 {
+			return nil, &problem{Status: http.StatusConflict, Text: u.Name + " ist an dem Tag nicht da (" + store.AbsenceNames[away[0].Kind] + ")", Fields: checks{"overlap": "1"}}
+		}
 		other, err := s.Store.Overlapping(r.Context(), a)
 		if err != nil {
 			return nil, err

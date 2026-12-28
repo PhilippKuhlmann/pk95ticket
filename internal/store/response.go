@@ -176,7 +176,7 @@ func (s *Store) Stats(ctx context.Context, from, to string) (*Stats, error) {
 	}, `SELECT COALESCE(t.customer_id,0), COALESCE(c.name,''), COALESCE(t.assignee_id,0), COALESCE(u.name,''), t.priority, t.created, COALESCE(t.done,0),
 		COALESCE(t.respond_by,0), COALESCE(t.responded,0), COALESCE(c.sla,''), t.status = 'done'
 		FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id
-		WHERE t.created BETWEEN ? AND ? OR t.done BETWEEN ? AND ?`, a.Unix(), b.Unix()-1, a.Unix(), b.Unix()-1)
+		WHERE t.merged_into IS NULL AND (t.created BETWEEN ? AND ? OR t.done BETWEEN ? AND ?)`, a.Unix(), b.Unix()-1, a.Unix(), b.Unix()-1)
 	if err != nil {
 		return nil, err
 	}

@@ -200,6 +200,20 @@ func Seed(ctx context.Context, st *store.Store) error {
 		ok(st.AddSent(ctx, t, "demo-reply@example.com", "Dora Disposition", "An: erika@muster.example\n["+store.Number(t)+"] Neuer Mitarbeiter ab Januar\n\nGuten Tag Frau Muster,\n\ndas richten wir gern ein. Soll das Notebook eine Dockingstation bekommen?\n\n"+set.Signature, nil))
 	}
 
+	// what comes up often, and who is away
+	id(st.SaveTemplate(ctx, store.Template{Name: "Neuer Mitarbeiter", Title: "Neuen Arbeitsplatz einrichten für ", Priority: "normal", ServiceID: onsite, Description: "Name:\nAbteilung:\nErster Tag:",
+		Checklist: "Benutzer anlegen\nPostfach einrichten\nNotebook vorbereiten\nZugriffe freigeben\nEinweisung vor Ort"}))
+	id(st.SaveTemplate(ctx, store.Template{Name: "Drucker einrichten", Title: "Drucker einrichten: ", Priority: "low", ServiceID: remote, Checklist: "Treiber installieren\nTestseite drucken"}))
+	id(st.SaveSnippet(ctx, store.Snippet{Name: "Fernwartung vorbereiten", Text: "Guten Tag {Kontakt},\n\nfür die Fernwartung zu {Ticket} brauchen wir kurz Zugriff auf den betroffenen Computer. Bitte starten Sie dort unser Fernwartungsprogramm und nennen Sie uns die angezeigte ID am Telefon."}))
+	id(st.SaveSnippet(ctx, store.Snippet{Name: "Erledigt, bitte prüfen", Text: "Guten Tag {Kontakt},\n\nwir haben „{Titel}“ erledigt. Bitte prüfen Sie kurz, ob alles funktioniert, und antworten Sie einfach auf diese E-Mail, wenn noch etwas fehlt."}))
+	ok(st.AddLink(ctx, 4, 7))
+	id(st.SaveAbsence(ctx, store.Absence{UserID: anna, From: day(-4), To: day(-8), Kind: "vacation"}))
+	if k != nil {
+		if dates, err := st.Appointments(ctx, day(-1), day(-1), max); err == nil && len(dates) == 1 {
+			ok(st.AnswerAppointment(ctx, k, dates[0].TicketID, dates[0].ID, store.AnswerYes, ""))
+		}
+	}
+
 	// the calls behind these mails
 	prices := set.AIPrices
 	for i, u := range []ai.Usage{{Input: 912, Output: 164}, {Input: 868, Cached: 512, Output: 131}, {Input: 840, Cached: 512, Output: 58}} {

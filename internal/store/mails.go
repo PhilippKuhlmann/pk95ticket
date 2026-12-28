@@ -151,6 +151,9 @@ func (s *Store) ThreadTicket(ctx context.Context, m *Mail, numbers []int64, cust
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
+		if err == nil && t.MergedInto != 0 {
+			t, err = s.Ticket(ctx, t.MergedInto)
+		}
 		if err != nil {
 			return 0, err
 		}

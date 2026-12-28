@@ -24,6 +24,9 @@ var ErrNotFound = errors.New("not found")
 // ErrLocked: the ticket is billed and no longer changes.
 var ErrLocked = errors.New("ticket is billed")
 
+// ErrMerged: the ticket went into another one.
+var ErrMerged = errors.New("ticket is merged")
+
 // ErrInUse: the row is still needed by others.
 var ErrInUse = errors.New("still in use")
 
@@ -227,6 +230,26 @@ ALTER TABLE ai_log ADD COLUMN result TEXT NOT NULL DEFAULT '';
 CREATE TABLE ai_texts (
   call_id INTEGER PRIMARY KEY REFERENCES ai_log(id) ON DELETE CASCADE, rules TEXT NOT NULL, question TEXT NOT NULL,
   images INTEGER NOT NULL, answer TEXT NOT NULL);
+`, `
+ALTER TABLE tickets ADD COLUMN merged_into INTEGER REFERENCES tickets(id) ON DELETE CASCADE;
+CREATE INDEX tickets_merged ON tickets(merged_into);
+CREATE TABLE links (
+  a INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, b INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  PRIMARY KEY (a, b), CHECK (a < b));
+CREATE INDEX links_b ON links(b);
+CREATE TABLE snippets (id INTEGER PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE templates (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL, priority TEXT NOT NULL,
+  service_id INTEGER REFERENCES services(id), checklist TEXT NOT NULL);
+CREATE TABLE absences (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, first TEXT NOT NULL, last TEXT NOT NULL,
+  kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE INDEX absences_last ON absences(last);
+ALTER TABLE users ADD COLUMN calendar BLOB;
+ALTER TABLE users ADD COLUMN calendar_all INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE appointments ADD COLUMN told INTEGER;
+ALTER TABLE appointments ADD COLUMN answer TEXT NOT NULL DEFAULT '';
+ALTER TABLE appointments ADD COLUMN answer_note TEXT NOT NULL DEFAULT '';
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -439,11 +462,13 @@ type Price struct {
 
 // Uses of the AI. AICheck is the test in the settings.
 const (
-	AIMail   = "mail_ticket"
-	AIReply  = "reply_draft"
-	AIAsk    = "follow_up"
-	AIPolish = "polish"
-	AICheck  = "check"
+	AIMail    = "mail_ticket"
+	AIReply   = "reply_draft"
+	AIAsk     = "follow_up"
+	AIPolish  = "polish"
+	AISolve   = "solve"
+	AISummary = "summary"
+	AICheck   = "check"
 )
 
 // hetznerPrices are those of https://www.hetzner.com/ai/inference-api in December 2026.
@@ -464,7 +489,7 @@ func DefaultSettings() Settings {
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30,
 		SMTPPort: 465, SMTPSecurity: "tls",
-		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}},
+		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}},
 		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
 

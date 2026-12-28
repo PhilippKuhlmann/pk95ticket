@@ -70,6 +70,7 @@ func (s *Server) portalRoutes() {
 	s.portal("POST", "/tickets", false, s.portalNew)
 	s.portal("GET", "/tickets/{id}", false, s.portalTicket)
 	s.portal("POST", "/tickets/{id}/messages", false, s.portalAnswer)
+	s.portal("POST", "/tickets/{id}/appointments/{date}", false, s.portalDate)
 	s.portal("GET", "/tickets/{id}/files/{file}", false, s.portalFile)
 	s.portal("GET", "/tickets/{id}/reports/{report}", false, s.portalReport)
 
@@ -311,7 +312,8 @@ func (s *Server) portalTicket(v *visit) (any, error) {
 	}{portalRowOf(d.Ticket), thread, []object{}, []object{}}
 	out.Updated = 0
 	for _, a := range d.Appointments {
-		out.Appointments = append(out.Appointments, object{"day": a.Day, "start": a.Start, "minutes": a.Minutes, "user": a.User})
+		out.Appointments = append(out.Appointments, object{"id": a.ID, "day": a.Day, "start": a.Start, "minutes": a.Minutes, "user": a.User, "answer": a.Answer,
+			"open": !out.Closed && a.Day >= time.Now().Format(time.DateOnly)})
 	}
 	for _, r := range d.Reports {
 		out.Reports = append(out.Reports, object{"id": r.ID, "signer": r.Signer, "created": r.Created})
@@ -443,6 +445,33 @@ func (s *Server) portalAnswer(v *visit) (any, error) {
 		return nil, err
 	}
 	_, err = s.Store.PortalMessage(v.Context(), v.contact, store.Ticket{ID: v.id()}, text, files)
+	if errors.Is(err, store.ErrLocked) {
+		return nil, bad(http.StatusConflict, "Dieses Ticket ist abgeschlossen. Bitte legen Sie ein neues an.")
+	}
+	return done(err)
+}
+
+// portalDate is the answer to an appointment: it suits, or another time would be better.
+func (s *Server) portalDate(v *visit) (any, error) {
+	in, err := decode[struct{ Answer, Text string }](v.request)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	c.add(in.Answer == store.AnswerYes || in.Answer == store.AnswerOther, "answer", "Diese Antwort gibt es nicht.")
+	in.Text = c.limit("text", in.Text, 2000)
+	if in.Answer == store.AnswerOther {
+		c.add(in.Text != "", "text", "Bitte schreiben Sie, wann es Ihnen passt.")
+	} else {
+		in.Text = ""
+	}
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	if !s.flood.take("contact:" + strconv.FormatInt(v.contact.ID, 10)) {
+		return nil, bad(http.StatusTooManyRequests, "Das waren sehr viele Nachrichten in kurzer Zeit. Bitte versuchen Sie es später noch einmal.")
+	}
+	err = s.Store.AnswerAppointment(v.Context(), v.contact, v.id(), v.path("date"), in.Answer, in.Text)
 	if errors.Is(err, store.ErrLocked) {
 		return nil, bad(http.StatusConflict, "Dieses Ticket ist abgeschlossen. Bitte legen Sie ein neues an.")
 	}

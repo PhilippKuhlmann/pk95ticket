@@ -7,6 +7,7 @@ import * as planning from './dispatch.js';
 import { billing } from './billing.js';
 import { contracts } from './contracts.js';
 import { stats } from './stats.js';
+import { templates } from './templates.js';
 import { loadWatches } from './watch.js';
 import * as settings from './settings.js';
 import { passkeyProblem, usePasskey } from './passkey.js';
@@ -25,6 +26,7 @@ const routes = [
   [/^\/contracts$/, 'contracts', 'Verträge', contracts],
   [/^\/stats$/, 'stats', 'Auswertung', stats, ['plan', 'judge', 'handover']],
   [/^\/customers$/, 'customers', 'Kunden', pages.customers],
+  [/^\/templates$/, 'templates', 'Vorlagen', templates, ['catalog']],
   [/^\/services$/, 'services', 'Leistungen', pages.services, ['catalog']],
   [/^\/materials$/, 'materials', 'Material', pages.materials, ['catalog']],
   [/^\/ai$/, 'ai', 'KI-Protokoll', pages.aiLog, ['admin']],
@@ -33,7 +35,7 @@ const routes = [
 const nav = [
   ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
   ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/contracts', 'contracts', 'sync', 'Verträge'], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']], ['/stats', 'stats', 'chart', 'Auswertung', ['plan', 'judge', 'handover']],
-  'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']],
+  'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']], ['/templates', 'templates', 'copy', 'Vorlagen', ['catalog']],
   ['Verwaltung', ['admin']], ['/ai', 'ai', 'sparkles', 'KI-Protokoll', ['admin']], ['/settings', 'settings', 'cog', 'Einstellungen', ['admin']],
 ];
 
@@ -94,6 +96,7 @@ export async function show() {
 let rev = '';
 const live = ['overview', 'tickets', 'inbox', 'dispatch', 'calendar'];
 const busy = () => document.querySelector('dialog[open], details.pk-menu[open]') || document.getElementById('main').contains(document.activeElement) && document.activeElement.matches('input, textarea, select, button')
+  || document.querySelector('[data-pick]:checked')
   || [...document.querySelectorAll('#main textarea')].some((t) => t.value !== t.defaultValue);
 async function pulse() {
   if (!state.user || document.hidden) return;

@@ -23,6 +23,11 @@ SQLite, Oberfläche im PK95-Design.
 - **Reaktionszeiten** je Priorität und Kunde, gerechnet nach Geschäftszeiten, mit Warnung vor dem Ablauf. **Auswertung**
   je Kunde, Person und Monat.
 - **Kundenportal:** Kunden schreiben Anliegen, sehen den Stand und antworten, mit eigenem Zugang.
+- **Schneller arbeiten:** doppelte Tickets zusammenführen, Tickets verknüpfen, mehrere auf einmal ändern. Ticketvorlagen
+  mit Leistung und Checkliste, Textbausteine für Antworten.
+- **Einsatzplan als Kalender-Abo** auf Handy und Computer, mit Urlaub und Abwesenheiten. Termine gehen als Kalenderdatei
+  mit in die E-Mail, im Portal sagen Kunden zu oder wünschen einen anderen.
+- **Hilfe der KI** auf Knopfdruck: Lösungsweg vorschlagen, auch aus ähnlichen Tickets, und lange Tickets zusammenfassen.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
   Rückfrage bereit; fehlt nichts, steht der Grund im Verlauf. Verschickt wird nur, was du selbst abschickst.
@@ -137,6 +142,16 @@ einen neuen Link, von selbst verschickt PK95 Ticket nichts.
 
 Bevor du jemandem „Sieht alle Tickets des Kunden“ gibst, sieh die Titel der alten Tickets durch: Auch sie erscheinen dann.
 
+## Zusammenführen und Kalender
+
+**Zusammenführen** (im Ticket unter „Mehr“): Verlauf, Zeiten, Material, Dateien und Termine wandern in das andere Ticket. Das
+leere bleibt unter seiner Nummer stehen und verweist darauf, Antworten auf die alte Nummer kommen im anderen an. Das geht nur
+bei Tickets desselben Kunden und lässt sich nicht rückgängig machen.
+
+**Kalender-Abo** (Einstellungen → Mein Konto): Jeder erstellt sich eine eigene Adresse. Wer sie kennt, sieht die Termine mit
+Kundennamen und Adressen, sie gehört also in kein Rundschreiben. Eine neue Adresse macht die alte ungültig. Damit das Handy
+sie unterwegs erreicht, muss PK95 Ticket aus dem Internet erreichbar sein.
+
 ## So wird die Zeit berechnet
 
 Unter **Einstellungen → Allgemein** stehen Takt und Zusammenfassung für alle. Aufgerundet wird immer auf den vollen Takt.
@@ -209,7 +224,8 @@ ansehen**. Das wird 30 Tage aufbewahrt (einstellbar, 0 = gar nicht) und mit dem 
 
 An die KI gehen bei einer E-Mail Absendername, Betreff, Text, Bilder und die Namen deiner Leistungen, bei Entwurf und Rückfrage Titel, Beschreibung, der
 Schriftwechsel, die Bilder der letzten E-Mail und deine Stichworte. Bilder liest nur ein Modell, das sie versteht (bei Hetzner GLM 5.3
-Flash und Qwen4 35B); abschalten: **Einstellungen → KI → Bilder aus E-Mails mitlesen**. Nie dorthin gehen andere Anhänge, interne Notizen, Zeiten oder die Kundenliste. Hetzner verarbeitet laut
+Flash und Qwen4 35B); abschalten: **Einstellungen → KI → Bilder aus E-Mails mitlesen**. Nie dorthin gehen andere Anhänge, interne Notizen, Arbeitszeiten oder die Kundenliste. Beim Lösungsvorschlag kommen die Tätigkeiten
+aus diesem und bis zu vier ähnlichen erledigten Tickets dazu, ohne deren Kunden zu nennen. Hetzner verarbeitet laut
 [eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und
 speichert Anfragen und Antworten nicht. Den Vertrag zur Auftragsverarbeitung schließt du im Hetzner-Konto ab.
 

@@ -141,6 +141,7 @@ func (s *Server) routes() {
 	s.handle("PUT /api/users/{id}", admins, s.saveUser)
 
 	s.contractRoutes()
+	s.fasterRoutes()
 	s.portalRoutes()
 
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -228,7 +229,7 @@ func (s *Server) session(r *request) (any, error) {
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
 	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
-		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn}
+		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn}
 	return out, err
 }
 
@@ -435,10 +436,14 @@ func (s *Server) tickets(r *request) (any, error) {
 }
 
 func (s *Server) saveTicket(r *request) (any, error) {
-	t, err := decode[store.Ticket](r)
+	in, err := decode[struct {
+		store.Ticket
+		TemplateID int64 `json:"template_id"` // its service and checklist go along with a new ticket
+	}](r)
 	if err != nil {
 		return nil, err
 	}
+	t := in.Ticket
 	t.ID, t.Source = r.id(), "app"
 	if t.Status == "" {
 		t.Status = store.StatusNew
@@ -475,22 +480,34 @@ func (s *Server) saveTicket(r *request) (any, error) {
 			return nil, err
 		}
 		t.Accepted = r.user.Can(store.RightPlan) || !set.ReviewNew
-		return created(s.Store.AddTicket(r.Context(), t, r.user.Name))
+		service, points := int64(0), []string(nil)
+		if in.TemplateID != 0 {
+			v, err := s.Store.Template(r.Context(), in.TemplateID)
+			if err != nil {
+				return nil, err
+			}
+			service, points = v.ServiceID, store.Points(v.Checklist)
+		}
+		return created(s.Store.AddTicketWith(r.Context(), t, service, points, r.user.Name))
 	}
 	old, err := s.Store.Ticket(r.Context(), t.ID)
 	if err != nil {
 		return nil, err
 	}
+	return done(s.changeTicket(r, old, t))
+}
+
+func (s *Server) changeTicket(r *request, old *store.Ticket, t store.Ticket) error {
 	if err := r.allowed(old, t); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.Store.UpdateTicket(r.Context(), t, r.user.Name); err != nil {
-		return nil, err
+		return err
 	}
 	if !old.Accepted && t.AssigneeID != 0 && r.user.Can(store.RightPlan) { // whoever assigns it has seen it
-		return done(s.Store.AcceptTicket(r.Context(), t.ID, r.user.Name))
+		return s.Store.AcceptTicket(r.Context(), t.ID, r.user.Name)
 	}
-	return done(nil)
+	return nil
 }
 
 func (s *Server) addNote(r *request) (any, error) {

@@ -157,7 +157,7 @@ func (s *Store) AddAlert(ctx context.Context, c *Customer, a Alert) (id int64, e
 // Pulse changes whenever something changed that a page shows.
 func (s *Store) Pulse(ctx context.Context) (rev string, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT (SELECT COALESCE(MAX(id),0) FROM events) || '-' || (SELECT COALESCE(MAX(updated),0) || '-' || COUNT(*) FROM tickets)
-		|| '-' || (SELECT COALESCE(MAX(created),0) || '-' || COUNT(*) FROM suggestions) || '-' || (SELECT COUNT(*) || '-' || COALESCE(MAX(id),0) FROM appointments) || '-' || (SELECT COUNT(*) || '-' || COALESCE(SUM(state = 'pending'),0) || '-' || COALESCE(SUM(attempts),0) FROM mails)`).Scan(&rev)
+		|| '-' || (SELECT COALESCE(MAX(created),0) || '-' || COUNT(*) FROM suggestions) || '-' || (SELECT COUNT(*) || '-' || COALESCE(MAX(id),0) || '-' || COALESCE(SUM(LENGTH(answer)),0) FROM appointments) || '-' || (SELECT COUNT(*) || '-' || COALESCE(MAX(id),0) FROM absences) || '-' || (SELECT COUNT(*) || '-' || COALESCE(SUM(state = 'pending'),0) || '-' || COALESCE(SUM(attempts),0) FROM mails)`).Scan(&rev)
 	return rev, err
 }
 
@@ -175,7 +175,7 @@ func (s *Store) Solved(ctx context.Context, limit int) ([]Solved, error) {
 		return err
 	}, `SELECT t.id, t.title, t.description, COALESCE(c.name,''), COALESCE(t.done,0), COALESCE((SELECT GROUP_CONCAT(note, '; ') FROM
 		(SELECT x.note FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id AND x.note <> '' ORDER BY x.day, x.start)), '')
-		FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status = 'done' ORDER BY t.done DESC LIMIT ?`, limit)
+		FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status = 'done' AND t.merged_into IS NULL ORDER BY t.done DESC LIMIT ?`, limit)
 }
 
 // Snapshot writes a consistent copy of the database to path, while everybody goes on working.

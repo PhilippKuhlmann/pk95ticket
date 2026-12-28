@@ -152,3 +152,14 @@
 /* What the AI was asked and answered */
 .tk-said { max-height: 320px; margin-top: 6px; padding: 12px; overflow: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel-2); font-size: var(--pk-text-small); }
 .pk-table small.tk-result { color: var(--pk-ink-2); }
+
+/* Several tickets at once, and who is away */
+.tk-pickcell { width: 1%; }
+.tk-pickcell .pk-check { margin: 0; }
+.tk-bulk { position: sticky; bottom: 12px; z-index: 6; padding: var(--pk-space-3); border: 1px solid var(--pk-control); border-radius: var(--pk-radius-panel); background: var(--pk-panel); box-shadow: 0 8px 24px rgb(0 0 0 / .25); }
+.tk-bulk[hidden] { display: none; }
+.tk-bulk form { align-items: center; justify-content: flex-start; }
+.tk-away { justify-self: start; padding: 2px 8px; border: 0; border-radius: var(--pk-radius); background: var(--pk-gray-bg); color: var(--pk-ink-2); font: inherit; font-size: var(--pk-text-small); text-align: left; }
+button.tk-away { cursor: pointer; }
+@media (max-width: 700px) { .pk-table--stack thead .tk-pickcell { display: none; } }
+.tk-date > b { padding-right: 26px; }

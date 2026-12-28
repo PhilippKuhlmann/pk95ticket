@@ -71,6 +71,7 @@ type Ticket struct {
 	Responded   int64  `json:"responded"`
 	Tasks       int    `json:"tasks"` // of the checklist
 	TasksDone   int    `json:"tasks_done"`
+	MergedInto  int64  `json:"merged_into"` // the ticket it went into, 0 = none
 }
 
 const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''), t.title, t.description, t.status, t.priority,
@@ -79,13 +80,13 @@ const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''
 	(SELECT COALESCE(SUM(x.minutes),0) FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id),
 	EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id), t.accepted, t.charge, t.charge_note, COALESCE(t.handover_id,0),
 	COALESCE(t.plan_id,0), COALESCE(t.contact_id,0), t.hidden, COALESCE(t.respond_by,0), COALESCE(t.responded,0),
-	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id)
+	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id), COALESCE(t.merged_into,0)
 	FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id `
 
 func scanTicket(row func(...any) error, t *Ticket) error {
 	err := row(&t.ID, &t.CustomerID, &t.Customer, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Assignee,
 		&t.Contact, &t.Email, &t.Phone, &t.Due, &t.Source, &t.Created, &t.Updated, &t.Done, &t.Billed, &t.Minutes, &t.Suggested, &t.Accepted, &t.Charge, &t.ChargeNote, &t.HandoverID,
-		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone)
+		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto)
 	t.Number = Number(t.ID)
 	return err
 }
@@ -140,6 +141,9 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 		order = "ORDER BY t.billed DESC, t.id DESC"
 	default:
 		order = "ORDER BY t.id DESC"
+	}
+	if f.State != "all" {
+		where += " AND t.merged_into IS NULL"
 	}
 	if f.Customer > 0 {
 		where += " AND t.customer_id = ?"
@@ -209,8 +213,16 @@ func (s *Store) insertTicket(ctx context.Context, q querier, t Ticket) (int64, e
 
 // AddTicket stores a new ticket.
 func (s *Store) AddTicket(ctx context.Context, t Ticket, author string) (id int64, err error) {
+	return s.AddTicketWith(ctx, t, 0, nil, author)
+}
+
+// AddTicketWith stores a new ticket together with a service and a checklist.
+func (s *Store) AddTicketWith(ctx context.Context, t Ticket, service int64, points []string, author string) (id int64, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if id, err = s.insertTicket(ctx, tx, t); err != nil {
+			return err
+		}
+		if err := plan(ctx, tx, id, service, points); err != nil {
 			return err
 		}
 		return s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: "Ticket angelegt"})
@@ -227,6 +239,9 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 		}
 		if old.Billed != 0 {
 			return ErrLocked
+		}
+		if old.MergedInto != 0 {
+			return ErrMerged
 		}
 		done := null(old.Done)
 		if t.Status != old.Status {
@@ -304,8 +319,8 @@ func (s *Store) DeleteTicket(ctx context.Context, id int64) error {
 			OR mail_id IN (SELECT id FROM mails WHERE ticket_id = ?))`, id, id); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('ticket.last', ?)
-			ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('ticket.last', (SELECT MAX(id) FROM tickets))
+			ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`); err != nil {
 			return err
 		}
 		return changed(tx.ExecContext(ctx, "DELETE FROM tickets WHERE id = ?", id))
@@ -316,10 +331,10 @@ func (s *Store) DeleteTicket(ctx context.Context, id int64) error {
 	return err
 }
 
-// unlocked reports ErrLocked for a billed ticket and ErrNotFound for none.
+// unlocked reports ErrLocked for a billed ticket, ErrMerged for a merged one and ErrNotFound for none.
 func unlocked(ctx context.Context, q querier, ticket int64) error {
-	var billed sql.NullInt64
-	err := q.QueryRowContext(ctx, "SELECT billed FROM tickets WHERE id = ?", ticket).Scan(&billed)
+	var billed, merged sql.NullInt64
+	err := q.QueryRowContext(ctx, "SELECT billed, merged_into FROM tickets WHERE id = ?", ticket).Scan(&billed, &merged)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
@@ -327,6 +342,8 @@ func unlocked(ctx context.Context, q querier, ticket int64) error {
 		return err
 	case billed.Valid:
 		return ErrLocked
+	case merged.Valid:
+		return ErrMerged
 	}
 	return nil
 }
@@ -686,6 +703,7 @@ type Detail struct {
 	Appointments []Appointment    `json:"appointments"`
 	Checklist    []Task           `json:"checklist"`
 	Quota        *Quota           `json:"quota"` // of the customer, null = none
+	Links        []Link           `json:"links"`
 
 	Suggestion *Suggestion `json:"suggestion"` // null = none
 }
@@ -743,6 +761,9 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 		return nil, err
 	}
 	if d.Checklist, err = list(ctx, q, scanTask, taskSelect+"WHERE ticket_id = ? ORDER BY id", id); err != nil {
+		return nil, err
+	}
+	if d.Links, err = linked(ctx, q, id); err != nil {
 		return nil, err
 	}
 	if d.Quota, err = s.quota(ctx, q, t.CustomerID); err != nil {
@@ -879,7 +900,7 @@ func (s *Store) Counts(ctx context.Context, user int64) (Counts, error) {
 		COALESCE(SUM(status<>'done' AND customer_id IS NULL),0),
 		(SELECT COUNT(*) FROM mails WHERE state='pending' AND attempts>0), (SELECT COUNT(*) FROM suggestions),
 		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day=?),
-		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day BETWEEN ? AND ?) FROM tickets`,
+		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day BETWEEN ? AND ?) FROM tickets WHERE merged_into IS NULL`,
 		today, now.Unix(), user, user, today, user, monday, today).
 		Scan(&c.New, &c.Open, &c.Waiting, &c.Overdue, &c.Respond, &c.Late, &c.Mine, &c.Unassigned, &c.Incoming, &c.Judge, &c.Ready, &c.NoCustomer, &c.MailsBad, &c.Suggested, &c.Today, &c.Week)
 	return c, err

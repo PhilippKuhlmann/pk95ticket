@@ -48,7 +48,7 @@ export const groupings = [['entry', 'Jede Zeit einzeln'], ['day', 'Je Leistung u
 export const statuses = [['new', 'Neu'], ['open', 'In Arbeit'], ['waiting', 'Wartet'], ['done', 'Erledigt']];
 export const priorities = [['low', 'Niedrig'], ['normal', 'Normal'], ['high', 'Hoch'], ['urgent', 'Dringend']];
 export const nameIn = (list, value) => (list.find(([v]) => v === value) || ['', ''])[1];
-export const statusBadge = (t) => t.billed ? html`<span class="pk-badge">Übergeben</span>`
+export const statusBadge = (t) => t.merged_into ? html`<span class="pk-badge">Zusammengeführt</span>` : t.billed ? html`<span class="pk-badge">Übergeben</span>`
   : html`<span class="pk-badge ${{ new: 'pk-badge--blue', open: 'pk-badge--yellow', done: 'pk-badge--green' }[t.status] || ''}">${nameIn(statuses, t.status)}</span>`;
 export const priorityBadge = (t) => t.priority === 'urgent' ? html`<span class="pk-badge pk-badge--red">Dringend</span>` : t.priority === 'high' ? html`<span class="pk-badge pk-badge--yellow">Hoch</span>` : '';
 

@@ -199,6 +199,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		p = &problem{Status: http.StatusRequestEntityTooLarge, Text: "Das ist zu groß. Erlaubt sind bis zu 60 MB auf einmal."}
 	case errors.Is(err, store.ErrNotFound):
 		p = &problem{Status: http.StatusNotFound, Text: "Das gibt es nicht (mehr)."}
+	case errors.Is(err, store.ErrMerged):
+		p = &problem{Status: http.StatusConflict, Text: "Dieses Ticket wurde mit einem anderen zusammengeführt und lässt sich nicht mehr ändern."}
 	case errors.Is(err, store.ErrLocked):
 		p = &problem{Status: http.StatusConflict, Text: "Das Ticket ist schon übergeben und lässt sich nicht mehr ändern."}
 	default:

@@ -72,6 +72,12 @@ var Tasks = []Task{
 	{ID: store.AIPolish, Name: "Tätigkeit ausformulieren", Text: "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
 		Hint:  "Nenne immer den Namen des Programms.\nHöchstens ein Satz.",
 		Rules: ai.PolishRules, Fixed: ai.PolishFixed},
+	{ID: store.AISolve, Name: "Lösung vorschlagen", Text: "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, Bilder und was schon gemacht wurde, dazu Titel, Beschreibung und Tätigkeiten von bis zu vier ähnlichen erledigten Tickets, ohne deren Kunden zu nennen.",
+		Hint:  "Wir setzen überall Microsoft Defender ein.\nNenne bei Netzwerkproblemen zuerst unsere UniFi-Oberfläche.",
+		Rules: ai.SolveRules, Fixed: ai.SolveFixed},
+	{ID: store.AISummary, Name: "Ticket zusammenfassen", Text: "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Tätigkeiten, offene Punkte der Checkliste und Termine, keine internen Notizen.",
+		Hint:  "Höchstens vier Sätze.\nNenne immer den nächsten Schritt zuerst.",
+		Rules: ai.SummaryRules, Fixed: ai.SummaryFixed},
 }
 
 // ErrOff: this use of the AI is switched off.

@@ -1,6 +1,6 @@
 // Dispatch: checking what comes in, assigning people, appointments with customers.
 import * as c from './core.js';
-import { go, reload, ticketTable, attachments } from './tickets.js';
+import { go, reload, ticketTable, attachments, dateBadge } from './tickets.js';
 const { html, icon, api, state, can, field, input, area, select, check, dialog, toast, oops, day } = c;
 
 const people = (users, value) => users.filter((u) => u.active || u.id === value).map((u) => [u.id, u.name, u.role_names.join(', ')]);
@@ -63,6 +63,24 @@ export async function dispatch(page) {
   });
 }
 
+const kinds = [['vacation', 'Urlaub'], ['training', 'Schulung'], ['away', 'Abwesend']];
+
+/** The form of an absence. Who does not plan enters the own ones only. */
+async function editAbsence(users, v, date) {
+  const plan = can('plan');
+  let drop = false;
+  return dialog({
+    title: v ? 'Abwesenheit ändern' : 'Abwesenheit eintragen', button: v ? 'Speichern' : 'Eintragen',
+    body: html`${plan ? field('Wer?', select('user_id', people(users, v?.user_id), v?.user_id || state.user.id), { wide: true }) : ''}${field('Von', input('from', v?.from || date || c.isoDay(new Date()), { type: 'date', required: true }), { required: true })}${field('Bis einschließlich', input('to', v?.to || date || c.isoDay(new Date()), { type: 'date', required: true }), { required: true })}
+      ${field('Art', select('kind', kinds, v?.kind || 'vacation'))}${field('Notiz', input('note', v?.note, { maxlength: 300 }), { help: 'Sehen alle Kollegen.' })}${v ? html`<div class="pk-actions pk-form__wide"><button type="submit" class="pk-btn pk-btn--plain" value="drop">Löschen</button></div>` : ''}`,
+    ready: (el) => el.querySelector('form').addEventListener('submit', (e) => { drop = e.submitter?.value === 'drop'; }, true),
+    save: async (f) => {
+      if (drop) await api('DELETE', `/absences/${v.id}`); else await api(v ? 'PUT' : 'POST', v ? `/absences/${v.id}` : '/absences', { ...f, user_id: Number(f.user_id || state.user.id) });
+      toast(drop ? 'Gelöscht.' : 'Gespeichert.');
+    },
+  });
+}
+
 /** Text to tell a customer about an appointment; a person sends it. */
 export const appointmentText = (a) => `Guten Tag,\n\nwir haben für Sie einen Termin eingeplant: ${c.weekday(a.day)}, ${day(a.day)}, ${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr. ${a.user} kommt zu Ihnen.\n\nPasst das nicht, antworten Sie einfach auf diese E-Mail.`;
 
@@ -71,21 +89,23 @@ export async function calendar(page, { query }) {
   first.setDate(first.getDate() - (first.getDay() + 6) % 7);
   const days = [...Array(7)].map((_, i) => { const d = new Date(first); d.setDate(d.getDate() + i); return c.isoDay(d); });
   const user = query.get('user') || '', users = await api('GET', '/users');
-  const list = await api('GET', '/appointments?' + new URLSearchParams({ from: days[0], to: days[6], ...(user ? { user } : {}) }));
+  const range = new URLSearchParams({ from: days[0], to: days[6], ...(user ? { user } : {}) }), [list, away] = await Promise.all([api('GET', '/appointments?' + range), api('GET', '/absences?' + range)]);
   const move = (n) => { const d = new Date(first); d.setDate(d.getDate() + n); return c.isoDay(d); };
   const link = (week, u = user) => '/calendar?' + new URLSearchParams({ ...(week ? { week } : {}), ...(u ? { user: u } : {}) });
-  const shown = days.filter((d, i) => i < 5 || list.some((a) => a.day === d)); // a weekend without work needs no room
+  const shown = days.filter((d, i) => i < 5 || list.some((a) => a.day === d) || away.some((a) => a.from <= d && a.to >= d)); // a weekend without work needs no room
   page.innerHTML = html`<div class="pk-pagehead"><div><h1>Einsatzplan</h1><p>${day(days[0])} bis ${day(days[6])}</p></div><div class="pk-actions">
       <a class="pk-btn pk-btn--plain" href="${link(move(-7))}" aria-label="Woche davor">${icon('back')}</a><a class="pk-btn pk-btn--plain" href="${link('')}">Diese Woche</a><a class="pk-btn pk-btn--plain" href="${link(move(7))}" aria-label="Woche danach">${icon('arrow-right')}</a>
-      ${can('plan') ? html`<button type="button" class="pk-btn" data-new="">${icon('plus')} Termin</button>` : ''}</div></div>
+      <button type="button" class="pk-btn pk-btn--plain" data-away="">Abwesenheit</button>${can('plan') ? html`<button type="button" class="pk-btn" data-new="">${icon('plus')} Termin</button>` : ''}</div></div>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><form class="pk-filters"><select class="pk-input" name="user" aria-label="Wer">${c.options([['', 'Alle'], ...people(users)], user)}</select></form></div>
       <div class="tk-week" style="--tk-days: ${shown.length}">${shown.map((d) => { const l = list.filter((a) => a.day === d); return html`<section class="${d === c.isoDay(new Date()) ? 'tk-today' : ''}"><h3>${c.weekday(d)}<small>${day(d).slice(0, 6)}</small></h3>
-        ${l.map((a) => html`<div class="tk-date ${a.done ? 'tk-date--done' : ''}"><b class="tk-num">${a.start}–${c.endOf(a.start, a.minutes)}</b><a class="pk-link" href="/tickets/${a.ticket_id}">${a.customer || a.title}</a><small>${a.customer ? a.title : ''}</small><small>${a.address}</small>${a.note ? html`<small>${a.note}</small>` : ''}<span class="pk-tag">${a.user}</span>
+        ${away.filter((a) => a.from <= d && a.to >= d).map((a) => can('plan') || a.user_id === state.user.id ? html`<button type="button" class="tk-away" data-away="${a.id}">${a.user}: ${c.nameIn(kinds, a.kind)}</button>` : html`<span class="tk-away">${a.user}: ${c.nameIn(kinds, a.kind)}</span>`)}
+        ${l.map((a) => html`<div class="tk-date ${a.done ? 'tk-date--done' : ''}"><b class="tk-num">${a.start}–${c.endOf(a.start, a.minutes)}</b><a class="pk-link" href="/tickets/${a.ticket_id}">${a.customer || a.title}</a><small>${a.customer ? a.title : ''}</small><small>${a.address}</small>${a.note ? html`<small>${a.note}</small>` : ''}<span class="pk-tag">${a.user}</span>${dateBadge(a)}
           ${can('plan') ? html`<button type="button" class="pk-iconbtn" data-edit="${a.id}" aria-label="Termin ändern">${icon('pencil')}</button>` : ''}</div>`)}
         ${l.length ? '' : html`<p class="pk-muted">Frei</p>`}${can('plan') ? html`<button type="button" class="pk-link" data-new="${d}">Termin eintragen</button>` : ''}</section>`; })}</div></section>`;
   page.querySelector('form').addEventListener('change', (e) => go(link(query.get('week') || '', e.target.value), true));
   page.addEventListener('click', async (e) => {
-    const add = e.target.closest('[data-new]'), edit = e.target.closest('[data-edit]');
+    const add = e.target.closest('[data-new]'), edit = e.target.closest('[data-edit]'), gone = e.target.closest('[data-away]');
+    if (gone) { try { if (await editAbsence(users, away.find((a) => String(a.id) === gone.dataset.away))) reload(); } catch (error) { oops(error); } return; }
     if (!add && !edit) return;
     try { if (await editAppointment(edit ? { a: list.find((a) => String(a.id) === edit.dataset.edit) } : { date: add.dataset.new })) reload(); } catch (error) { oops(error); }
   });

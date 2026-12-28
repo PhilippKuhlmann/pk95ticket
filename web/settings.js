@@ -236,12 +236,25 @@ async function users(el) {
 
 async function account(el) {
   const secretField = (name, label, auto, help) => field(label, (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="${name}" type="password" autocomplete="${auto}" required><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">${icon('eye')}</button></div>`, { required: true, help });
-  const problem = passkeyProblem(), keys = await api('GET', '/account/passkeys');
+  const problem = passkeyProblem(), [keys, feed] = await Promise.all([api('GET', '/account/passkeys'), api('GET', '/account/calendar')]);
   el.innerHTML = html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Passkeys</h2>${problem ? '' : html`<button type="button" class="pk-btn pk-btn--small" data-add>${icon('plus')} Passkey hinzufügen</button>`}</div>
       ${problem ? html`<div class="pk-pad"><div class="pk-note pk-note--yellow"><div>${problem}</div></div></div>` : ''}
       ${keys.items.length ? html`<ul class="pk-list pk-list--icons">${keys.items.map((k) => html`<li><span class="pk-list__icon">${icon('key')}</span><span class="pk-list__name">${k.name}<small>${k.used ? `Zuletzt benutzt: ${c.when(k.used)}` : 'Noch nicht benutzt'} · ${k.host}</small></span><button type="button" class="pk-iconbtn pk-iconbtn--red" data-remove="${k.id}" aria-label="${k.name} entfernen">${icon('trash')}</button></li>`)}</ul>` : problem ? '' : c.empty('key', 'Noch kein Passkey', 'Melde dich mit Fingerabdruck, Gesicht oder Geräte-PIN an statt mit dem Passwort.')}
       ${keys.items.length || keys.only ? html`<div class="pk-panel__foot"><span><b>${keys.only ? 'Nur mit Passkey' : 'Passwort genügt noch'}</b><br>${keys.only ? 'Wer dein Passwort kennt, kommt damit allein nicht hinein.' : 'Sicherer ist es, wenn das Passwort allein nicht mehr reicht.'}</span><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-only>${keys.only ? 'Passwort wieder erlauben' : 'Nur noch Passkey erlauben'}</button></div>` : ''}</section>
-    ${panel('Passwort ändern', html`${secretField('old', 'Bisheriges Passwort', 'current-password')}${secretField('new', 'Neues Passwort', 'new-password', 'Mindestens 10 Zeichen. Andere Geräte werden abgemeldet.')}`)}`;
+    ${panel('Passwort ändern', html`${secretField('old', 'Bisheriges Passwort', 'current-password')}${secretField('new', 'Neues Passwort', 'new-password', 'Mindestens 10 Zeichen. Andere Geräte werden abgemeldet.')}`)}
+    <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Einsatzplan im Kalender</h2>${feed.on ? html`<span class="pk-badge pk-badge--green">Eingerichtet</span>` : ''}</div>
+      <p class="pk-muted">Abonniere deine Termine in deinem Kalender auf Handy oder Computer. Er holt sich Änderungen von selbst, je nach Programm alle paar Minuten bis Stunden. Kundennamen und Adressen stehen dann auch dort.</p>
+      <label class="pk-check"><input type="checkbox" data-feed-all${feed.all ? html` checked` : ''}><span>Termine aller Kollegen<small>Sonst nur deine eigenen und deine Abwesenheiten.</small></span></label>
+      <div data-feed></div><div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain" data-feed-new>${feed.on ? 'Neue Adresse erstellen' : 'Adresse erstellen'}</button>${feed.on ? html`<button type="button" class="pk-btn pk-btn--plain" data-feed-off>Abo beenden</button>` : ''}</div></section>`;
+  el.querySelector('[data-feed-new]').addEventListener('click', async () => {
+    if (feed.on && !await window.pk95ui.confirm({ title: 'Neue Adresse erstellen?', text: 'Die bisherige gilt dann sofort nicht mehr.', button: 'Erstellen', tone: 'blue' })) return;
+    try {
+      const { url } = await api('POST', '/account/calendar', { all: el.querySelector('[data-feed-all]').checked });
+      feed.on = true;
+      el.querySelector('[data-feed]').innerHTML = html`<div class="pk-note pk-note--green"><div><b>Diese Adresse im Kalender abonnieren</b>iPhone: Einstellungen, Apps, Kalender, Kalenderaccounts, Account hinzufügen, Andere, Kalenderabo. Mac: Kalender, Ablage, Neues Kalenderabonnement. Sie wird nur jetzt gezeigt. Wer sie kennt, sieht die Termine.<br><span class="pk-mono pk-break--any">${url}</span></div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-pk-copy="${url}">Kopieren</button></div>`;
+    } catch (error) { oops(error); }
+  });
+  el.querySelector('[data-feed-off]')?.addEventListener('click', async () => { try { await api('DELETE', '/account/calendar'); toast('Das Abo ist beendet.'); reload(); } catch (error) { oops(error); } });
   const form = el.querySelector('form');
   c.onSubmit(form, async () => { await api('POST', '/account/password', { old: form.elements.old.value, new: form.elements.new.value }); form.reset(); toast('Passwort geändert.'); });
   const again = async (ok) => { if (ok) reload(); };
