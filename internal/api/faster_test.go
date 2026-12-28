@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -262,22 +261,56 @@ func TestAIHelp(t *testing.T) {
 	tech.do("POST", ticketPath(id)+"/notes", object{"text": "INTERN"}, 200)
 	tech.do("POST", ticketPath(id)+"/tasks", object{"text": "Kunden anrufen"}, 200)
 
-	r := tech.do("POST", ticketPath(id)+"/solve", nil, 200)
-	steps, _ := json.Marshal(r["steps"])
-	if r["assessment"] != "Der Dienst steht." || string(steps) != `["Dienst prüfen","Dienst starten"]` || len(r["cases"].([]any)) != 1 || r["cases"].([]any)[0].(map[string]any)["id"] != float64(old) {
-		t.Errorf("suggestion: %v", r)
+	latest := func() map[string]any {
+		t.Helper()
+		return tech.do("GET", ticketPath(id), nil, 200)["events"].([]any)[0].(map[string]any)
+	}
+	entry := tech.id("POST", ticketPath(id)+"/solve", nil)
+	want := "Lösungsvorschlag der KI, bitte jeden Schritt prüfen\n\nDer Dienst steht.\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + store.Number(old)
+	if e := latest(); e["id"] != float64(entry) || e["kind"] != "ai" || e["text"] != want || e["author"] != "KI, gefragt von Technik" {
+		t.Errorf("the suggestion stands in the history: %v", e)
 	}
 	if !strings.Contains(asked, "Dienst neu gestartet") || !strings.Contains(asked, "Server neu gestartet") || strings.Contains(asked, "GEHEIMKUNDE") || strings.Contains(asked, "INTERN") {
 		t.Errorf("what the AI gets: %s", asked)
 	}
 	text = "Die Datenbank fällt aus."
-	if r = tech.do("POST", ticketPath(id)+"/summary", nil, 200); r["text"] != text || !strings.Contains(asked, "Kunden anrufen") || strings.Contains(asked, "INTERN") || strings.Contains(asked, "Dienst neu gestartet") {
-		t.Errorf("summary: %v, %s", r, asked)
+	tech.do("POST", ticketPath(id)+"/summary", nil, 200)
+	if e := latest(); e["text"] != "Zusammenfassung der KI\n\n"+text || !strings.Contains(asked, "Kunden anrufen") || strings.Contains(asked, "INTERN") || strings.Contains(asked, "Dienst neu gestartet") {
+		t.Errorf("summary: %v, %s", e, asked)
+	}
+
+	// it is for us only
+	admin.portalOn()
+	boss := admin.contact(mine, "boss", true)
+	if _, raw := boss.raw(fmt.Sprintf("/api/portal/tickets/%d", id)); strings.Contains(raw, "KI") || strings.Contains(raw, "Datenbank fällt aus") {
+		t.Errorf("the customer sees it: %s", raw)
+	}
+	// nonsense may go, but nothing else of the history
+	tech.do("DELETE", fmt.Sprintf("/api/events/%d", entry), nil, 200)
+	tech.do("DELETE", fmt.Sprintf("/api/events/%d", entry), nil, 404)
+	kinds := map[string]int{}
+	for _, x := range tech.do("GET", ticketPath(id), nil, 200)["events"].([]any) {
+		e := x.(map[string]any)
+		if kinds[e["kind"].(string)]++; e["kind"] != "ai" {
+			tech.do("DELETE", fmt.Sprintf("/api/events/%d", int64(e["id"].(float64))), nil, 404)
+		}
+	}
+	if kinds["ai"] != 1 || kinds["note"] != 1 {
+		t.Errorf("left: %v", kinds)
 	}
 	tech.do("POST", ticketPath(id)+"/solve", nil, 502) // no JSON
 	admin.do("PUT", "/api/settings", object{"ai_tasks": object{"solve": object{"on": false}, "summary": object{"on": false}}}, 200)
 	tech.do("POST", ticketPath(id)+"/solve", nil, 409)
 	tech.do("POST", ticketPath(id)+"/summary", nil, 409)
+
+	// handed over: the AI is not even asked
+	admin.do("PUT", "/api/settings", object{"ai_tasks": object{"summary": object{"on": true}}}, 200)
+	admin.do("POST", ticketPath(old)+"/charge", object{"charge": "yes"}, 200)
+	admin.do("POST", "/api/handovers", object{"ids": []int64{old}}, 200)
+	asked = ""
+	if tech.do("POST", ticketPath(old)+"/summary", nil, 409); asked != "" {
+		t.Error("tokens for nothing")
+	}
 }
 
 // An appointment goes to the customer as a file for the calendar, and the ticket says so.

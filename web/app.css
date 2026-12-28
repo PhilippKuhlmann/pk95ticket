@@ -163,3 +163,6 @@
 button.tk-away { cursor: pointer; }
 @media (max-width: 700px) { .pk-table--stack thead .tk-pickcell { display: none; } }
 .tk-date > b { padding-right: 26px; }
+
+/* A part of the ticket with nothing in it */
+.tk-closed { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 12px; }

@@ -170,7 +170,7 @@ func (s *Store) Ticket(ctx context.Context, id int64) (*Ticket, error) {
 // Event is an entry of a ticket's history.
 type Event struct {
 	ID      int64  `json:"id"`
-	Kind    string `json:"kind"` // note, mail or portal (from the customer), reply (to the customer) or event
+	Kind    string `json:"kind"` // note, ai (written by the AI for us), mail or portal (from the customer), reply (to the customer) or event
 	Author  string `json:"author"`
 	Text    string `json:"text"`
 	Created int64  `json:"created"`
@@ -189,6 +189,42 @@ func (s *Store) addEvent(ctx context.Context, q querier, ticket int64, e Event) 
 func (s *Store) AddNote(ctx context.Context, ticket int64, author, text string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		return s.addEvent(ctx, tx, ticket, Event{Kind: "note", Author: author, Text: text})
+	})
+}
+
+// AddAIEntry adds what the AI wrote for the people in here.
+func (s *Store) AddAIEntry(ctx context.Context, ticket int64, author, text string) (id int64, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if err := unlocked(ctx, tx, ticket); err != nil {
+			return err
+		}
+		if err := s.addEvent(ctx, tx, ticket, Event{Kind: "ai", Author: author, Text: text}); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT MAX(id) FROM events WHERE ticket_id = ?", ticket).Scan(&id)
+	})
+	return id, err
+}
+
+// DeleteAIEntry removes one again. Everything else in the history stays for good.
+func (s *Store) DeleteAIEntry(ctx context.Context, id int64) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var ticket int64
+		err := tx.QueryRowContext(ctx, "SELECT ticket_id FROM events WHERE id = ? AND kind = 'ai'", id).Scan(&ticket)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := unlocked(ctx, tx, ticket); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM events WHERE id = ?", id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE tickets SET updated = ? WHERE id = ?", s.now().Unix(), ticket)
+		return err
 	})
 }
 

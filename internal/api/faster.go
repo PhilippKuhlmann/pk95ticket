@@ -2,6 +2,7 @@ package api
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,6 +47,7 @@ func (s *Server) fasterRoutes() {
 
 	s.handle("POST /api/tickets/{id}/solve", workers, s.solve)
 	s.handle("POST /api/tickets/{id}/summary", workers, s.summary)
+	s.handle("DELETE /api/events/{id}", workers, func(r *request) (any, error) { return done(s.Store.DeleteAIEntry(r.Context(), r.id())) })
 }
 
 // --- several tickets at once, merging, links ---
@@ -353,8 +355,28 @@ func aiProblem(err error, off string) error {
 	return err
 }
 
-func (s *Server) solve(r *request) (any, error) {
+// openTicket is a ticket the AI may still help with: nothing is asked for one that is closed for good.
+func (s *Server) openTicket(r *request) (*store.Detail, error) {
 	d, err := s.Store.Detail(r.Context(), r.id())
+	switch {
+	case err != nil:
+		return nil, err
+	case d.Billed != 0:
+		return nil, store.ErrLocked
+	case d.MergedInto != 0:
+		return nil, store.ErrMerged
+	}
+	return d, nil
+}
+
+// noteAI writes into the history what the AI answered. It is paid for, so it is kept even if the
+// browser is gone by now.
+func (s *Server) noteAI(r *request, ticket int64, text string) (any, error) {
+	return created(s.Store.AddAIEntry(context.WithoutCancel(r.Context()), ticket, "KI, gefragt von "+r.user.Name, text))
+}
+
+func (s *Server) solve(r *request) (any, error) {
+	d, err := s.openTicket(r)
 	if err != nil {
 		return nil, err
 	}
@@ -366,15 +388,22 @@ func (s *Server) solve(r *request) (any, error) {
 	if err != nil {
 		return nil, aiProblem(err, "Lösungsvorschläge der KI sind ausgeschaltet.")
 	}
-	used := []object{}
-	for _, i := range v.Cases {
-		used = append(used, object{"id": cases[i].ID, "number": cases[i].Number, "title": cases[i].Title})
+	text := "Lösungsvorschlag der KI, bitte jeden Schritt prüfen\n\n" + strings.ReplaceAll(v.Assessment, "\n- ", "\n– ") // only steps begin like that
+	if len(v.Steps) > 0 {
+		text += "\n\n- " + strings.Join(v.Steps, "\n- ")
 	}
-	return object{"assessment": v.Assessment, "steps": v.Steps, "cases": used}, nil
+	var used []string
+	for _, i := range v.Cases {
+		used = append(used, cases[i].Number)
+	}
+	if len(used) > 0 {
+		text += "\n\nStützt sich auf " + strings.Join(used, ", ")
+	}
+	return s.noteAI(r, d.ID, text)
 }
 
 func (s *Server) summary(r *request) (any, error) {
-	d, err := s.Store.Detail(r.Context(), r.id())
+	d, err := s.openTicket(r)
 	if err != nil {
 		return nil, err
 	}
@@ -382,5 +411,5 @@ func (s *Server) summary(r *request) (any, error) {
 	if err != nil {
 		return nil, aiProblem(err, "Zusammenfassungen der KI sind ausgeschaltet.")
 	}
-	return object{"text": text}, nil
+	return s.noteAI(r, d.ID, "Zusammenfassung der KI\n\n"+text)
 }
