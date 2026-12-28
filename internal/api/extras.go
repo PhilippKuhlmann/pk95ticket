@@ -1,0 +1,344 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+
+	"pk95ticket/internal/ai"
+	"pk95ticket/internal/assist"
+	"pk95ticket/internal/inbox"
+	"pk95ticket/internal/notify"
+	"pk95ticket/internal/similar"
+	"pk95ticket/internal/store"
+)
+
+// --- notifications and backup ---
+
+func (s *Server) checkNotify(r *request) (any, error) {
+	in, err := s.readSettings(r)
+	if err != nil {
+		return nil, err
+	}
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo verschickt keine Benachrichtigungen.")
+	}
+	c := notify.Config{NtfyURL: in.NtfyURL, NtfyToken: in.NtfyToken, TelegramToken: in.TelegramToken, TelegramChat: in.TelegramChat}
+	m := notify.Message{Title: "PK95 Ticket", Text: "So kommen Benachrichtigungen bei dir an.", URL: in.PublicURL}
+	sent := []string{}
+	for _, ch := range []struct {
+		name string
+		on   bool
+	}{{notify.Ntfy, in.NtfyOn}, {notify.Telegram, in.TelegramOn}} {
+		if !ch.on {
+			continue
+		}
+		if err := notify.Send(r.Context(), ch.name, c, m); err != nil {
+			return nil, bad(http.StatusBadGateway, err.Error())
+		}
+		sent = append(sent, ch.name)
+	}
+	if len(sent) == 0 {
+		return nil, bad(http.StatusConflict, "Schalte zuerst ntfy oder Telegram ein.")
+	}
+	return object{"sent": sent}, nil
+}
+
+func (s *Server) backups(r *request) (any, error) {
+	list, err := s.Backup.List()
+	if err != nil {
+		return nil, err
+	}
+	state, err := s.Store.BackupState(r.Context())
+	return object{"items": list, "dir": s.Backup.Dir, "error": state.Error}, err
+}
+
+func (s *Server) makeBackup(r *request) (any, error) {
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo legt keine Sicherungen an.")
+	}
+	if err := s.Backup.Create(context.WithoutCancel(r.Context())); err != nil {
+		return nil, bad(http.StatusInternalServerError, "Die Sicherung hat nicht geklappt. Ist der Ordner da, beschreibbar und noch Platz?")
+	}
+	return done(nil)
+}
+
+// --- stopwatch, pulse ---
+
+func (s *Server) timer(r *request) (any, error) {
+	t, err := s.Store.Timer(r.Context(), r.user.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return object{"timer": nil}, nil
+	}
+	return object{"timer": t}, err
+}
+
+func (s *Server) startTimer(r *request) (any, error) {
+	in, err := decode[struct {
+		PositionID int64 `json:"position_id"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	if in.PositionID != 0 {
+		if p, err := s.Store.Position(r.Context(), in.PositionID); err != nil || p.TicketID != r.id() {
+			return nil, bad(http.StatusUnprocessableEntity, "Diese Leistung gehört nicht zum Ticket.")
+		}
+	}
+	err = s.Store.StartTimer(r.Context(), r.user.ID, r.id(), in.PositionID)
+	if errors.Is(err, store.ErrInUse) {
+		return nil, bad(http.StatusConflict, "Deine Stoppuhr läuft schon. Halte sie zuerst an.")
+	}
+	return done(err)
+}
+
+func (s *Server) pulse(r *request) (any, error) {
+	rev, err := s.Store.Pulse(r.Context())
+	return object{"rev": rev}, err
+}
+
+// --- similar tickets, wording ---
+
+const maxSolved = 3000 // done tickets that are searched, the latest
+
+func (s *Server) similarTickets(r *request) (any, error) {
+	t, err := s.Store.Ticket(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.Store.Solved(r.Context(), maxSolved)
+	if err != nil {
+		return nil, err
+	}
+	list = slices.DeleteFunc(list, func(v store.Solved) bool { return v.ID == t.ID })
+	docs := make([]similar.Doc, len(list))
+	for i, v := range list {
+		docs[i] = similar.Doc{Title: v.Title, Text: v.Description}
+	}
+	out := []object{}
+	for _, m := range similar.Find(similar.Doc{Title: t.Title, Text: t.Description}, docs, 3) {
+		v := list[m.Index]
+		out = append(out, object{"id": v.ID, "number": v.Number, "title": v.Title, "customer": v.Customer, "done": v.Done, "work": v.Work})
+	}
+	return out, nil
+}
+
+func (s *Server) polish(r *request) (any, error) {
+	in, err := decode[struct{ Text string }](r)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	in.Text = c.require("note", in.Text, 5000, "Schreib zuerst ein paar Stichworte.")
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	t, err := s.Store.Ticket(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	text, err := s.AI.Polish(r.Context(), r.user.ID, t.ID, t.Title, in.Text)
+	var failed *ai.Error
+	switch {
+	case errors.Is(err, assist.ErrOff):
+		return nil, bad(http.StatusConflict, "Das Ausformulieren ist ausgeschaltet.")
+	case errors.As(err, &failed):
+		return nil, bad(http.StatusBadGateway, failed.Text)
+	}
+	return object{"text": text}, err
+}
+
+// --- senders of a customer ---
+
+// senders reads addresses and domains, separated by commas, spaces or lines.
+func (c checks) senders(name, text string) []string {
+	var out []string
+	for _, m := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return strings.ContainsRune(", ;\n\t", r) }) {
+		local, domain, ok := strings.Cut(m, "@")
+		if !ok {
+			domain = local
+		}
+		c.add(strings.Contains(domain, ".") && !strings.ContainsAny(domain, "@/"), name, "„"+m+"“ ist weder eine Adresse noch eine Domain. Beispiel: example.com")
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (s *Server) addSender(r *request) (any, error) {
+	in, err := decode[struct{ Sender string }](r)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.Store.Customer(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	list := c.senders("sender", v.MailMatch+","+in.Sender)
+	v.MailMatch = c.limit("sender", strings.Join(list, ", "), 2000)
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SaveCustomer(r.Context(), *v))
+}
+
+// --- PK95 Monitoring ---
+
+func (s *Server) alertToken(r *request) (any, error) {
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo nimmt keine Störungen an.")
+	}
+	token := "pk95t_" + newToken()
+	return object{"token": token}, s.Store.SetAlertToken(r.Context(), r.id(), token)
+}
+
+// alert takes a message of the JSON webhook of PK95 Monitoring. The token says which customer it is.
+func (s *Server) alert(w http.ResponseWriter, r *http.Request) {
+	key := "alert:" + s.visitor(r)
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	customer, err := s.Store.AlertCustomer(r.Context(), token)
+	if errors.Is(err, store.ErrNotFound) {
+		if !s.brake.take(key) {
+			s.fail(w, bad(http.StatusTooManyRequests, "Zu viele Versuche. Bitte warte 15 Minuten."))
+			return
+		}
+		s.fail(w, bad(http.StatusUnauthorized, "Das Token gilt nicht (mehr)."))
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var in struct {
+		Severity string `json:"severity"`
+		Status   string `json:"status"`
+		Title    string `json:"title"`
+		Body     string `json:"body"`
+		Details  *struct {
+			Link  string                          `json:"link"`
+			Facts []struct{ Label, Value string } `json:"facts"`
+		} `json:"details"`
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil || json.Unmarshal(raw, &in) != nil || strings.TrimSpace(in.Title) == "" {
+		s.fail(w, bad(http.StatusBadRequest, "Das ist keine Meldung von PK95 Monitoring. Stell dort den Webhook auf JSON."))
+		return
+	}
+	id, err := s.Store.AddAlert(r.Context(), customer, readAlert(in.Severity, in.Status, in.Title, in.Body, in.Details))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Inbox.Wake()
+	out := object{"ok": true}
+	if id != 0 {
+		out["ticket"] = store.Number(id)
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func readAlert(severity, status, title, body string, details *struct {
+	Link  string                          `json:"link"`
+	Facts []struct{ Label, Value string } `json:"facts"`
+}) store.Alert {
+	c := checks{} // only to cut, a long message is no reason to lose it
+	cut := func(v string, n int) string {
+		v = strings.ToValidUTF8(strings.ReplaceAll(v, "\x00", ""), "")
+		if r := []rune(v); len(r) > n {
+			v = string(r[:n-1]) + "…"
+		}
+		return c.limit("", v, n)
+	}
+	a := store.Alert{Title: cut(strings.Join(strings.Fields(title), " "), 200), Over: status == "ok" || (status == "" && severity == "info"), Priority: "high"}
+	if severity == "critical" || status == "error" {
+		a.Priority = "urgent"
+	}
+	text := []string{body}
+	// "Kritisch: Server – Check" and "Wieder OK: Server – Check" are about the same
+	_, subject, ok := strings.Cut(a.Title, ": ")
+	if !ok {
+		subject = a.Title
+	}
+	a.Key = subject
+	if details != nil {
+		for _, f := range details.Facts {
+			text = append(text, "- "+f.Label+": "+f.Value)
+		}
+		// the page of one check is a better key than words; lists and reports are the same for all
+		if l := details.Link; strings.Count(l, "/") >= 2 && !strings.HasPrefix(l, "/reports") {
+			a.Key = l
+		}
+	}
+	a.Key, a.Text = cut(a.Key, 500), cut(strings.TrimSpace(strings.Join(text, "\n")), 8000)
+	return a
+}
+
+// --- a reply with files ---
+
+const maxReplyFiles = 20 << 20 // together; many mail servers take no more
+
+type replyInput struct {
+	To, Subject, Text string
+	files             []store.Upload
+}
+
+// readReply reads JSON, or a form if files go along.
+func readReply(r *request) (replyInput, error) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		return decode[replyInput](r)
+	}
+	var in replyInput
+	parts, err := r.MultipartReader()
+	if err != nil {
+		return in, bad(http.StatusBadRequest, "Die Anfrage war nicht lesbar.")
+	}
+	size := 0
+	for {
+		p, err := parts.NextPart()
+		if errors.Is(err, io.EOF) {
+			return in, nil
+		}
+		if err != nil {
+			return in, err
+		}
+		data, err := io.ReadAll(p)
+		if err != nil {
+			return in, err
+		}
+		if p.FileName() != "" {
+			if size += len(data); size > maxReplyFiles {
+				return in, bad(http.StatusRequestEntityTooLarge, "Die Anhänge sind zusammen größer als 20 MB. So große E-Mails nehmen viele Server nicht an.")
+			}
+			in.files = append(in.files, inbox.Upload(p.FileName(), p.Header.Get("Content-Type"), data))
+			continue
+		}
+		switch p.FormName() {
+		case "to":
+			in.To = string(data)
+		case "subject":
+			in.Subject = string(data)
+		case "text":
+			in.Text = string(data)
+		}
+	}
+}
+
+// ResetLogin lets a user back in who lost password or passkeys, from the command line of the server.
+func ResetLogin(ctx context.Context, st *store.Store, login string) (password string, err error) {
+	u, err := st.UserByLogin(ctx, login)
+	if err != nil {
+		return "", err
+	}
+	password = newToken()[:16]
+	if u.Password, err = hash(password); err != nil {
+		return "", err
+	}
+	u.PasskeyOnly, u.Active = false, true
+	return password, st.UpdateUser(ctx, *u, "")
+}

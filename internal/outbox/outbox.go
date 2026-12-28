@@ -41,6 +41,14 @@ type Message struct {
 	Subject  string
 	Text     string
 	Thread   []string // message ids it answers to, oldest first
+	Files    []File
+}
+
+// File goes along with a mail.
+type File struct {
+	Name string
+	Mime string
+	Data []byte
 }
 
 // Error is a failure with a German text for people.
@@ -142,15 +150,46 @@ func build(m Message, now time.Time) (string, []byte, error) {
 		h.SetMsgIDList("In-Reply-To", m.Thread[n-1:])
 		h.SetMsgIDList("References", m.Thread)
 	}
-	h.Set("Content-Type", "text/plain; charset=utf-8")
-	h.Set("Content-Transfer-Encoding", "quoted-printable")
+	text := strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\n", "\r\n") + "\r\n"
 	var out bytes.Buffer
-	w, err := mail.CreateSingleInlineWriter(&out, h)
+	if len(m.Files) == 0 {
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Transfer-Encoding", "quoted-printable")
+		w, err := mail.CreateSingleInlineWriter(&out, h)
+		if err != nil {
+			return "", nil, err
+		}
+		if _, err := io.WriteString(w, text); err != nil {
+			return "", nil, err
+		}
+		err = w.Close()
+		return id, out.Bytes(), err
+	}
+	w, err := mail.CreateWriter(&out, h)
 	if err != nil {
 		return "", nil, err
 	}
-	if _, err := io.WriteString(w, strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\n", "\r\n")+"\r\n"); err != nil {
-		return "", nil, err
+	var th mail.InlineHeader
+	th.Set("Content-Type", "text/plain; charset=utf-8")
+	th.Set("Content-Transfer-Encoding", "quoted-printable")
+	part, err := w.CreateSingleInline(th)
+	if err == nil {
+		_, err = io.WriteString(part, text)
+		err = errors.Join(err, part.Close())
 	}
-	return id, out.Bytes(), w.Close()
+	for _, f := range m.Files {
+		if err != nil {
+			break
+		}
+		var fh mail.AttachmentHeader
+		fh.Set("Content-Type", f.Mime)
+		fh.Set("Content-Transfer-Encoding", "base64")
+		fh.SetFilename(f.Name)
+		if part, err = w.CreateAttachment(fh); err == nil {
+			_, err = part.Write(f.Data)
+			err = errors.Join(err, part.Close())
+		}
+	}
+	err = errors.Join(err, w.Close()) // before the bytes are read
+	return id, out.Bytes(), err
 }

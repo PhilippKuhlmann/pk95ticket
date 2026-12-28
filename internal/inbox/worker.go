@@ -17,6 +17,7 @@ import (
 	"pk95ticket/internal/ai"
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/billing"
+	"pk95ticket/internal/notify"
 	"pk95ticket/internal/store"
 )
 
@@ -81,6 +82,9 @@ func (w *Worker) step(ctx context.Context) {
 	if err == nil {
 		err = w.FollowUp(ctx)
 	}
+	if err == nil {
+		err = notify.Deliver(ctx, w.Store)
+	}
 	if err != nil && ctx.Err() == nil {
 		slog.Error("inbox", "error", err)
 	}
@@ -117,12 +121,17 @@ func (w *Worker) Fetch(ctx context.Context) error {
 		}
 		return err
 	})
-	next.Time, next.Error = now.Unix(), ""
+	next.Time, next.Error, next.Failed = now.Unix(), "", 0
 	if err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
-		next.Error = err.Error()
+		next.Error, next.Failed = err.Error(), cur.Failed+1
+		if next.Failed == 3 { // one failure is a hiccup
+			if err := w.Store.AddTrouble(ctx, "Das Support-Postfach lässt sich nicht abrufen. "+next.Error); err != nil {
+				slog.Error("inbox", "error", err)
+			}
+		}
 		var u *userError
 		if errors.As(err, &u) {
 			slog.Warn("inbox: fetch failed", "error", u.err)

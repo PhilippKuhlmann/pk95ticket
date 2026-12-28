@@ -19,6 +19,12 @@ SQLite, Oberfläche im PK95-Design.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
   Rückfrage bereit. Verschickt wird nur, was du selbst abschickst.
+- **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Probleme mit Postfach
+  oder Sicherung.
+- **Stoppuhr:** beim Kunden starten, am Ende anhalten, die Zeit ist eingetragen. **Ähnliche Tickets** zeigen, wie ein
+  Problem früher gelöst wurde; gesucht wird nur auf deinem Server.
+- **PK95 Monitoring:** Störungen werden von selbst zu Tickets, siehe unten.
+- **Anmeldung** mit Passwort oder Passkey, auf Wunsch nur noch mit Passkey. **Sicherung** jede Nacht.
 - **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV.
 
 ## Ausprobieren
@@ -47,12 +53,31 @@ Davor gehört ein Reverse-Proxy mit HTTPS, zum Beispiel PK95 Proxy.
 |---|---|---|
 | `PK95TICKET_LISTEN` | `:8097` | Adresse und Port |
 | `PK95TICKET_DATA_DIR` | `data`, im Container `/data` | Datenbank, Dateien, E-Mails und Schlüssel |
+| `PK95TICKET_BACKUP_DIR` | `backups` im Datenordner | Ordner für die nächtlichen Sicherungen |
 | `PK95_TRUSTED_PROXIES` | – | Adressen oder Netze des Reverse-Proxys, mit Komma getrennt. Nur von dort zählen `X-Forwarded-For` und `X-Forwarded-Proto` |
 | `PK95_DEMO` | – | `1` = Demo mit Beispieldaten |
 | `TZ` | im Container `Europe/Berlin` | Zeitzone |
 
-**Sichern:** den ganzen Datenordner, am besten bei angehaltenem Container. `secret.key` gehört dazu, ohne sie lassen
-sich Postfach-Passwort und KI-Token nicht mehr lesen.
+**Passwort oder Passkeys verloren?** Ein Administrator setzt unter **Einstellungen → Benutzer** ein neues Passwort, dann
+geht auch die Anmeldung mit Passwort wieder. Ist keiner mehr da, hilft auf dem Server, mit den Umgebungsvariablen des
+Dienstes:
+
+```bash
+pk95ticket reset-login <Benutzername>
+```
+
+## Sicherung
+
+Jede Nacht ab 2 Uhr schreibt PK95 Ticket alles in eine Datei: Datenbank, Dateien, E-Mails und `secret.key`, ohne die sich
+die gespeicherten Passwörter nicht lesen lassen. Uhrzeit und Anzahl stehen unter **Einstellungen → Sicherung**. Die Datei
+enthält alle Zugangsdaten, behandle sie wie ein Passwort.
+
+Auf demselben Gerät schützt sie nur vor Versehen. Binde besser einen Ordner eines anderen Geräts ein und nenne ihn in
+`PK95TICKET_BACKUP_DIR`. Läuft PK95 Ticket als systemd-Dienst mit `ProtectSystem=strict`, muss der Ordner dort zusätzlich
+unter `ReadWritePaths=` stehen.
+
+**Zurückspielen:** Dienst anhalten, den Datenordner beiseitelegen, die Datei in einen neuen Datenordner entpacken, dem
+Benutzer des Dienstes geben und wieder starten.
 
 ## So wird die Zeit berechnet
 
@@ -126,6 +151,13 @@ An die KI gehen bei einer E-Mail Absendername, Betreff, Text und die Namen deine
 Schriftwechsel und deine Stichworte. Nie dorthin gehen Anhänge, interne Notizen, Zeiten oder die Kundenliste. Hetzner verarbeitet laut
 [eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und
 speichert Anfragen und Antworten nicht. Den Vertrag zur Auftragsverarbeitung schließt du im Hetzner-Konto ab.
+
+## PK95 Monitoring
+
+Beim Kunden (**Kunden → Kunde öffnen → PK95 Monitoring**) einen Zugang erstellen und im PK95 Monitoring dieses Kunden unter
+Benachrichtigungen als Webhook der Art **JSON** eintragen. Jede Störung wird dann ein Ticket dieses Kunden, kritische sind
+dringend. Meldet sich dieselbe Störung noch einmal, bleibt es ein Ticket. Ist sie vorbei, steht das im Verlauf; das Ticket
+bleibt offen, damit jemand nach der Ursache sieht.
 
 ## Entwickeln
 

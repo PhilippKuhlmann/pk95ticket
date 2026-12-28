@@ -107,6 +107,17 @@ func Seed(ctx context.Context, st *store.Store) error {
 		ok(st.UpdateTicket(ctx, *d, "Anna Techniker"))
 	}
 
+	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: praxis, Title: "Praxisprogramm meldet: Datenbank nicht erreichbar", Status: "open", Priority: "high", AssigneeID: anna, Source: "app",
+		Description: "Nach dem Neustart des Servers findet das Praxisprogramm die Datenbank nicht."}, "Anna Techniker"))
+	record(service(t, remote, "Fernwartung"), anna, 5, "08:10", 25, "Dienst der Datenbank war nicht gestartet, Starttyp auf automatisch gestellt")
+	if d, err := st.Ticket(ctx, t); err != nil {
+		ok(err)
+	} else {
+		d.Status = "done"
+		ok(st.UpdateTicket(ctx, *d, "Anna Techniker"))
+		ok(st.Bill(ctx, []int64{t}, "Max Beispiel"))
+	}
+
 	// Mails: what the AI makes of them is written here, the demo asks nobody.
 	raw := func(from, subject, id, text string, back time.Duration) store.Mail {
 		msg := []byte("From: " + from + "\r\nSubject: " + subject + "\r\nMessage-ID: <" + id + "@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + text)
@@ -129,7 +140,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 		"Hallo,\n\nwir sind auf der Suche nach jemandem, der sich unsere Datensicherung ansieht. Haben Sie im Januar Zeit?\n\nGruß\nSven Neu", 3*time.Hour)
 	id(st.MailToTicket(ctx, &m, store.Ticket{Title: "Anfrage: Datensicherung prüfen lassen", Status: "new", Priority: "low", Contact: "Sven Neu", Email: m.FromEmail, Source: "ai",
 		Description: "Interessent sucht jemanden, der die vorhandene Datensicherung prüft.\n- Wunschtermin: im Januar"}, []store.Position{{ServiceID: onsite, Name: "Techniker vor Ort", Unit: "hour", Note: "Vorhandene Datensicherung prüfen", Billable: true}}, nil, "Von der KI aus einer E-Mail angelegt"))
-	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: m.ID, TicketID: 5}, &store.Suggestion{To: "sven@neukunde.example", Missing: "Was gesichert wird und womit\nWie viele Server und Arbeitsplätze\nPassende Tage im Januar",
+	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: m.ID, TicketID: 6}, &store.Suggestion{To: "sven@neukunde.example", Missing: "Was gesichert wird und womit\nWie viele Server und Arbeitsplätze\nPassende Tage im Januar",
 		Text: "Guten Tag Herr Neu,\n\nvielen Dank für Ihre Anfrage. Gern sehen wir uns Ihre Datensicherung an. Damit wir uns vorbereiten können, brauchen wir noch ein paar Angaben:\n\n- Welche Daten werden heute gesichert, und mit welchem Programm oder Gerät?\n- Wie viele Server und Arbeitsplätze gibt es bei Ihnen?\n- An welchen Tagen im Januar passt es Ihnen am besten?"}))
 	m = raw("Toner Discount <news@toner.example>", "Nur heute: 30 % auf alle Toner", "demo-3", "Jetzt zugreifen! Alle Toner 30 % günstiger.", 5*time.Hour)
 	ok(st.IgnoreMail(ctx, m.ID, "Von der KI als Werbung aussortiert"))

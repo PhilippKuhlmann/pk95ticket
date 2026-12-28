@@ -41,7 +41,7 @@ func (s *Server) checkSMTP(r *request) (any, error) {
 
 // reply sends a mail to the customer and writes it to the history.
 func (s *Server) reply(r *request) (any, error) {
-	in, err := decode[struct{ To, Subject, Text string }](r)
+	in, err := readReply(r)
 	if err != nil {
 		return nil, err
 	}
@@ -82,10 +82,16 @@ func (s *Server) reply(r *request) (any, error) {
 	if set.Signature != "" {
 		text += "\n\n" + set.Signature
 	}
+	var files []outbox.File
+	note := ""
+	for _, f := range in.files {
+		files = append(files, outbox.File{Name: f.Name, Mime: f.Mime, Data: f.Data})
+		note += "\nAnhang: " + f.Name
+	}
 	// whoever closes the page now still wants it sent, and above all noted
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 90*time.Second)
 	defer cancel()
-	id, err := outbox.Send(ctx, smtpAccount(set, password), outbox.Message{FromName: set.Company, From: set.SMTPFrom, To: in.To, Subject: in.Subject, Text: text, Thread: thread})
+	id, err := outbox.Send(ctx, smtpAccount(set, password), outbox.Message{FromName: set.Company, From: set.SMTPFrom, To: in.To, Subject: in.Subject, Text: text, Thread: thread, Files: files})
 	if err != nil {
 		var failed *outbox.Error
 		if errors.As(err, &failed) {
@@ -94,7 +100,7 @@ func (s *Server) reply(r *request) (any, error) {
 		}
 		return nil, err
 	}
-	if err := s.Store.AddSent(ctx, t.ID, id, r.user.Name, "An: "+in.To+"\n"+in.Subject+"\n\n"+text); err != nil {
+	if err := s.Store.AddSent(ctx, t.ID, id, r.user.Name, "An: "+in.To+"\n"+in.Subject+note+"\n\n"+text, in.files); err != nil {
 		slog.Error("reply sent but not noted", "ticket", t.Number, "error", err)
 		return nil, bad(http.StatusInternalServerError, "Die E-Mail ist verschickt, steht aber nicht im Verlauf. Bitte nicht noch einmal senden.")
 	}

@@ -58,6 +58,7 @@ type Cursor struct {
 	UID      uint32 `json:"uid"`  // the last one read
 	Time     int64  `json:"time"` // the last successful fetch
 	Error    string `json:"error"`
+	Failed   int    `json:"failed"` // fetches in a row
 }
 
 // Cursor returns how far the mailbox has been read.
@@ -213,6 +214,13 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, services []
 				return err
 			}
 			_, err := tx.ExecContext(ctx, "UPDATE mails SET state = ?, ticket_id = ?, info = ?, follow_up = 1, next_try = 0 WHERE id = ?", MailTicket, id, info, m.ID)
+			if err == nil {
+				kind := NoticeNew
+				if t.ID != 0 {
+					kind = NoticeAnswer
+				}
+				err = s.addNotice(ctx, tx, kind, id, "")
+			}
 			if err == nil { // a question to the mail before this one is out of date
 				_, err = tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ?", id)
 			}
@@ -234,12 +242,26 @@ func (s *Store) Thread(ctx context.Context, ticket int64) ([]string, error) {
 }
 
 // AddSent notes a mail that was sent to the customer.
-func (s *Store) AddSent(ctx context.Context, ticket int64, messageID, author, text string) error {
+func (s *Store) AddSent(ctx context.Context, ticket int64, messageID, author, text string, uploads []Upload) error {
+	files, err := s.writeFiles(uploads)
+	if err == nil {
+		err = s.addSent(ctx, ticket, messageID, author, text, files)
+	}
+	if err != nil {
+		s.dropFiles(pathsOf(files))
+	}
+	return err
+}
+
+func (s *Store) addSent(ctx context.Context, ticket int64, messageID, author, text string, files []File) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO sent (message_id, ticket_id, created) VALUES (?,?,?)", messageID, ticket, s.now().Unix()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ?", ticket); err != nil {
+			return err
+		}
+		if err := s.insertFiles(ctx, tx, ticket, files); err != nil {
 			return err
 		}
 		return s.addEvent(ctx, tx, ticket, Event{Kind: "reply", Author: author, Text: text})

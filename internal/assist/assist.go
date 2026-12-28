@@ -32,6 +32,8 @@ var Tasks = []Task{
 		"Frag bei Störungen immer nach der TeamViewer-ID.\nHöchstens drei Fragen."},
 	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden und deine Stichworte, keine internen Notizen.",
 		"Schreib kurz, höchstens fünf Sätze.\nBiete bei Störungen einen Rückruf an."},
+	{store.AIPolish, "Tätigkeit ausformulieren", "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
+		"Nenne immer den Namen des Programms.\nHöchstens ein Satz."},
 }
 
 // ErrOff: this use of the AI is switched off.
@@ -190,6 +192,25 @@ func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (*store.Sugges
 	return out, err
 }
 
+// Polish makes a clean sentence of a technician's keywords.
+func (s *Service) Polish(ctx context.Context, user, ticket int64, title, notes string) (text string, err error) {
+	job := Job{Task: store.AIPolish, UserID: user, TicketID: ticket}
+	if s.Demo {
+		first := []rune(strings.TrimRight(notes, ". "))
+		text = strings.ToUpper(string(first[:1])) + string(first[1:]) + "."
+		return text, s.demoLog(ctx, job, notes, text)
+	}
+	set, token, err := s.start(ctx, store.AIPolish)
+	if err != nil {
+		return "", err
+	}
+	err = s.run(ctx, set, token, job, ai.PolishPrompt(title, notes), func(answer string) (err error) {
+		text, err = ai.ParseReply(answer, false)
+		return err
+	})
+	return text, err
+}
+
 // Check tests settings that need not be stored yet, with a sample mail.
 func (s *Service) Check(ctx context.Context, set store.Settings, token string, user int64) (models []string, title string, err error) {
 	if models, err = (&ai.Client{URL: set.AIURL, Token: token}).Models(ctx); err != nil {
@@ -208,10 +229,14 @@ func (s *Service) demoReply(ctx context.Context, job Job, r ai.Reply) (string, e
 	if notes := strings.TrimSpace(r.Notes); notes != "" {
 		text = "Guten Tag,\n\nvielen Dank für Ihre Nachricht zu „" + r.Title + "“.\n\n" + notes + "\n\nBei Fragen melden Sie sich gern."
 	}
+	return text, s.demoLog(ctx, job, r.Notes, text)
+}
+
+func (s *Service) demoLog(ctx context.Context, job Job, in, out string) error {
 	set, err := s.Store.Settings(ctx)
 	if err != nil {
-		return "", err
+		return err
 	}
-	u := ai.Usage{Input: 900 + len(r.Notes)/4, Output: len(text) / 4}
-	return text, s.Store.AddAICall(ctx, store.AICall{Task: job.Task, Model: set.AIModel, UserID: job.UserID, TicketID: job.TicketID, Input: u.Input, Output: u.Output, Duration: 1200, Cost: Cost(set.AIPrices, set.AIModel, u)})
+	u := ai.Usage{Input: 900 + len(in)/4, Output: len(out) / 4}
+	return s.Store.AddAICall(ctx, store.AICall{Task: job.Task, Model: set.AIModel, UserID: job.UserID, TicketID: job.TicketID, Input: u.Input, Output: u.Output, Duration: 1200, Cost: Cost(set.AIPrices, set.AIModel, u)})
 }

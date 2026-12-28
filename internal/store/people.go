@@ -16,18 +16,19 @@ const (
 
 // User signs in to the app.
 type User struct {
-	ID       int64  `json:"id"`
-	Login    string `json:"login"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
-	Active   bool   `json:"active"`
-	Password string `json:"-"` // bcrypt
+	ID          int64  `json:"id"`
+	Login       string `json:"login"`
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+	Active      bool   `json:"active"`
+	PasskeyOnly bool   `json:"passkey_only"` // the password alone does not sign in
+	Password    string `json:"-"`            // bcrypt
 }
 
-const userColumns = "id, login, name, role, active, password"
+const userColumns = "id, login, name, role, active, passkey_only, password"
 
 func scanUser(row func(...any) error, u *User) error {
-	return row(&u.ID, &u.Login, &u.Name, &u.Role, &u.Active, &u.Password)
+	return row(&u.ID, &u.Login, &u.Name, &u.Role, &u.Active, &u.PasskeyOnly, &u.Password)
 }
 
 // Users lists all users by name.
@@ -66,8 +67,8 @@ func (s *Store) UpdateUser(ctx context.Context, u User, keep string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE users SET login=?, name=?, role=?, active=?, password=? WHERE id=?",
-			u.Login, u.Name, u.Role, u.Active, u.Password, u.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET login=?, name=?, role=?, active=?, passkey_only=?, password=? WHERE id=?",
+			u.Login, u.Name, u.Role, u.Active, u.PasskeyOnly, u.Password, u.ID); err != nil {
 			return err
 		}
 		var admins int
@@ -109,8 +110,8 @@ func (s *Store) SessionUser(ctx context.Context, token string) (*User, error) {
 	hash := tokenHash(token)
 	var seen int64
 	u, err := one(ctx, s.db, func(row func(...any) error, u *User) error {
-		return row(&u.ID, &u.Login, &u.Name, &u.Role, &u.Active, &u.Password, &seen)
-	}, `SELECT u.id, u.login, u.name, u.role, u.active, u.password, s.seen FROM sessions s JOIN users u ON u.id = s.user_id
+		return row(&u.ID, &u.Login, &u.Name, &u.Role, &u.Active, &u.PasskeyOnly, &u.Password, &seen)
+	}, `SELECT u.id, u.login, u.name, u.role, u.active, u.passkey_only, u.password, s.seen FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token = ? AND u.active = 1 AND s.created > ? AND (s.remember = 1 OR s.seen > ?)`,
 		hash, now-int64(rememberFor/time.Second), now-int64(sessionIdle/time.Second))
 	if err != nil {
@@ -144,15 +145,16 @@ type Customer struct {
 	Grouping  string `json:"grouping"`   // "" = general
 	Note      string `json:"note"`
 	Archived  bool   `json:"archived"`
-	Open      int    `json:"open"` // open tickets
+	Open      int    `json:"open"`   // open tickets
+	Alerts    bool   `json:"alerts"` // PK95 Monitoring may report here
 }
 
 const customerColumns = `id, name, number, contact, email, phone, street, zip, city, mail_match, interval, grouping, note, archived,
-	(SELECT COUNT(*) FROM tickets t WHERE t.customer_id = customers.id AND t.status IN ('new','open','waiting'))`
+	(SELECT COUNT(*) FROM tickets t WHERE t.customer_id = customers.id AND t.status IN ('new','open','waiting')), alert_hash <> ''`
 
 func scanCustomer(row func(...any) error, c *Customer) error {
 	return row(&c.ID, &c.Name, &c.Number, &c.Contact, &c.Email, &c.Phone, &c.Street, &c.Zip, &c.City, &c.MailMatch,
-		&c.Interval, &c.Grouping, &c.Note, &c.Archived, &c.Open)
+		&c.Interval, &c.Grouping, &c.Note, &c.Archived, &c.Open, &c.Alerts)
 }
 
 // Customers lists all customers by name.

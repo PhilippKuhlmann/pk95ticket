@@ -19,5 +19,10 @@ Features and rules for users: `README.md` (German, keep current).
 - Cost of the AI: billionths of a euro; prices: millionths of a euro per million tokens; unknown is null, never 0.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.
   A stored secret is never sent to a server other than the one it was entered for.
+- `internal/notify`: a notice is written in the transaction of what it is about, `Deliver` sends it. Without
+  `notify_details` no title or customer leaves the house. `internal/backup`: its test restores one, keep it that way.
+- Passkeys: `internal/api/passkeys.go`, as in PK95 Monitoring. `passkey_only` is lifted only by a new password from an
+  administrator or `reset-login`.
+- `POST /api/alerts` takes the JSON webhook of PK95 Monitoring; the token belongs to one customer.
 - `web/`: `html\`…\`` in `core.js` escapes every value; never build HTML another way. `web/ui` is an unchanged copy
   of `~/code/pk95design/ui`. Avoid the package's attribute names (`data-hint`, `data-state` …) for own purposes.

@@ -125,6 +125,25 @@ ALTER TABLE services DROP COLUMN price;
 ALTER TABLE materials DROP COLUMN price;
 ALTER TABLE positions DROP COLUMN price;
 ALTER TABLE ticket_materials DROP COLUMN price;
+`, `
+CREATE TABLE notices (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+  text TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
+  next_try INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+ALTER TABLE users ADD COLUMN handle BLOB;
+ALTER TABLE users ADD COLUMN passkey_only INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE passkeys (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  host TEXT NOT NULL, credential BLOB NOT NULL UNIQUE, data TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE timers (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL, started INTEGER NOT NULL);
+ALTER TABLE customers ADD COLUMN alert_hash TEXT NOT NULL DEFAULT '';
+CREATE TABLE alerts (
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE, key TEXT NOT NULL,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, text TEXT NOT NULL,
+  PRIMARY KEY (customer_id, key));
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -272,6 +291,20 @@ type Settings struct {
 	MailMinutes  int    `json:"mail_minutes"`
 	MailMarkSeen bool   `json:"mail_mark_seen"`
 
+	PublicURL     string `json:"public_url"` // address of the app, for links in notifications
+	NotifyNew     bool   `json:"notify_new"`
+	NotifyAnswer  bool   `json:"notify_answer"`
+	NotifyTrouble bool   `json:"notify_trouble"`
+	NotifyDetails bool   `json:"notify_details"` // title and customer go along
+	NtfyOn        bool   `json:"ntfy_on"`
+	NtfyURL       string `json:"ntfy_url"`
+	TelegramOn    bool   `json:"telegram_on"`
+	TelegramChat  string `json:"telegram_chat"`
+
+	BackupOn   bool `json:"backup_on"`
+	BackupHour int  `json:"backup_hour"`
+	BackupKeep int  `json:"backup_keep"`
+
 	SMTPOn       bool   `json:"smtp_on"`
 	SMTPHost     string `json:"smtp_host"`
 	SMTPPort     int    `json:"smtp_port"`
@@ -306,10 +339,11 @@ type Price struct {
 
 // Uses of the AI. AICheck is the test in the settings.
 const (
-	AIMail  = "mail_ticket"
-	AIReply = "reply_draft"
-	AIAsk   = "follow_up"
-	AICheck = "check"
+	AIMail   = "mail_ticket"
+	AIReply  = "reply_draft"
+	AIAsk    = "follow_up"
+	AIPolish = "polish"
+	AICheck  = "check"
 )
 
 // hetznerPrices are those of https://www.hetzner.com/ai/inference-api in December 2026.
@@ -328,7 +362,8 @@ func DefaultSettings() Settings {
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true,
 		SMTPPort: 465, SMTPSecurity: "tls",
-		AITasks: map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}}}
+		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}},
+		NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
 
 // Settings reads the settings.
@@ -369,9 +404,11 @@ func (s *Store) setValue(ctx context.Context, q querier, key string, v any) erro
 
 // Names of the secrets.
 const (
-	MailPassword = "secret.mail_password"
-	SMTPPassword = "secret.smtp_password"
-	AIToken      = "secret.ai_token"
+	MailPassword  = "secret.mail_password"
+	SMTPPassword  = "secret.smtp_password"
+	AIToken       = "secret.ai_token"
+	NtfyToken     = "secret.ntfy_token"
+	TelegramToken = "secret.telegram_token"
 )
 
 // Secret returns a stored secret, "" if there is none.

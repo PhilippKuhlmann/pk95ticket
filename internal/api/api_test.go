@@ -22,15 +22,17 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"pk95ticket/internal/assist"
+	"pk95ticket/internal/backup"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
 
 type client struct {
 	*testing.T
-	url  string
-	http *http.Client
-	st   *store.Store
+	url    string
+	http   *http.Client
+	st     *store.Store
+	origin string // of the page, if it matters
 }
 
 func newServer(t *testing.T) (*client, *client) {
@@ -48,7 +50,7 @@ func newServer(t *testing.T) (*client, *client) {
 			t.Fatal(err)
 		}
 	}
-	s, err := New(Config{Version: "test", Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	s, err := New(Config{Version: "test", Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, Backup: &backup.Runner{Store: st, Dir: dir + "/backups"}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +58,7 @@ func newServer(t *testing.T) (*client, *client) {
 	t.Cleanup(srv.Close)
 	login := func(name string) *client {
 		jar, _ := cookiejar.New(nil)
-		c := &client{t, srv.URL, &http.Client{Jar: jar}, st}
+		c := &client{T: t, url: srv.URL, http: &http.Client{Jar: jar}, st: st}
 		c.do("POST", "/api/login", object{"login": name, "password": "password-1"}, 200)
 		return c
 	}
@@ -69,6 +71,9 @@ func (c *client) do(method, path string, body any, want int) map[string]any {
 	raw, _ := json.Marshal(body)
 	req, _ := http.NewRequest(method, c.url+path, bytes.NewReader(raw))
 	req.Header.Set("X-PK95", "1")
+	if c.origin != "" {
+		req.Header.Set("Origin", c.origin)
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		c.Fatal(err)
@@ -222,7 +227,7 @@ func TestAccess(t *testing.T) {
 	tech.do("DELETE", fmt.Sprintf("/api/times/%d", entry), nil, 403)
 	tech.do("DELETE", fmt.Sprintf("/api/tickets/%d", ticket), nil, 403)
 
-	out := &client{t, admin.url, &http.Client{}, nil}
+	out := &client{T: t, url: admin.url, http: &http.Client{}}
 	for _, p := range []string{"/api/tickets", "/api/customers", "/api/users", "/api/files/1", "/api/mails", "/api/reports/1"} {
 		out.do("GET", p, nil, 401)
 	}
@@ -244,7 +249,7 @@ func TestSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, Backup: &backup.Runner{Store: st, Dir: dir + "/backups"}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +275,7 @@ func TestSetup(t *testing.T) {
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 	jar, _ := cookiejar.New(nil)
-	c := &client{t, srv.URL, &http.Client{Jar: jar}, st}
+	c := &client{T: t, url: srv.URL, http: &http.Client{Jar: jar}, st: st}
 	in := object{"code": code + "x", "name": "Chef", "login": "chef", "password": "password-1"}
 	c.do("POST", "/api/setup", in, 422)
 	in["code"] = " " + code + "\n"
@@ -284,7 +289,7 @@ func TestSetup(t *testing.T) {
 
 func TestGuessingIsSlowedDown(t *testing.T) {
 	admin, _ := newServer(t)
-	out := &client{t, admin.url, &http.Client{}, nil}
+	out := &client{T: t, url: admin.url, http: &http.Client{}}
 	for range 5 {
 		out.do("POST", "/api/login", object{"login": "admin", "password": "wrong"}, 401)
 	}

@@ -209,7 +209,7 @@ func TestDraftAndLog(t *testing.T) {
 
 	// a removed model does not come back, the tasks stay
 	set, _ := admin.st.Settings(context.Background())
-	if len(set.AIPrices) != 0 || !set.AITasks["mail_ticket"].On || len(set.AITasks) != 3 {
+	if len(set.AIPrices) != 0 || !set.AITasks["mail_ticket"].On || len(set.AITasks) != 4 {
 		t.Errorf("settings: %+v %+v", set.AIPrices, set.AITasks)
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"pk95ticket/internal/assist"
+	"pk95ticket/internal/backup"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
@@ -39,6 +40,7 @@ type Config struct {
 	Store          *store.Store
 	Inbox          *inbox.Worker
 	AI             *assist.Service
+	Backup         *backup.Runner
 	Web            fs.FS
 	DataDir        string
 	Demo           bool
@@ -51,6 +53,7 @@ type Server struct {
 	mux     *http.ServeMux
 	proxies []netip.Prefix
 	brake   brake
+	open    ceremonies
 	static  map[string]asset
 }
 
@@ -328,14 +331,33 @@ func (s *Server) visitor(r *http.Request) string {
 	return addr.Unmap().String()
 }
 
+// fromProxy reports whether a request comes straight from a trusted proxy.
+func (s *Server) fromProxy(r *http.Request) bool {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	for _, p := range s.proxies {
+		if p.Contains(addr.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) https(r *http.Request) bool {
-	return r.TLS != nil || (len(s.proxies) > 0 && r.Header.Get("X-Forwarded-Proto") == "https")
+	return r.TLS != nil || (s.fromProxy(r) && r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
+func newToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func (s *Server) signIn(r *request, user int64, remember bool) error {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	token := base64.RawURLEncoding.EncodeToString(b)
+	token := newToken()
 	if err := s.Store.AddSession(r.Context(), token, user, remember); err != nil {
 		return err
 	}

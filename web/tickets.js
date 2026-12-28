@@ -87,8 +87,23 @@ export async function editTicket(t) {
     },
     save: async (f) => {
       const body = { ...v, ...f, customer_id: Number(f.customer_id), assignee_id: Number(f.assignee_id) };
-      if (t) { await api('PUT', `/tickets/${t.id}`, body); toast('Gespeichert.'); reload(); } else { const { id } = await api('POST', '/tickets', body); toast('Ticket angelegt.'); go(`/tickets/${id}`); }
+      if (t) { await api('PUT', `/tickets/${t.id}`, body); toast('Gespeichert.'); if (body.customer_id && body.customer_id !== t.customer_id && body.email) setTimeout(() => rememberSender(body.email, customers.find((x) => x.id === body.customer_id)).catch(oops)); reload(); } else { const { id } = await api('POST', '/tickets', body); toast('Ticket angelegt.'); go(`/tickets/${id}`); }
     },
+  });
+}
+
+// domains that belong to everybody: only the single address can say who the customer is
+const shared = /(^|\.)(gmail|googlemail|gmx|web|t-online|outlook|hotmail|live|msn|icloud|me|mac|yahoo|aol|freenet|posteo|mailbox|proton|protonmail|arcor|vodafone|1und1|online)\.[a-z.]+$/;
+
+/** After a ticket got its customer: shall mails from there always be theirs? */
+async function rememberSender(email, customer) {
+  const address = email.toLowerCase(), domain = address.split('@')[1] || '';
+  const known = `${customer?.email || ''},${customer?.mail_match || ''}`.toLowerCase().split(/[\s,;]+/);
+  if (!customer || known.includes(address) || known.includes(domain) || known.includes('@' + domain)) return;
+  await dialog({
+    title: 'Absender merken?', button: 'Merken',
+    body: html`<p class="pk-form__wide">Neue E-Mails von hier gehören dann gleich zu <b>${customer.name}</b>.</p>${field('Merken', select('sender', [...(shared.test(domain) ? [] : [[domain, `Alle von ${domain}`]]), [address, `Nur ${address}`]], ''), { wide: true })}`,
+    save: async (f) => { await api('POST', `/customers/${customer.id}/senders`, f); toast('Absender gemerkt.'); },
   });
 }
 
@@ -100,10 +115,10 @@ const nextService = (d) => { const mine = d.positions.filter((p) => p.unit === '
 const planned = (p) => p && !p.times.length ? p.note : '';
 
 /** The form of a time. ticket: a detail, or nothing to choose one first; time: an existing one. */
-export async function recordTime({ ticket, time, position }) {
+export async function recordTime({ ticket, time, position, preset }) {
   const [services, users, open] = await Promise.all([api('GET', '/services'), isAdmin() ? api('GET', '/users') : [], ticket ? [] : api('GET', '/tickets')]);
   if (!ticket && !open.length) throw new c.Problem('Es gibt kein offenes Ticket. Lege zuerst eines an.');
-  const now = new Date(), start = time?.start || '', end = time ? c.endOf(time.start, time.minutes) : '';
+  const now = new Date(), start = time?.start || preset?.start || '', end = time ? c.endOf(time.start, time.minutes) : preset?.end || '';
   const serviceList = (d) => {
     const mine = d.positions.filter((p) => p.unit === 'hour'), known = new Set(mine.map((p) => p.service_id));
     const others = services.filter((s) => s.unit === 'hour' && !s.archived && !known.has(s.id));
@@ -116,14 +131,16 @@ export async function recordTime({ ticket, time, position }) {
     title: time ? 'Zeit bearbeiten' : 'Zeit eintragen', button: time ? 'Speichern' : 'Eintragen',
     body: html`${ticket ? '' : field('Ticket', select('ticket', [['', 'Bitte wählen'], ...open.map((t) => [t.id, `${t.number} ${t.title}`, t.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
       ${field('Leistung', (id) => html`<select class="pk-input" id="${id}" name="position_id" required${ticket ? '' : ' disabled'}>${ticket ? serviceList(ticket) : html`<option value="">Zuerst das Ticket wählen</option>`}</select>`, { required: true, wide: true })}
-      <div class="pk-form__wide tk-when">${field('Datum', input('day', time?.day || c.isoDay(now), { type: 'date', required: true }), { required: true })}
+      <div class="pk-form__wide tk-when">${field('Datum', input('day', time?.day || preset?.day || c.isoDay(now), { type: 'date', required: true }), { required: true })}
       ${field('Von', input('start', start, { type: 'time', required: true }), { required: true })}${field('Bis', input('end', end, { type: 'time', required: true }), { required: true })}</div>
       ${field('Was wurde gemacht?', area('note', time ? time.note : planned(position || (ticket && nextService(ticket))), { rows: 3 }), { wide: true })}
+      ${polishButton()}
       ${isAdmin() ? field('Techniker', select('user_id', users.filter((u) => u.active || u.id === time?.user_id).map((u) => [u.id, u.name]), time?.user_id || state.user.id), { wide: true }) : ''}
       ${check('billable', 'Berechnen', time ? time.billable : true, 'Ohne Häkchen steht die Zeit auf dem Arbeitsbericht, wird aber nicht übergeben.')}
       <p class="pk-help pk-form__wide" data-rule>${rule()}</p>`,
     ready: (el) => {
       const form = el.querySelector('form'), hint = el.querySelector('[data-rule]');
+      polish(form, () => ticket?.id || form.elements.ticket.value);
       form.elements.ticket?.addEventListener('change', async () => {
         const s = form.elements.position_id;
         try { const d = await api('GET', `/tickets/${form.elements.ticket.value}`); s.innerHTML = serviceList(d); s.disabled = false; if (!form.elements.note.value) form.elements.note.value = planned(nextService(d)); } catch (e) { oops(e); }
@@ -142,6 +159,27 @@ export async function recordTime({ ticket, time, position }) {
       toast(time ? 'Gespeichert.' : 'Zeit eingetragen.');
     },
   });
+}
+
+const polishButton = () => state.settings.ai_polish ? html`<div class="pk-actions pk-form__wide tk-polish"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-polish>${icon('sparkles')} Ausformulieren</button><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-raw hidden>Mein Text zurück</button></div>` : '';
+/** Lets the AI make a sentence of the keywords in the field "note". */
+function polish(form, ticket) {
+  const go = form.querySelector('[data-polish]'), back = form.querySelector('[data-raw]'), note = form.elements.note;
+  if (!go) return;
+  let mine = '';
+  const put = (v) => { note.value = v; note.dispatchEvent(new Event('input', { bubbles: true })); };
+  go.addEventListener('click', async () => {
+    form.querySelector('[data-note]')?.remove();
+    go.disabled = true;
+    try {
+      if (!ticket()) throw new c.Problem('Wähle zuerst das Ticket.');
+      const text = note.value, r = await api('POST', `/tickets/${ticket()}/polish`, { text });
+      mine = text;
+      put(r.text);
+      back.hidden = false;
+    } catch (error) { c.showProblem(form, error); } finally { go.disabled = false; }
+  });
+  back.addEventListener('click', () => { put(mine); back.hidden = true; });
 }
 
 async function editPosition(ticket, p) {
@@ -251,19 +289,20 @@ export function billTable(bill) {
 }
 
 export async function detail(page, { params, title }) {
-  const [t, users, customers] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers')]);
+  const [t, users, customers, { timer }, similar] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), api('GET', '/timer'), api('GET', `/tickets/${params[0]}/similar`)]);
+  const running = timer?.ticket_id === t.id;
   title(`${t.number} ${t.title}`);
   const customer = customers.find((x) => x.id === t.customer_id), locked = !!t.billed, address = customer && [customer.street, `${customer.zip} ${customer.city}`.trim()].filter(Boolean).join(', ');
   const phone = t.phone || customer?.phone;
   const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
   const free = html`<span class="pk-badge">Nicht berechnet</span>`;
   page.innerHTML = html`
-  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}</h1><p>${t.number} · ${t.customer || 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : ''}</p></div>
-    <div class="pk-actions">${locked ? '' : html`<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
+  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}</h1><p>${t.number} · ${t.customer || 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : ''}</p></div>
+    <div class="pk-actions">${locked ? '' : html`${running ? html`<button type="button" class="pk-btn pk-btn--red" data-act="stop">${icon('stop')} Stoppuhr anhalten</button>` : ''}<button type="button" class="pk-btn ${running ? 'pk-btn--plain' : ''}" data-act="time">${icon('clock')} Zeit eintragen</button>${timer ? '' : html`<button type="button" class="pk-btn pk-btn--plain" data-act="start">${icon('play')} Stoppuhr</button>`}<button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
       <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
         ${locked ? (isAdmin() ? html`<button type="button" data-act="unbill">${icon('refresh')} Übergabe zurücknehmen</button>` : html`<p>Übergeben, nichts mehr zu ändern.</p>`)
-    : html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button><button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>${isAdmin() ? html`<hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
+    : html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button><button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>${running ? html`<button type="button" data-act="discard">${icon('x')} Stoppuhr verwerfen</button>` : ''}${isAdmin() ? html`<hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
   ${!t.customer_id && !locked ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">Zuordnen</button></div>` : ''}
   <div class="tk-ticket"><div class="pk-stack">
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Beschreibung</h2></div><p class="tk-text">${t.description || html`<span class="pk-muted">Keine Beschreibung.</span>`}</p></section>
@@ -283,6 +322,7 @@ export async function detail(page, { params, title }) {
         ${t.suggestion ? html`<div class="pk-note" data-suggestion><div><b>Die KI schlägt eine Rückfrage vor</b>${t.suggestion.missing ? html`Es fehlt noch:<ul class="pk-bullets">${t.suggestion.missing.split('\n').map((m) => html`<li>${m}</li>`)}</ul>` : 'Es fehlen noch Angaben.'}</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-drop>Verwerfen</button></div>` : ''}
         <div class="pk-form">${field('An', input('to', t.suggestion?.to || t.email || customer?.email, { type: 'email', required: true }), { required: true })}${field('Betreff', input('subject', `[${t.number}] ${t.title}`, { required: true, maxlength: 300 }), { required: true })}</div>
         ${field('Text', area('text', t.suggestion?.text, { rows: 6, required: true, placeholder: state.settings.ai_reply ? 'Schreib selbst, oder nur Stichworte und lass die KI daraus einen Text machen.' : '' }), { required: true, help: state.settings.signature ? 'Die Signatur kommt beim Senden von selbst dazu.' : '' })}
+        ${field('Anhänge', input('files', '', { type: 'file', multiple: true }))}
         <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>`
       : html`<div class="tk-write" data-reply-form hidden><div class="pk-note pk-note--yellow"><div><b>Antworten ist noch nicht eingerichtet</b>${isAdmin() ? 'Dafür braucht PK95 Ticket den Server, über den es E-Mails verschickt.' : 'Ein Administrator kann es unter Einstellungen, Postfach einschalten.'}</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/mailbox">Einrichten</a>` : ''}</div></div>`}
       <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button></span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
@@ -294,6 +334,7 @@ export async function detail(page, { params, title }) {
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Berechnete Zeit</h2></div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
+    ${similar.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Ähnliche Tickets</h2></div>${similar.map((x) => html`<div class="tk-similar"><a class="pk-link" href="/tickets/${x.id}">${x.title}</a><small>${x.number}${x.customer ? ` · ${x.customer}` : ''} · ${when(x.done).split(',')[0]}</small>${x.work ? html`<p>${x.work}</p>` : ''}</div>`)}</section>` : ''}
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Dateien und Berichte</h2></div>
       ${t.reports.map((r) => html`<a class="pk-link" href="/reports/${r.id}">Arbeitsbericht, ${r.signer}, ${when(r.created)}</a>`)}
       ${t.files.map((f) => html`<div class="tk-service__head"><div><a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${fileLine(f)}</small></div>${locked ? '' : act('delete-file', f.id, 'Datei löschen', 'trash', true)}</div>`)}
@@ -304,6 +345,15 @@ export async function detail(page, { params, title }) {
   const material = (id) => t.materials.find((m) => String(m.id) === id);
   const remove = (title, path, text = 'Das lässt sich nicht rückgängig machen.') => async () => { if (await window.pk95ui.confirm({ title, text, button: 'Löschen' })) { await api('DELETE', path); toast('Gelöscht.'); return true; } };
   const actions = {
+    start: async () => { await api('POST', `/tickets/${t.id}/timer`, {}); document.dispatchEvent(new Event('tk-timer')); toast('Die Stoppuhr läuft.'); return true; },
+    discard: async () => { if (await window.pk95ui.confirm({ title: 'Stoppuhr verwerfen?', text: 'Die gemessene Zeit wird nicht eingetragen.', button: 'Verwerfen' })) { await api('DELETE', '/timer'); document.dispatchEvent(new Event('tk-timer')); return true; } },
+    stop: async () => { // it only ends once the time is saved: whoever cancels goes on measuring
+      const from = new Date(timer.started * 1000), to = new Date(Math.max(Date.now(), timer.started * 1000 + 60000)), clock = (d) => d.toTimeString().slice(0, 5);
+      if (!await recordTime({ ticket: t, position: position(String(timer.position_id)), preset: { day: c.isoDay(from), start: clock(from), end: clock(to) } })) return false;
+      await api('DELETE', '/timer');
+      document.dispatchEvent(new Event('tk-timer'));
+      return true;
+    },
     time: (id) => recordTime({ ticket: t, position: position(id) }), 'edit-time': (id) => recordTime({ ticket: t, time: time(id) }), 'delete-time': (id) => remove('Zeit löschen?', `/times/${id}`)(),
     service: () => editPosition(t), 'edit-service': (id) => editPosition(t, position(id)), 'delete-service': (id) => remove(`${position(id).name} löschen?`, `/positions/${id}`)(),
     material: () => editMaterial(t), 'edit-material': (id) => editMaterial(t, material(id)), 'delete-material': (id) => remove(`${material(id).name} löschen?`, `/ticket-materials/${id}`)(),
@@ -375,7 +425,10 @@ function writeReply(page, t) {
   c.onSubmit(form, async (f) => {
     const gap = f.text.match(/\[[^\]\n]{1,60}\]/);
     if (gap && !await window.pk95ui.confirm({ title: 'Platzhalter stehen lassen?', text: `Im Text steht noch „${gap[0]}“.`, button: 'Trotzdem senden', tone: 'blue' })) return;
-    await api('POST', `/tickets/${t.id}/reply`, f);
+    const body = new FormData();
+    for (const k of ['to', 'subject', 'text']) body.append(k, f[k]);
+    for (const file of form.querySelector('[name=files]').files) body.append('files', file);
+    await api('POST', `/tickets/${t.id}/reply`, body);
     toast('E-Mail verschickt.');
     reload();
   });

@@ -1,9 +1,10 @@
 // Settings: general, mailbox, AI, users and the own account.
 import * as c from './core.js';
 import { reload } from './tickets.js';
+import { passkeyProblem, createPasskey, deviceName } from './passkey.js';
 const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
 
-const areas = [['', 'cog', 'Allgemein', general, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+const areas = [['', 'cog', 'Allgemein', general, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
 
 export async function page(el, { params, title }) {
   const name = params[0] || (isAdmin() ? '' : 'account');
@@ -54,6 +55,31 @@ async function general(el) {
   bill.addEventListener('change', example);
   c.onSubmit(bill, (f) => save({ ...f, interval: Number(f.interval) }));
   c.onSubmit(company, (f) => save(f));
+}
+
+async function backup(el) {
+  const [{ settings: s }, b] = await Promise.all([api('GET', '/settings'), api('GET', '/backups')]);
+  el.innerHTML = html`${b.error ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Die letzte Sicherung ist fehlgeschlagen</b>${b.error}</div></div>` : ''}
+    ${panel('Nächtliche Sicherung', html`<p class="pk-muted pk-form__wide">Jede Nacht kommt alles in eine Datei: Datenbank, Dateien, E-Mails und der Schlüssel für die Passwörter. Der Ordner auf dem Server ist <span class="pk-mono pk-break--any">${b.dir}</span>. Am sichersten ist ein eingebundener Ordner eines anderen Geräts, zum Beispiel eines NAS. Wie das geht, steht in der README.</p>
+      ${check('backup_on', 'Jede Nacht sichern', s.backup_on)}${field('Ab (Uhr)', input('backup_hour', s.backup_hour, { type: 'number', min: 0, max: 23 }))}${field('Behalten (Anzahl)', input('backup_keep', s.backup_keep, { type: 'number', min: 1, max: 365 }), { help: 'Ältere werden gelöscht.' })}`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-now>Jetzt sichern</button>`)}
+    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Vorhandene Sicherungen</h2></div>${b.items.length ? html`<ul class="pk-list">${b.items.map((f) => html`<li><time>${c.when(f.created)}</time><div class="pk-mono">${f.name}</div><span>${c.fileSize(f.size)}</span></li>`)}</ul>` : c.empty('archive', 'Noch keine Sicherung', 'Die erste entsteht heute Nacht, oder jetzt mit dem Knopf darüber.')}</section>`;
+  const form = el.querySelector('form');
+  c.onSubmit(form, async (f) => { await save({ backup_on: f.backup_on, backup_hour: Number(f.backup_hour), backup_keep: Number(f.backup_keep) }); reload(); });
+  form.querySelector('[data-now]').addEventListener('click', async (e) => { e.target.disabled = true; try { await api('POST', '/backups'); toast('Gesichert.'); reload(); } catch (error) { oops(error); e.target.disabled = false; } });
+}
+
+async function notifications(el) {
+  const { settings: s, ntfy_token_set: ntfySet, telegram_token_set: telegramSet } = await api('GET', '/settings');
+  el.innerHTML = panel('Benachrichtigungen aufs Handy', html`<fieldset class="pk-group pk-form__wide"><legend>Benachrichtigen bei</legend><div class="pk-stack">${check('notify_new', 'Neuem Ticket aus E-Mail oder Monitoring', s.notify_new)}${check('notify_answer', 'Antwort eines Kunden', s.notify_answer)}${check('notify_trouble', 'Problemen mit Postfach oder Sicherung', s.notify_trouble)}</div></fieldset>
+      ${check('notify_details', 'Kunde und Titel mitschicken', s.notify_details, 'Ohne Häkchen stehen nur Ticketnummer und Dringlichkeit in der Nachricht. Telegram und ntfy.sh laufen auf fremden Servern.')}
+      ${field('Adresse von PK95 Ticket', input('public_url', s.public_url || location.origin, { type: 'url' }), { wide: true, help: 'Für den Link in der Nachricht.' })}
+      <fieldset class="pk-group pk-form__wide"><legend>Telegram</legend><div class="pk-form">${check('telegram_on', 'Über Telegram schicken', s.telegram_on)}${secret('telegram_token', 'Token des Bots', telegramSet, 'Schreib in Telegram an @BotFather und lege mit /newbot einen Bot an.')}${field('Chat-ID', input('telegram_chat', s.telegram_chat), { help: 'Schreib deinem Bot zuerst selbst etwas. Deine ID nennt dir zum Beispiel @userinfobot.' })}</div></fieldset>
+      <fieldset class="pk-group pk-form__wide"><legend>ntfy</legend><div class="pk-form">${check('ntfy_on', 'Über ntfy schicken', s.ntfy_on)}${field('Adresse mit Thema', input('ntfy_url', s.ntfy_url, { type: 'url', placeholder: 'https://ntfy.example.com/tickets' }))}${secret('ntfy_token', 'Token', ntfySet, 'Nur nötig, wenn das Thema geschützt ist.')}</div></fieldset>`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>Testnachricht senden</button>`);
+  const form = el.querySelector('form'), read = () => c.values(form);
+  tester(form, '/settings/check-notify', read, () => ({ text: 'Verschickt. Schau auf dein Handy.' }));
+  c.onSubmit(form, async () => { await save(read()); reload(); });
 }
 
 async function mailbox(el) {
@@ -138,7 +164,30 @@ async function users(el) {
 
 async function account(el) {
   const secretField = (name, label, auto, help) => field(label, (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="${name}" type="password" autocomplete="${auto}" required><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">${icon('eye')}</button></div>`, { required: true, help });
-  el.innerHTML = panel('Passwort ändern', html`${secretField('old', 'Bisheriges Passwort', 'current-password')}${secretField('new', 'Neues Passwort', 'new-password', 'Mindestens 10 Zeichen. Andere Geräte werden abgemeldet.')}`);
+  const problem = passkeyProblem(), keys = await api('GET', '/account/passkeys');
+  el.innerHTML = html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Passkeys</h2>${problem ? '' : html`<button type="button" class="pk-btn pk-btn--small" data-add>${icon('plus')} Passkey hinzufügen</button>`}</div>
+      ${problem ? html`<div class="pk-pad"><div class="pk-note pk-note--yellow"><div>${problem}</div></div></div>` : ''}
+      ${keys.items.length ? html`<ul class="pk-list pk-list--icons">${keys.items.map((k) => html`<li><span class="pk-list__icon">${icon('key')}</span><span class="pk-list__name">${k.name}<small>${k.used ? `Zuletzt benutzt: ${c.when(k.used)}` : 'Noch nicht benutzt'} · ${k.host}</small></span><button type="button" class="pk-iconbtn pk-iconbtn--red" data-remove="${k.id}" aria-label="${k.name} entfernen">${icon('trash')}</button></li>`)}</ul>` : problem ? '' : c.empty('key', 'Noch kein Passkey', 'Melde dich mit Fingerabdruck, Gesicht oder Geräte-PIN an statt mit dem Passwort.')}
+      ${keys.items.length || keys.only ? html`<div class="pk-panel__foot"><span><b>${keys.only ? 'Nur mit Passkey' : 'Passwort genügt noch'}</b><br>${keys.only ? 'Wer dein Passwort kennt, kommt damit allein nicht hinein.' : 'Sicherer ist es, wenn das Passwort allein nicht mehr reicht.'}</span><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-only>${keys.only ? 'Passwort wieder erlauben' : 'Nur noch Passkey erlauben'}</button></div>` : ''}</section>
+    ${panel('Passwort ändern', html`${secretField('old', 'Bisheriges Passwort', 'current-password')}${secretField('new', 'Neues Passwort', 'new-password', 'Mindestens 10 Zeichen. Andere Geräte werden abgemeldet.')}`)}`;
   const form = el.querySelector('form');
   c.onSubmit(form, async () => { await api('POST', '/account/password', { old: form.elements.old.value, new: form.elements.new.value }); form.reset(); toast('Passwort geändert.'); });
+  const again = async (ok) => { if (ok) reload(); };
+  el.querySelector('[data-add]')?.addEventListener('click', () => dialog({
+    title: 'Passkey hinzufügen', button: 'Weiter', body: html`${field('Name', input('name', deviceName(), { required: true, maxlength: 64 }), { required: true, wide: true, help: 'Damit du ihn wiedererkennst.' })}${secretField('password', 'Dein Passwort', 'current-password', `Danach fragt der Browser, wo der Passkey gespeichert werden soll. Er gilt für ${location.hostname}.`)}`,
+    save: async (f, d) => {
+      const o = await api('POST', '/account/passkeys/begin', { name: f.name, password: d.querySelector('[name=password]').value });
+      await api('POST', '/account/passkeys', { id: o.id, credential: await createPasskey(o.options) });
+      toast('Passkey eingerichtet.');
+    },
+  }).then(again).catch(oops));
+  el.querySelector('[data-only]')?.addEventListener('click', () => dialog({
+    title: keys.only ? 'Passwort wieder erlauben' : 'Nur noch Passkey erlauben', button: keys.only ? 'Erlauben' : 'Einschalten',
+    body: html`<p class="pk-form__wide">${keys.only ? 'Danach genügt zum Anmelden wieder das Passwort.' : 'Danach kommst du nur noch mit einem Passkey hinein. Verlierst du alle, setzt ein anderer Administrator dein Passwort neu, oder du nutzt den Befehl reset-login auf dem Server.'}</p>${secretField('password', 'Dein Passwort', 'current-password')}`,
+    save: async (f, d) => { await api('PUT', '/account/passkey-only', { on: !keys.only, password: d.querySelector('[name=password]').value }); toast('Gespeichert.'); },
+  }).then(again).catch(oops));
+  el.addEventListener('click', async (e) => {
+    const id = e.target.closest('[data-remove]')?.dataset.remove;
+    if (id && await window.pk95ui.confirm({ title: 'Passkey entfernen?', text: 'Anmelden geht damit dann nicht mehr. Auf dem Gerät musst du ihn selbst löschen.', button: 'Entfernen' })) try { await api('DELETE', `/account/passkeys/${id}`); toast('Entfernt.'); reload(); } catch (error) { oops(error); }
+  });
 }

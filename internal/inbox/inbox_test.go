@@ -394,7 +394,7 @@ func TestFollowUp(t *testing.T) {
 		t.Error("each mail is checked once")
 	}
 	id := x.tickets()[0].ID
-	x.ok(x.st.AddSent(x.ctx, id, "own@example.com", "Max", "Welcher Drucker?"))
+	x.ok(x.st.AddSent(x.ctx, id, "own@example.com", "Max", "Welcher Drucker?", nil))
 	if ask() != nil {
 		t.Error("with an answer sent the suggestion is over")
 	}
@@ -409,7 +409,7 @@ func TestFollowUp(t *testing.T) {
 	// somebody answers while the AI still reads
 	x.ai.ask = question
 	mail("c", "Noch etwas.")
-	x.ai.before = func() { x.ok(x.st.AddSent(x.ctx, id, "own2@example.com", "Max", "Ja?")) }
+	x.ai.before = func() { x.ok(x.st.AddSent(x.ctx, id, "own2@example.com", "Max", "Ja?", nil)) }
 	if ask() != nil {
 		t.Error("the answer of a person counts more")
 	}

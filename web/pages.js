@@ -167,7 +167,20 @@ async function editCustomer(x) {
       ${field('PLZ', input('zip', v.zip))}${field('Ort', input('city', v.city))}
       ${field('Absender im Postfach', input('mail_match', v.mail_match, { placeholder: 'example.com, chef@example.org' }), { wide: true, help: 'Domains und weitere Adressen, durch Komma getrennt. E-Mails von dort gehören zu diesem Kunden. Keine Domain eintragen, die viele nutzen, etwa gmail.com.' })}
       ${field('Abrechnungstakt', select('interval', [['0', 'Wie allgemein'], ...c.intervals], v.interval || 0))}${field('Zusammenfassen', select('grouping', [['', 'Wie allgemein'], ...c.groupings], v.grouping))}
-      ${field('Notiz', area('note', v.note, { rows: 3 }), { wide: true, help: 'Nur für euch, steht an jedem Ticket des Kunden.' })}${x ? check('archived', 'Archiviert', v.archived, 'Steht bei neuen Tickets nicht mehr zur Wahl.') : ''}`,
+      ${field('Notiz', area('note', v.note, { rows: 3 }), { wide: true, help: 'Nur für euch, steht an jedem Ticket des Kunden.' })}
+      ${x && isAdmin() ? html`<fieldset class="pk-group pk-form__wide"><legend>PK95 Monitoring</legend><p class="pk-help">${x.alerts ? 'Störungen bei diesem Kunden werden von selbst zu Tickets.' : 'Lass Störungen aus dem PK95 Monitoring dieses Kunden von selbst zu Tickets werden.'}</p><div class="pk-actions" style="margin-top: 8px"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-token>${x.alerts ? 'Neuen Zugang erstellen' : 'Zugang erstellen'}</button>${x.alerts ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-token-off>Zugang entfernen</button>` : ''}</div><div data-token-shown></div></fieldset>` : ''}${x ? check('archived', 'Archiviert', v.archived, 'Steht bei neuen Tickets nicht mehr zur Wahl.') : ''}`,
+    ready: (el) => {
+      const shown = el.querySelector('[data-token-shown]');
+      el.querySelector('[data-token]')?.addEventListener('click', async () => {
+        if (x.alerts && !await window.pk95ui.confirm({ title: 'Neuen Zugang erstellen?', text: 'Der bisherige gilt dann sofort nicht mehr.', button: 'Erstellen', tone: 'blue' })) return;
+        try {
+          const { token } = await api('POST', `/customers/${x.id}/alert-token`);
+          x.alerts = true;
+          shown.innerHTML = html`<div class="pk-note pk-note--green" style="margin-top: 12px"><div><b>In PK95 Monitoring eintragen</b>Einstellungen, Benachrichtigungen, Webhook, Art JSON. Das Token wird nur jetzt gezeigt.<dl class="pk-note__list"><dt>Adresse</dt><dd>${location.origin}/api/alerts</dd><dt>Token</dt><dd>${token}</dd></dl></div></div>`;
+        } catch (error) { oops(error); }
+      });
+      el.querySelector('[data-token-off]')?.addEventListener('click', async () => { try { await api('DELETE', `/customers/${x.id}/alert-token`); x.alerts = false; shown.innerHTML = html`<p class="pk-help">Der Zugang ist entfernt.</p>`; } catch (error) { oops(error); } });
+    },
     save: async (f) => { const body = { ...v, ...f, interval: Number(f.interval) }; await api(x ? 'PUT' : 'POST', x ? `/customers/${x.id}` : '/customers', body); toast(x ? 'Gespeichert.' : 'Kunde angelegt.'); },
   });
 }

@@ -29,6 +29,7 @@ import (
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/billing"
 	"pk95ticket/internal/inbox"
+	"pk95ticket/internal/notify"
 	"pk95ticket/internal/store"
 )
 
@@ -39,6 +40,28 @@ func (s *Server) routes() {
 	s.handle("POST /api/login", everybody, s.login)
 	s.handle("POST /api/logout", everybody, s.logout)
 	s.handle("POST /api/account/password", staff, s.changePassword)
+
+	s.handle("POST /api/login/passkey/begin", everybody, s.passkeyLoginBegin)
+	s.handle("POST /api/login/passkey", everybody, s.passkeyLogin)
+	s.handle("GET /api/account/passkeys", staff, s.passkeys)
+	s.handle("POST /api/account/passkeys/begin", staff, s.addPasskeyBegin)
+	s.handle("POST /api/account/passkeys", staff, s.addPasskey)
+	s.handle("DELETE /api/account/passkeys/{id}", staff, s.deletePasskey)
+	s.handle("PUT /api/account/passkey-only", staff, s.passkeyOnly)
+
+	s.handle("GET /api/pulse", staff, s.pulse)
+	s.handle("GET /api/timer", staff, s.timer)
+	s.handle("POST /api/tickets/{id}/timer", staff, s.startTimer)
+	s.handle("DELETE /api/timer", staff, func(r *request) (any, error) { return done(s.Store.StopTimer(r.Context(), r.user.ID)) })
+	s.handle("GET /api/tickets/{id}/similar", staff, s.similarTickets)
+	s.handle("POST /api/tickets/{id}/polish", staff, s.polish)
+	s.handle("POST /api/customers/{id}/senders", staff, s.addSender)
+	s.handle("POST /api/customers/{id}/alert-token", admins, s.alertToken)
+	s.handle("DELETE /api/customers/{id}/alert-token", admins, func(r *request) (any, error) { return done(s.Store.SetAlertToken(r.Context(), r.id(), "")) })
+	s.mux.HandleFunc("POST /api/alerts", s.alert) // with a token of its own, not from a browser
+	s.handle("POST /api/settings/check-notify", admins, s.checkNotify)
+	s.handle("GET /api/backups", admins, s.backups)
+	s.handle("POST /api/backups", admins, s.makeBackup)
 
 	s.handle("GET /api/overview", staff, s.overview)
 	s.handle("GET /api/tickets", staff, s.tickets)
@@ -169,13 +192,24 @@ func (s *Server) session(r *request) (any, error) {
 	out := object{"version": s.Version, "demo": s.Demo}
 	if r.user == nil {
 		users, err := s.Store.Users(r.Context())
+		if err != nil {
+			return nil, err
+		}
 		out["setup"] = len(users) == 0
+		host := r.Host
+		if h := r.Header.Get("X-Forwarded-Host"); h != "" && s.fromProxy(r.Request) {
+			host = h
+		}
+		if name, _, err := net.SplitHostPort(host); err == nil {
+			host = name
+		}
+		out["passkeys"], err = s.Store.HasPasskeys(r.Context(), strings.ToLower(host))
 		return out, err
 	}
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
 	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
-		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "signature": set.Signature}
+		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "signature": set.Signature}
 	return out, err
 }
 
@@ -254,6 +288,9 @@ func (s *Server) login(r *request) (any, error) {
 		return nil, bad(http.StatusUnauthorized, "Benutzername oder Passwort ist falsch.")
 	}
 	s.brake.reset(keys...)
+	if u.PasskeyOnly { // said only to somebody who knows the password
+		return nil, bad(http.StatusForbidden, "Bei diesem Konto genügt das Passwort allein nicht. Melde dich mit deinem Passkey an.")
+	}
 	return done(s.signIn(r, u.ID, in.Remember))
 }
 
@@ -317,6 +354,7 @@ func (s *Server) saveUser(r *request) (any, error) {
 	if err := c.err(); err != nil {
 		return nil, err
 	}
+	u.PasskeyOnly = false // a new password from an administrator is the way back in without a passkey
 	if in.Password != "" {
 		if u.Password, err = hash(in.Password); err != nil {
 			return nil, err
@@ -331,7 +369,7 @@ func (s *Server) saveUser(r *request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		u.Password = old.Password
+		u.Password, u.PasskeyOnly = old.Password, old.PasskeyOnly
 	}
 	err = s.Store.UpdateUser(r.Context(), u, r.token())
 	if errors.Is(err, store.ErrInUse) {
@@ -998,16 +1036,7 @@ func (s *Server) saveCustomer(r *request) (any, error) {
 	v.Note, v.Email = c.limit("note", v.Note, 10000), strings.ToLower(c.email("email", v.Email))
 	c.add(v.Interval == 0 || billing.ValidInterval(v.Interval), "interval", "Diesen Takt gibt es nicht.")
 	c.add(v.Grouping == "" || billing.ValidGrouping(billing.Grouping(v.Grouping)), "grouping", "Diese Zusammenfassung gibt es nicht.")
-	var match []string
-	for _, m := range strings.FieldsFunc(strings.ToLower(v.MailMatch), func(r rune) bool { return strings.ContainsRune(", ;\n\t", r) }) {
-		local, domain, ok := strings.Cut(m, "@")
-		if !ok {
-			domain = local
-		}
-		c.add(strings.Contains(domain, ".") && !strings.ContainsAny(domain, "@/"), "mail_match", "„"+m+"“ ist weder eine Adresse noch eine Domain. Beispiel: example.com")
-		match = append(match, m)
-	}
-	v.MailMatch = c.limit("mail_match", strings.Join(match, ", "), 2000)
+	v.MailMatch = c.limit("mail_match", strings.Join(c.senders("mail_match", v.MailMatch), ", "), 2000)
 	if err := c.err(); err != nil {
 		return nil, err
 	}
@@ -1184,7 +1213,15 @@ func (s *Server) settings(r *request) (any, error) {
 		return nil, err
 	}
 	smtp, err := s.Store.Secret(r.Context(), store.SMTPPassword)
-	return object{"settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
+	if err != nil {
+		return nil, err
+	}
+	ntfy, err := s.Store.Secret(r.Context(), store.NtfyToken)
+	if err != nil {
+		return nil, err
+	}
+	telegram, err := s.Store.Secret(r.Context(), store.TelegramToken)
+	return object{"ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
 }
 
 // settingsInput are the settings with new secrets; an empty secret keeps the stored one.
@@ -1193,6 +1230,9 @@ type settingsInput struct {
 	MailPassword string `json:"mail_password"`
 	SMTPPassword string `json:"smtp_password"`
 	AIToken      string `json:"ai_token"`
+
+	NtfyToken     string `json:"ntfy_token"`
+	TelegramToken string `json:"telegram_token"`
 }
 
 const maxRules = 4000 // characters of instructions for the AI, sent with every call
@@ -1272,6 +1312,30 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 			return nil, err
 		}
 	}
+	in.PublicURL, in.NtfyURL, in.TelegramChat = strings.TrimRight(c.limit("public_url", in.PublicURL, 300), "/"), c.limit("ntfy_url", in.NtfyURL, 300), c.limit("telegram_chat", in.TelegramChat, 100)
+	if in.PublicURL != "" {
+		u, err := url.Parse(in.PublicURL)
+		c.add(err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http"), "public_url", "Bitte eine Adresse mit https:// eingeben.")
+	}
+	c.add(in.BackupHour >= 0 && in.BackupHour <= 23, "backup_hour", "Bitte eine Stunde von 0 bis 23 eingeben.")
+	c.add(in.BackupKeep >= 1 && in.BackupKeep <= 365, "backup_keep", "Bitte 1 bis 365 eingeben.")
+	if in.NtfyToken = strings.TrimSpace(in.NtfyToken); in.NtfyToken == "" && old.NtfyURL == in.NtfyURL {
+		if in.NtfyToken, err = s.Store.Secret(r.Context(), store.NtfyToken); err != nil {
+			return nil, err
+		}
+	}
+	if in.TelegramToken = strings.TrimSpace(in.TelegramToken); in.TelegramToken == "" {
+		if in.TelegramToken, err = s.Store.Secret(r.Context(), store.TelegramToken); err != nil {
+			return nil, err
+		}
+	}
+	if in.NtfyOn {
+		c.add(notify.ValidURL(in.NtfyURL), "ntfy_url", "Bitte die ganze Adresse mit Thema eingeben, zum Beispiel https://ntfy.example.com/tickets")
+	}
+	if in.TelegramOn {
+		c.add(in.TelegramToken != "", "telegram_token", "Bitte das Token des Bots eingeben.")
+		c.add(in.TelegramChat != "", "telegram_chat", "Bitte die Chat-ID eingeben.")
+	}
 	if in.MailOn {
 		c.add(in.MailHost != "", "mail_host", "Bitte den Mailserver eingeben.")
 		c.add(in.MailUser != "", "mail_user", "Bitte den Benutzernamen eingeben.")
@@ -1307,10 +1371,16 @@ func (s *Server) saveSettings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Demo && (in.MailOn || in.SMTPOn || in.AIOn) {
+	if s.Demo && (in.MailOn || in.SMTPOn || in.AIOn || in.NtfyOn || in.TelegramOn) {
 		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach und keiner KI.")
 	}
 	if err := s.Store.SetSecret(r.Context(), store.MailPassword, in.MailPassword); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.NtfyToken, in.NtfyToken); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.TelegramToken, in.TelegramToken); err != nil {
 		return nil, err
 	}
 	if err := s.Store.SetSecret(r.Context(), store.SMTPPassword, in.SMTPPassword); err != nil {

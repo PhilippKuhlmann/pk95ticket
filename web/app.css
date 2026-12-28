@@ -96,3 +96,10 @@
   .tk-paper { max-width: none; padding: 0; border: 0; }
   .tk-paper :is(tr, .tk-signature) { break-inside: avoid; }
 }
+
+.tk-timer { gap: 6px; }
+.tk-news { position: sticky; top: 72px; z-index: 6; margin-bottom: var(--pk-space-3); }
+.tk-polish { margin-top: -8px; }
+.tk-similar small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-similar p { margin-top: 4px; }
+.tk-similar + .tk-similar { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line-soft); }

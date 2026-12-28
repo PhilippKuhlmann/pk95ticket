@@ -1,9 +1,10 @@
 // The frame: sign-in, navigation and the router.
-import { html, icon, api, state, isAdmin, field, input, check, onSubmit, oops, toast, dialog, values, Problem } from './core.js';
+import { html, icon, api, state, isAdmin, field, input, check, onSubmit, oops, showProblem, Problem } from './core.js';
 import * as tickets from './tickets.js';
 import * as report from './report.js';
 import * as pages from './pages.js';
 import * as settings from './settings.js';
+import { passkeyProblem, usePasskey } from './passkey.js';
 
 const routes = [
   [/^\/$/, 'overview', 'Übersicht', tickets.overview],
@@ -36,6 +37,7 @@ function frame() {
       ${state.settings.company ? html`<span class="pk-tag pk-instance">${state.settings.company}</span>` : ''}
     </div>
     <div>
+      <a class="pk-btn pk-btn--plain pk-btn--small tk-timer" id="timer" href="/" hidden></a>
       <button type="button" class="pk-iconbtn pk-iconbtn--bar" data-pk-theme aria-label="Zwischen hell und dunkel wechseln">${icon('moon')}${icon('sun')}</button>
       <details class="pk-menu"><summary class="pk-user" aria-label="Benutzermenü"><span class="pk-avatar">${initials}</span><span class="pk-only-large">${state.user.name}</span></summary>
         <div class="pk-menu__box"><p>Angemeldet als <b>${state.user.login}</b></p><a href="/settings/account">${icon('key')} Mein Konto</a><hr><button type="button" class="red" id="logout">${icon('logout')} Abmelden</button></div></details>
@@ -72,8 +74,52 @@ export async function show() {
     page.innerHTML = html`<div class="pk-note pk-note--${lost ? 'yellow' : 'red'}" role="alert"><div><b>${lost ? 'Nicht gefunden' : out ? 'Abgemeldet' : 'Die Seite lässt sich nicht laden'}</b>${error instanceof Problem ? error.message : 'Da ist etwas schiefgegangen.'}</div>
       <a class="pk-btn pk-btn--plain pk-btn--small" href="${lost ? '/' : location.pathname}" ${out ? 'data-reload' : ''}>${lost ? 'Zur Übersicht' : 'Neu laden'}</a></div>`;
   }
-  if (mine === visit) main.replaceChildren(page);
+  if (mine !== visit) return;
+  main.replaceChildren(page);
+  api('GET', '/pulse').then((p) => { rev = p.rev; }).catch(() => {});
 }
+
+// --- pages keep themselves up to date, but never under somebody's fingers ---
+
+let rev = '';
+const live = ['overview', 'tickets', 'inbox'];
+const busy = () => document.querySelector('dialog[open], details.pk-menu[open]') || document.getElementById('main').contains(document.activeElement) && document.activeElement.matches('input, textarea, select, button')
+  || [...document.querySelectorAll('#main textarea')].some((t) => t.value !== t.defaultValue);
+async function pulse() {
+  if (!state.user || document.hidden) return;
+  try {
+    const p = await api('GET', '/pulse');
+    if (!rev || p.rev === rev) { rev = p.rev; return; }
+    const key = document.querySelector('[data-nav][aria-current]')?.dataset.nav;
+    if (!live.includes(key) || /\/report/.test(location.pathname)) return;
+    if (busy()) {
+      if (!document.querySelector('[data-news]')) document.getElementById('main').insertAdjacentHTML('afterbegin', html`<div class="pk-note tk-news" role="status" data-news><div><b>Es gibt Neues</b>Deine Eingaben bleiben, bis du aktualisierst.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-news-show>Aktualisieren</button></div>`);
+      return;
+    }
+    const top = window.scrollY;
+    await show();
+    window.scrollTo(0, top);
+  } catch { /* the next one will do */ }
+}
+setInterval(pulse, 20000);
+document.addEventListener('visibilitychange', pulse);
+document.addEventListener('click', (e) => { if (e.target.closest('[data-news-show]')) show(); });
+
+/** The running stopwatch in the top bar. */
+let watch = null;
+async function drawTimer(ask) {
+  const el = document.getElementById('timer');
+  if (!el) return;
+  if (ask) try { watch = (await api('GET', '/timer')).timer; } catch { return; }
+  el.hidden = !watch;
+  if (!watch) return;
+  const m = Math.max(0, Math.floor((Date.now() / 1000 - watch.started) / 60));
+  el.href = `/tickets/${watch.ticket_id}`;
+  el.innerHTML = html`${icon('clock')} <span class="tk-num">${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}</span><span class="pk-only-large">${watch.number}</span>`;
+  el.setAttribute('aria-label', `Stoppuhr läuft für ${watch.number}`);
+}
+setInterval(() => drawTimer(false), 10000);
+document.addEventListener('tk-timer', () => drawTimer(true));
 /** Goes to another page of the app. */
 export function go(path, replace) {
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
@@ -108,8 +154,18 @@ function signIn() {
   const form = sheet('Anmeldung', html`${state.demo ? html`<div class="pk-note pk-note--slim">${icon('info')}<div><b>Demo:</b> demo / pk95-demo-2026</div></div>` : ''}
     <form>${field('Benutzername', input('login', state.demo ? 'demo' : '', { autocomplete: 'username', required: true, autocapitalize: 'none' }))}
     ${field('Passwort', password('password', 'current-password', state.demo ? 'pk95-demo-2026' : ''))}
-    ${check('remember', 'Angemeldet bleiben')}<button type="submit" class="pk-btn pk-btn--wide">Anmelden</button></form>`, 'Tickets, Zeiten und Material für die IT.');
+    ${check('remember', 'Angemeldet bleiben')}<button type="submit" class="pk-btn pk-btn--wide">Anmelden</button></form>
+    ${state.passkeys && !passkeyProblem() ? html`<div class="pk-or">oder</div><button type="button" class="pk-btn pk-btn--plain pk-btn--wide" data-passkey>${icon('key')} Mit Passkey anmelden</button>` : ''}`, 'Tickets, Zeiten und Material für die IT.');
   onSubmit(form, async (v) => { await api('POST', '/login', { ...v, password: form.elements.password.value }); await start(); });
+  document.querySelector('[data-passkey]')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const o = await api('POST', '/login/passkey/begin');
+      await api('POST', '/login/passkey', { id: o.id, remember: form.elements.remember.checked, credential: await usePasskey(o.options) });
+      await start();
+    } catch (error) { showProblem(form, error); } finally { b.disabled = false; }
+  });
   (state.demo ? form.querySelector('[type=submit]') : form.elements.login).focus();
 }
 function setup() {
@@ -122,11 +178,11 @@ function setup() {
 
 async function start() {
   try {
-    Object.assign(state, { user: null, setup: false }, await api('GET', '/session'));
+    Object.assign(state, { user: null, setup: false, passkeys: false }, await api('GET', '/session'));
   } catch (error) {
     document.body.innerHTML = html`<div class="pk-pad"><div class="pk-note pk-note--red" role="alert"><div>${error.message}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="">Neu laden</a></div></div>`;
     return;
   }
-  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); await show(); }
+  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); drawTimer(true); await show(); }
 }
 start();

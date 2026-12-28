@@ -12,21 +12,24 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the container has no time zones of its own
 
 	"pk95ticket/internal/api"
 	"pk95ticket/internal/assist"
+	"pk95ticket/internal/backup"
 	"pk95ticket/internal/demo"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
-var version = "0.3.1"
+var version = "0.4.0"
 
 //go:embed web
 var web embed.FS
@@ -37,13 +40,35 @@ func main() {
 			fmt.Printf("pk95ticket %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 			return
 		}
-		fmt.Fprintln(os.Stderr, "Aufruf: pk95ticket [version]\nEinstellungen kommen aus Umgebungsvariablen, siehe README.")
+		if os.Args[1] == "reset-login" && len(os.Args) == 3 {
+			if err := resetLogin(os.Args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, "Fehler:", err)
+				os.Exit(1)
+			}
+			return
+		}
+		fmt.Fprintln(os.Stderr, "Aufruf: pk95ticket [version | reset-login <Benutzername>]\nEinstellungen kommen aus Umgebungsvariablen, siehe README.")
 		os.Exit(2)
 	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "Fehler:", err)
 		os.Exit(1)
 	}
+}
+
+// resetLogin is the way back in for somebody who lost password and passkeys.
+func resetLogin(login string) error {
+	st, err := store.Open(env("PK95TICKET_DATA_DIR", "data"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	password, err := api.ResetLogin(context.Background(), st, login)
+	if err != nil {
+		return fmt.Errorf("Benutzer %q: %w", login, err)
+	}
+	fmt.Printf("Neues Passwort für %s: %s\nBitte nach der Anmeldung ändern.\n", login, password)
+	return nil
 }
 
 func env(name, def string) string {
@@ -83,11 +108,12 @@ func run() error {
 	defer stop()
 	helper := &assist.Service{Store: st, Demo: isDemo}
 	worker := &inbox.Worker{Store: st, AI: helper, Off: isDemo}
+	saver := &backup.Runner{Store: st, Dir: env("PK95TICKET_BACKUP_DIR", filepath.Join(dir, "backups")), Off: isDemo}
 	files, err := fs.Sub(web, "web")
 	if err != nil {
 		return err
 	}
-	server, err := api.New(api.Config{Version: version, Store: st, Inbox: worker, AI: helper, Web: files, DataDir: dir, Demo: isDemo,
+	server, err := api.New(api.Config{Version: version, Store: st, Inbox: worker, AI: helper, Backup: saver, Web: files, DataDir: dir, Demo: isDemo,
 		TrustedProxies: os.Getenv("PK95_TRUSTED_PROXIES")})
 	if err != nil {
 		return err
@@ -103,7 +129,13 @@ func run() error {
 	}
 
 	stopped := make(chan struct{})
-	go func() { worker.Run(ctx); close(stopped) }()
+	go func() {
+		var both sync.WaitGroup
+		both.Go(func() { worker.Run(ctx) })
+		both.Go(func() { saver.Run(ctx) })
+		both.Wait()
+		close(stopped)
+	}()
 	srv := &http.Server{Addr: listen, Handler: server, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute,
 		WriteTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute}
 	failed := make(chan error, 1)
