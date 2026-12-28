@@ -8,27 +8,29 @@ import (
 	"time"
 )
 
-// Roles of users.
-const (
-	Admin      = "admin"
-	Technician = "technician"
-)
-
 // User signs in to the app.
 type User struct {
-	ID          int64  `json:"id"`
-	Login       string `json:"login"`
-	Name        string `json:"name"`
-	Role        string `json:"role"`
-	Active      bool   `json:"active"`
-	PasskeyOnly bool   `json:"passkey_only"` // the password alone does not sign in
-	Password    string `json:"-"`            // bcrypt
+	ID          int64    `json:"id"`
+	Login       string   `json:"login"`
+	Name        string   `json:"name"`
+	Roles       []int64  `json:"roles"`
+	RoleNames   []string `json:"role_names"`
+	Rights      []string `json:"rights"`
+	Active      bool     `json:"active"`
+	PasskeyOnly bool     `json:"passkey_only"` // the password alone does not sign in
+	Password    string   `json:"-"`            // bcrypt
 }
 
-const userColumns = "id, login, name, role, active, passkey_only, password"
+// rolesOf joins the roles of a user: id, rights and name, one per line.
+const rolesOf = "(SELECT COALESCE(GROUP_CONCAT(r.id || '|' || r.rights || '|' || r.name, char(10)),'') FROM user_roles x JOIN roles r ON r.id = x.role_id WHERE x.user_id = users.id)"
+
+const userColumns = "id, login, name, active, passkey_only, password, " + rolesOf
 
 func scanUser(row func(...any) error, u *User) error {
-	return row(&u.ID, &u.Login, &u.Name, &u.Role, &u.Active, &u.PasskeyOnly, &u.Password)
+	var roles string
+	err := row(&u.ID, &u.Login, &u.Name, &u.Active, &u.PasskeyOnly, &u.Password, &roles)
+	u.readRoles(roles)
+	return err
 }
 
 // Users lists all users by name.
@@ -47,16 +49,34 @@ func (s *Store) UserByLogin(ctx context.Context, login string) (*User, error) {
 }
 
 // AddUser stores a new user.
-func (s *Store) AddUser(ctx context.Context, u User) (int64, error) {
-	return inserted(s.db.ExecContext(ctx, "INSERT INTO users (login, name, role, active, password, created) VALUES (?,?,?,?,?,?)",
-		u.Login, u.Name, u.Role, u.Active, u.Password, s.now().Unix()))
+func (s *Store) AddUser(ctx context.Context, u User) (id int64, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if id, err = inserted(tx.ExecContext(ctx, "INSERT INTO users (login, name, active, password, created) VALUES (?,?,?,?,?)", u.Login, u.Name, u.Active, u.Password, s.now().Unix())); err != nil {
+			return err
+		}
+		return setRoles(ctx, tx, id, u.Roles)
+	})
+	return id, err
 }
 
 // AddFirstUser stores the first administrator; false if there already is a user.
-func (s *Store) AddFirstUser(ctx context.Context, u User) (int64, bool, error) {
-	id, err := inserted(s.db.ExecContext(ctx, `INSERT INTO users (login, name, role, active, password, created)
-		SELECT ?,?,?,1,?,? WHERE NOT EXISTS (SELECT 1 FROM users)`, u.Login, u.Name, Admin, u.Password, s.now().Unix()))
-	return id, id > 0, err
+func (s *Store) AddFirstUser(ctx context.Context, u User) (id int64, ok bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO users (login, name, active, password, created)
+			SELECT ?,?,1,?,? WHERE NOT EXISTS (SELECT 1 FROM users)`, u.Login, u.Name, u.Password, s.now().Unix())
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		ok = true
+		if id, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		return setRoles(ctx, tx, id, []int64{RoleAdmin})
+	})
+	return id, ok, err
 }
 
 // UpdateUser changes a user. A new password or a lock ends the user's sessions, except keep.
@@ -67,12 +87,15 @@ func (s *Store) UpdateUser(ctx context.Context, u User, keep string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE users SET login=?, name=?, role=?, active=?, passkey_only=?, password=? WHERE id=?",
-			u.Login, u.Name, u.Role, u.Active, u.PasskeyOnly, u.Password, u.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET login=?, name=?, active=?, passkey_only=?, password=? WHERE id=?",
+			u.Login, u.Name, u.Active, u.PasskeyOnly, u.Password, u.ID); err != nil {
+			return err
+		}
+		if err := setRoles(ctx, tx, u.ID, u.Roles); err != nil {
 			return err
 		}
 		var admins int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role = ? AND active = 1", Admin).Scan(&admins); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users u JOIN user_roles x ON x.user_id = u.id WHERE x.role_id = ? AND u.active = 1", RoleAdmin).Scan(&admins); err != nil {
 			return err
 		}
 		if admins == 0 {
@@ -110,9 +133,9 @@ func (s *Store) SessionUser(ctx context.Context, token string) (*User, error) {
 	hash := tokenHash(token)
 	var seen int64
 	u, err := one(ctx, s.db, func(row func(...any) error, u *User) error {
-		return row(&u.ID, &u.Login, &u.Name, &u.Role, &u.Active, &u.PasskeyOnly, &u.Password, &seen)
-	}, `SELECT u.id, u.login, u.name, u.role, u.active, u.passkey_only, u.password, s.seen FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token = ? AND u.active = 1 AND s.created > ? AND (s.remember = 1 OR s.seen > ?)`,
+		return scanUser(func(dest ...any) error { return row(append(dest, &seen)...) }, u)
+	}, "SELECT "+strings.Replace(userColumns, "id, login", "users.id, login", 1)+`, s.seen FROM sessions s JOIN users ON users.id = s.user_id
+		WHERE s.token = ? AND users.active = 1 AND s.created > ? AND (s.remember = 1 OR s.seen > ?)`,
 		hash, now-int64(rememberFor/time.Second), now-int64(sessionIdle/time.Second))
 	if err != nil {
 		return nil, err

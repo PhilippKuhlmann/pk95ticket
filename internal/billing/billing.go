@@ -196,3 +196,45 @@ func Compute(rules Rules, services []Service, materials []Material) Result {
 	sort.SliceStable(res.Lines, func(i, j int) bool { return order[res.Lines[i].Kind] < order[res.Lines[j].Kind] })
 	return res
 }
+
+// Ways to join the times of several tickets.
+const (
+	RoundTicket = "ticket" // add up what each ticket was rounded to
+	RoundTotal  = "total"  // add up what was worked and round once
+)
+
+// Join adds up the lines of several tickets: the same service or material becomes one line.
+func Join(results []Result, once bool) Result {
+	type key struct {
+		kind, number, name, unit string
+		interval                 int
+	}
+	out := Result{Lines: []Line{}}
+	at := map[key]int{}
+	for _, r := range results {
+		out.Worked += r.Worked
+		for _, l := range r.Lines {
+			k := key{l.Kind, l.Number, l.Name, l.Unit, l.Interval}
+			i, ok := at[k]
+			if !ok {
+				at[k] = len(out.Lines)
+				out.Lines = append(out.Lines, l)
+				continue
+			}
+			out.Lines[i].Worked += l.Worked
+			out.Lines[i].Billed += l.Billed
+			out.Lines[i].Quantity += l.Quantity
+		}
+	}
+	for i := range out.Lines {
+		if l := &out.Lines[i]; l.Kind == Hour {
+			if once {
+				l.Billed = RoundUp(l.Worked, l.Interval)
+			}
+			out.Billed += l.Billed
+		}
+	}
+	order := map[string]int{Hour: 0, Flat: 1, "material": 2}
+	sort.SliceStable(out.Lines, func(i, j int) bool { return order[out.Lines[i].Kind] < order[out.Lines[j].Kind] })
+	return out
+}

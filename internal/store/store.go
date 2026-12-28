@@ -144,6 +144,47 @@ CREATE TABLE alerts (
   customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE, key TEXT NOT NULL,
   ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, text TEXT NOT NULL,
   PRIMARY KEY (customer_id, key));
+`, `
+CREATE TABLE roles (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, rights TEXT NOT NULL);
+INSERT INTO roles (id, name, rights) VALUES (1, 'Administrator', 'admin'), (2, 'Techniker', 'work'),
+  (3, 'Disposition', 'work plan catalog'), (4, 'Abrechnung', 'judge handover catalog');
+CREATE TABLE user_roles (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, role_id INTEGER NOT NULL REFERENCES roles(id),
+  PRIMARY KEY (user_id, role_id));
+INSERT INTO user_roles (user_id, role_id) SELECT id, CASE role WHEN 'admin' THEN 1 ELSE 2 END FROM users;
+ALTER TABLE users DROP COLUMN role;
+CREATE TABLE handovers (
+  id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), created INTEGER NOT NULL, author TEXT NOT NULL,
+  data TEXT NOT NULL, undone INTEGER);
+ALTER TABLE tickets ADD COLUMN accepted INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE tickets ADD COLUMN charge TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN charge_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN handover_id INTEGER REFERENCES handovers(id);
+INSERT INTO handovers (id, customer_id, created, author, data) SELECT t.id, t.customer_id, t.billed, '', json_object(
+  'created', t.billed, 'author', '', 'customer_id', COALESCE(t.customer_id, 0), 'customer', COALESCE(c.name, ''),
+  'customer_number', COALESCE(c.number, ''), 'mode', 'ticket', 'lines', json(COALESCE(json_extract(t.bill, '$.lines'), '[]')),
+  'worked', json_extract(t.bill, '$.worked'), 'billed', json_extract(t.bill, '$.billed'),
+  'tickets', json_array(json_object('id', t.id, 'number', 'T-' || (t.id + 1000), 'title', t.title, 'done', COALESCE(t.done, 0))))
+  FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.billed IS NOT NULL;
+UPDATE tickets SET handover_id = id, charge = 'yes' WHERE billed IS NOT NULL;
+CREATE INDEX tickets_handover ON tickets(handover_id);
+CREATE TABLE appointments (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL, start TEXT NOT NULL, minutes INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+CREATE INDEX appointments_day ON appointments(day);
+CREATE INDEX appointments_ticket ON appointments(ticket_id);
+ALTER TABLE times ADD COLUMN pause INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE watches (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL, UNIQUE (user_id, ticket_id));
+CREATE TABLE watch_spans (
+  id INTEGER PRIMARY KEY, watch_id INTEGER NOT NULL REFERENCES watches(id) ON DELETE CASCADE, start INTEGER NOT NULL, end INTEGER);
+CREATE INDEX watch_spans_watch ON watch_spans(watch_id);
+INSERT INTO watches (id, user_id, ticket_id, position_id) SELECT user_id, user_id, ticket_id, position_id FROM timers;
+INSERT INTO watch_spans (watch_id, start) SELECT user_id, started FROM timers;
+DROP TABLE timers;
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -282,6 +323,8 @@ type Settings struct {
 	Interval int    `json:"interval"`
 	Grouping string `json:"grouping"`
 
+	ReviewNew bool `json:"review_new"` // what comes in is checked by the dispatcher first
+
 	MailOn       bool   `json:"mail_on"`
 	MailHost     string `json:"mail_host"`
 	MailPort     int    `json:"mail_port"`
@@ -363,7 +406,7 @@ func DefaultSettings() Settings {
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true,
 		SMTPPort: 465, SMTPSecurity: "tls",
 		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}},
-		NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
+		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
 
 // Settings reads the settings.

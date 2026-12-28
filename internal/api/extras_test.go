@@ -178,9 +178,9 @@ func TestLostPasskeys(t *testing.T) {
 		fresh(t, admin).do("POST", "/api/login", object{"login": "tech", "password": password}, want)
 	}
 	login("password-1", 403)
-	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "role": "technician", "active": true}, 200)
+	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "roles": []int{2}, "active": true}, 200)
 	login("password-1", 403) // a change of the name does not open the door
-	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "role": "technician", "active": true, "password": "password-22"}, 200)
+	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "roles": []int{2}, "active": true, "password": "password-22"}, 200)
 	login("password-22", 200)
 	password, err := ResetLogin(ctx, admin.st, "tech")
 	if err != nil {
@@ -212,7 +212,7 @@ func (c *client) alert(token string, want int, body object) string {
 
 func TestAlerts(t *testing.T) {
 	admin, tech := newServer(t)
-	customer := tech.id("POST", "/api/customers", object{"name": "Muster GmbH", "phone": "030 5550110"})
+	customer := admin.id("POST", "/api/customers", object{"name": "Muster GmbH", "phone": "030 5550110"})
 	path := fmt.Sprintf("/api/customers/%d", customer)
 	tech.do("POST", path+"/alert-token", nil, 403)
 	token := admin.do("POST", path+"/alert-token", nil, 200)["token"].(string)
@@ -246,25 +246,8 @@ func TestAlerts(t *testing.T) {
 	admin.alert(token, 401, down)
 }
 
-func TestTimer(t *testing.T) {
-	admin, tech := newServer(t)
-	path := fmt.Sprintf("/api/tickets/%d", tech.id("POST", "/api/tickets", object{"title": "x"}))
-	tech.do("POST", path+"/timer", object{}, 200)
-	tech.do("POST", path+"/timer", object{}, 409)
-	if v := tech.do("GET", "/api/timer", nil, 200)["timer"].(map[string]any); v["number"] != "T-1001" || v["started"].(float64) < float64(time.Now().Unix()-5) {
-		t.Errorf("timer: %v", v)
-	}
-	if admin.do("GET", "/api/timer", nil, 200)["timer"] != nil {
-		t.Error("everybody has their own stopwatch")
-	}
-	tech.do("DELETE", "/api/timer", nil, 200)
-	if tech.do("GET", "/api/timer", nil, 200)["timer"] != nil {
-		t.Error("it still runs")
-	}
-}
-
 func TestSimilarAndSenders(t *testing.T) {
-	_, tech := newServer(t)
+	admin, tech := newServer(t)
 	for _, title := range []string{"Outlook startet nicht mehr nach Update", "Drucker im Lager zeigt Papierstau", "Neues Notebook einrichten"} {
 		id := tech.id("POST", "/api/tickets", object{"title": title, "description": "Hallo, bitte um Hilfe"})
 		tech.do("PUT", fmt.Sprintf("/api/tickets/%d", id), object{"title": title, "status": "done", "priority": "normal"}, 200)
@@ -278,10 +261,10 @@ func TestSimilarAndSenders(t *testing.T) {
 		t.Errorf("similar: %s", raw)
 	}
 
-	path := fmt.Sprintf("/api/customers/%d", tech.id("POST", "/api/customers", object{"name": "Muster", "mail_match": "muster.example"}))
-	tech.do("POST", path+"/senders", object{"sender": "chef@example.org"}, 200)
-	tech.do("POST", path+"/senders", object{"sender": "muster.example"}, 200)
-	tech.do("POST", path+"/senders", object{"sender": "kein domain"}, 422)
+	path := fmt.Sprintf("/api/customers/%d", admin.id("POST", "/api/customers", object{"name": "Muster", "mail_match": "muster.example"}))
+	admin.do("POST", path+"/senders", object{"sender": "chef@example.org"}, 200)
+	admin.do("POST", path+"/senders", object{"sender": "muster.example"}, 200)
+	admin.do("POST", path+"/senders", object{"sender": "kein domain"}, 422)
 	if v := tech.do("GET", path, nil, 200); v["mail_match"] != "muster.example, chef@example.org" || v["name"] != "Muster" {
 		t.Errorf("customer: %v", v)
 	}

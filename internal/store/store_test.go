@@ -30,6 +30,7 @@ func TestUpgradeDropsOnlyPrices(t *testing.T) {
 		}
 	}
 	db.Close()
+	// what 0.4.0 knew as a running stopwatch goes on
 	st, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -50,8 +51,46 @@ func TestUpgradeDropsOnlyPrices(t *testing.T) {
 	if err != nil || !set.AIOn || set.AITasks[AIMail].On || !set.AITasks[AIAsk].On || !set.AIServices {
 		t.Errorf("settings: %+v, %v", set, err)
 	}
+	if d.Charge != "" || !d.Accepted {
+		t.Errorf("an open ticket: %+v", d.Ticket)
+	}
+	if u, err := st.User(ctx, 1); err != nil || !u.Can(RightAdmin) || len(u.Roles) != 1 {
+		t.Errorf("the administrator stays one: %+v, %v", u, err)
+	}
+	if h, err := st.Handovers(ctx, 0); err != nil || len(h) != 1 || h[0].Billed != 15 || len(h[0].Lines) != 1 || h[0].Tickets[0].Number != "T-1002" {
+		t.Errorf("what was handed over before: %+v, %v", h, err)
+	}
 	var left int
 	if err := st.db.QueryRow("SELECT COUNT(*) FROM sqlite_master m, pragma_table_info(m.name) c WHERE c.name = 'price'").Scan(&left); err != nil || left != 0 {
 		t.Errorf("columns with prices left: %d, %v", left, err)
+	}
+}
+
+func TestUpgradeKeepsStopwatch(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "pk95ticket.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(append([]string{}, migrations[:5]...), `PRAGMA user_version = 5;
+		INSERT INTO users (id, login, name, password, role, active, created) VALUES (3, 'anna', 'Anna', 'x', 'technician', 1, 1);
+		INSERT INTO tickets (id, title, status, priority, source, created, updated) VALUES (7, 'x', 'open', 'normal', 'app', 1, 1);
+		INSERT INTO timers (user_id, ticket_id, started) VALUES (3, 7, 1000);`) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w, err := st.Watches(context.Background(), 3)
+	if err != nil || len(w) != 1 || !w[0].Running || w[0].TicketID != 7 || w[0].Spans[0].Start != 1000 {
+		t.Errorf("stopwatch: %+v, %v", w, err)
+	}
+	if u, _ := st.User(context.Background(), 3); !u.Can(RightWork) || u.Can(RightPlan, RightJudge, RightAdmin) {
+		t.Errorf("technician: %+v", u)
 	}
 }

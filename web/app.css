@@ -42,6 +42,37 @@
 .tk-row__text > .pk-iconbtn { margin-bottom: 4px; }
 .tk-more { margin: var(--pk-space-3) 0; }
 
+@media (min-width: 701px) { .tk-when--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+#watches .pk-menu__box { width: min(340px, calc(100vw - 24px)); }
+.tk-watch { display: flex; align-items: center; }
+.tk-watch > a { flex: 1; min-width: 0; }
+.tk-watch small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+
+/* Dispatch and the week */
+.tk-short { display: -webkit-box; margin-top: 6px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--pk-ink-2); }
+.tk-week { display: grid; grid-template-columns: repeat(var(--tk-days), minmax(150px, 1fr)); overflow-x: auto; }
+.tk-week > section { display: grid; align-content: start; gap: var(--pk-space-2); min-height: 260px; padding: var(--pk-space-3); border-left: 1px solid var(--pk-line-soft); }
+.tk-week > section:first-child { border-left: 0; }
+.tk-week h3 { font-weight: 600; }
+.tk-week h3 small { margin-left: 6px; color: var(--pk-muted); font-weight: 400; }
+.tk-today { background: var(--pk-blue-soft); }
+.tk-date { position: relative; display: grid; gap: 2px; justify-items: start; padding: 10px; border: 1px solid var(--pk-line); border-left: 3px solid var(--pk-blue); border-radius: var(--pk-radius); background: var(--pk-panel); overflow-wrap: anywhere; }
+.tk-date--done { border-left-color: var(--pk-green); }
+.tk-date small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-date small:empty { display: none; }
+.tk-date .pk-iconbtn { position: absolute; top: 4px; right: 4px; }
+@media (max-width: 900px) {
+  .tk-week { grid-template-columns: minmax(0, 1fr); }
+  .tk-week > section { min-height: 0; border-left: 0; border-top: 1px solid var(--pk-line-soft); }
+}
+
+/* Charging */
+.tk-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--pk-space-3); }
+.tk-pick { display: flex; padding: 6px 0; }
+.tk-pick--sub { padding-left: 28px; }
+.tk-joined { padding: var(--pk-space-3); border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.tk-joined > small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+
 /* What a ticket hands over */
 .tk-sum { width: 100%; border-collapse: collapse; }
 .tk-sum td { padding: 6px 0; border-top: 1px solid var(--pk-line-soft); vertical-align: top; }

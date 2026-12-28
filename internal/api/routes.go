@@ -50,12 +50,14 @@ func (s *Server) routes() {
 	s.handle("PUT /api/account/passkey-only", staff, s.passkeyOnly)
 
 	s.handle("GET /api/pulse", staff, s.pulse)
-	s.handle("GET /api/timer", staff, s.timer)
-	s.handle("POST /api/tickets/{id}/timer", staff, s.startTimer)
-	s.handle("DELETE /api/timer", staff, func(r *request) (any, error) { return done(s.Store.StopTimer(r.Context(), r.user.ID)) })
+	s.handle("GET /api/watches", staff, func(r *request) (any, error) { return s.Store.Watches(r.Context(), r.user.ID) })
+	s.handle("POST /api/tickets/{id}/watch", workers, s.startWatch)
+	s.handle("POST /api/watches/{id}/pause", staff, func(r *request) (any, error) { return done(s.Store.PauseWatch(r.Context(), r.id(), r.user.ID)) })
+	s.handle("POST /api/watches/{id}/save", workers, s.saveWatch)
+	s.handle("DELETE /api/watches/{id}", staff, func(r *request) (any, error) { return done(s.Store.DropWatch(r.Context(), r.id(), r.user.ID)) })
 	s.handle("GET /api/tickets/{id}/similar", staff, s.similarTickets)
-	s.handle("POST /api/tickets/{id}/polish", staff, s.polish)
-	s.handle("POST /api/customers/{id}/senders", staff, s.addSender)
+	s.handle("POST /api/tickets/{id}/polish", workers, s.polish)
+	s.handle("POST /api/customers/{id}/senders", catalog, s.addSender)
 	s.handle("POST /api/customers/{id}/alert-token", admins, s.alertToken)
 	s.handle("DELETE /api/customers/{id}/alert-token", admins, func(r *request) (any, error) { return done(s.Store.SetAlertToken(r.Context(), r.id(), "")) })
 	s.mux.HandleFunc("POST /api/alerts", s.alert) // with a token of its own, not from a browser
@@ -65,53 +67,65 @@ func (s *Server) routes() {
 
 	s.handle("GET /api/overview", staff, s.overview)
 	s.handle("GET /api/tickets", staff, s.tickets)
-	s.handle("POST /api/tickets", staff, s.saveTicket)
+	s.handle("POST /api/tickets", workers, s.saveTicket)
 	s.handle("GET /api/tickets/{id}", staff, func(r *request) (any, error) { return s.Store.Detail(r.Context(), r.id()) })
-	s.handle("PUT /api/tickets/{id}", staff, s.saveTicket)
+	s.handle("PUT /api/tickets/{id}", workers, s.saveTicket)
 	s.handle("DELETE /api/tickets/{id}", admins, func(r *request) (any, error) { return done(s.Store.DeleteTicket(r.Context(), r.id())) })
 	s.handle("POST /api/tickets/{id}/notes", staff, s.addNote)
-	s.handle("POST /api/tickets/{id}/reply", staff, s.reply)
-	s.handle("POST /api/tickets/{id}/reply-draft", staff, s.replyDraft)
-	s.handle("DELETE /api/tickets/{id}/suggestion", staff, func(r *request) (any, error) { return done(s.Store.DropSuggestion(r.Context(), r.id())) })
-	s.handle("POST /api/tickets/{id}/positions", staff, s.addPosition)
-	s.handle("PUT /api/positions/{id}", staff, s.changePosition)
-	s.handle("DELETE /api/positions/{id}", staff, s.deletePosition)
-	s.handle("POST /api/tickets/{id}/times", staff, s.addTime)
-	s.handle("PUT /api/times/{id}", staff, s.changeTime)
-	s.handle("DELETE /api/times/{id}", staff, s.deleteTime)
-	s.handle("POST /api/tickets/{id}/materials", staff, s.addMaterial)
-	s.handle("PUT /api/ticket-materials/{id}", staff, s.changeMaterial)
-	s.handle("DELETE /api/ticket-materials/{id}", staff, s.deleteMaterial)
-	s.handle("POST /api/tickets/{id}/files", staff, s.addFiles)
+	s.handle("POST /api/tickets/{id}/reply", workers, s.reply)
+	s.handle("POST /api/tickets/{id}/reply-draft", workers, s.replyDraft)
+	s.handle("DELETE /api/tickets/{id}/suggestion", workers, func(r *request) (any, error) { return done(s.Store.DropSuggestion(r.Context(), r.id())) })
+	s.handle("POST /api/tickets/{id}/positions", editors, s.addPosition)
+	s.handle("PUT /api/positions/{id}", editors, s.changePosition)
+	s.handle("DELETE /api/positions/{id}", editors, s.deletePosition)
+	s.handle("POST /api/tickets/{id}/times", editors, s.addTime)
+	s.handle("PUT /api/times/{id}", editors, s.changeTime)
+	s.handle("DELETE /api/times/{id}", editors, s.deleteTime)
+	s.handle("POST /api/tickets/{id}/materials", editors, s.addMaterial)
+	s.handle("PUT /api/ticket-materials/{id}", editors, s.changeMaterial)
+	s.handle("DELETE /api/ticket-materials/{id}", editors, s.deleteMaterial)
+	s.handle("POST /api/tickets/{id}/files", workers, s.addFiles)
 	s.handle("GET /api/files/{id}", staff, s.file)
-	s.handle("DELETE /api/files/{id}", staff, s.deleteFile)
+	s.handle("DELETE /api/files/{id}", workers, s.deleteFile)
 	s.handle("GET /api/tickets/{id}/report", staff, s.reportPreview)
-	s.handle("POST /api/tickets/{id}/reports", staff, s.signReport)
+	s.handle("POST /api/tickets/{id}/reports", workers, s.signReport)
 	s.handle("GET /api/reports/{id}", staff, func(r *request) (any, error) { return s.Store.Report(r.Context(), r.id()) })
 
 	s.handle("GET /api/times", staff, s.times)
 	s.handle("GET /api/times.csv", staff, s.timesCSV)
-	s.handle("GET /api/billing", admins, s.billing)
-	s.handle("GET /api/billing.csv", admins, s.billingCSV)
-	s.handle("POST /api/billing", admins, s.bill)
-	s.handle("DELETE /api/billing/{id}", admins, func(r *request) (any, error) { return done(s.Store.Unbill(r.Context(), r.id(), r.user.Name)) })
+	s.handle("POST /api/tickets/{id}/accept", planners, s.accept)
+	s.handle("GET /api/appointments", staff, s.appointments)
+	s.handle("POST /api/tickets/{id}/appointments", planners, s.saveAppointment)
+	s.handle("PUT /api/appointments/{id}", planners, s.saveAppointment)
+	s.handle("DELETE /api/appointments/{id}", planners, s.deleteAppointment)
+	s.handle("GET /api/billing", billers, s.billing)
+	s.handle("POST /api/tickets/{id}/charge", judges, s.judge)
+	s.handle("GET /api/handovers", billers, func(r *request) (any, error) { return s.Store.Handovers(r.Context(), r.number("customer")) })
+	s.handle("POST /api/handovers/preview", handovers, s.previewHandover)
+	s.handle("POST /api/handovers", handovers, s.makeHandover)
+	s.handle("GET /api/handovers/{id}/csv", billers, s.handoverCSV)
+	s.handle("DELETE /api/handovers/{id}", handovers, func(r *request) (any, error) { return done(s.Store.TakeBack(r.Context(), r.id(), r.user.Name)) })
+	s.handle("GET /api/roles", admins, func(r *request) (any, error) { return s.Store.Roles(r.Context()) })
+	s.handle("POST /api/roles", admins, s.saveRole)
+	s.handle("PUT /api/roles/{id}", admins, s.saveRole)
+	s.handle("DELETE /api/roles/{id}", admins, s.deleteRole)
 
 	s.handle("GET /api/customers", staff, func(r *request) (any, error) { return s.Store.Customers(r.Context()) })
 	s.handle("GET /api/customers/{id}", staff, func(r *request) (any, error) { return s.Store.Customer(r.Context(), r.id()) })
-	s.handle("POST /api/customers", staff, s.saveCustomer)
-	s.handle("PUT /api/customers/{id}", staff, s.saveCustomer)
+	s.handle("POST /api/customers", catalog, s.saveCustomer)
+	s.handle("PUT /api/customers/{id}", catalog, s.saveCustomer)
 	s.handle("GET /api/services", staff, func(r *request) (any, error) { return s.Store.Services(r.Context()) })
-	s.handle("POST /api/services", admins, s.saveService)
-	s.handle("PUT /api/services/{id}", admins, s.saveService)
+	s.handle("POST /api/services", catalog, s.saveService)
+	s.handle("PUT /api/services/{id}", catalog, s.saveService)
 	s.handle("GET /api/materials", staff, s.materials)
-	s.handle("POST /api/materials", staff, s.saveMaterial)
-	s.handle("PUT /api/materials/{id}", staff, s.saveMaterial)
-	s.handle("POST /api/materials/import", admins, s.importMaterials)
+	s.handle("POST /api/materials", catalog, s.saveMaterial)
+	s.handle("PUT /api/materials/{id}", catalog, s.saveMaterial)
+	s.handle("POST /api/materials/import", catalog, s.importMaterials)
 
-	s.handle("GET /api/mails", staff, s.mails)
-	s.handle("GET /api/mails/{id}", staff, func(r *request) (any, error) { return s.Store.Mail(r.Context(), r.id()) })
-	s.handle("POST /api/mails/{id}/ticket", staff, s.mailToTicket)
-	s.handle("POST /api/mails/fetch", staff, s.fetchMails)
+	s.handle("GET /api/mails", planners, s.mails)
+	s.handle("GET /api/mails/{id}", planners, func(r *request) (any, error) { return s.Store.Mail(r.Context(), r.id()) })
+	s.handle("POST /api/mails/{id}/ticket", planners, s.mailToTicket)
+	s.handle("POST /api/mails/fetch", planners, s.fetchMails)
 
 	s.handle("GET /api/settings", admins, s.settings)
 	s.handle("PUT /api/settings", admins, s.saveSettings)
@@ -344,7 +358,12 @@ func (s *Server) saveUser(r *request) (any, error) {
 	c := checks{}
 	u.Name = c.require("name", u.Name, 120, "Bitte einen Namen eingeben.")
 	u.Login = c.require("login", u.Login, 60, "Bitte einen Benutzernamen eingeben.")
-	c.add(u.Role == store.Admin || u.Role == store.Technician, "role", "Bitte eine Rolle wählen.")
+	roles, err := s.Store.Roles(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	u.Roles = slices.DeleteFunc(u.Roles, func(id int64) bool { return !slices.ContainsFunc(roles, func(v store.Role) bool { return v.ID == id }) })
+	c.add(len(u.Roles) > 0, "roles", "Bitte mindestens eine Rolle wählen.")
 	if u.ID == 0 || in.Password != "" {
 		c.password("password", in.Password)
 	}
@@ -394,7 +413,12 @@ func (s *Server) overview(r *request) (any, error) {
 		return nil, err
 	}
 	cur, err := s.Store.Cursor(r.Context())
-	return object{"counts": counts, "mine": mine, "unassigned": free, "mail_error": cur.Error}, err
+	if err != nil {
+		return nil, err
+	}
+	today := time.Now()
+	dates, err := s.Store.Appointments(r.Context(), today.Format(time.DateOnly), today.AddDate(0, 0, 7).Format(time.DateOnly), r.user.ID)
+	return object{"counts": counts, "mine": mine, "unassigned": free, "mail_error": cur.Error, "appointments": dates}, err
 }
 
 func (s *Server) tickets(r *request) (any, error) {
@@ -434,10 +458,31 @@ func (s *Server) saveTicket(r *request) (any, error) {
 	if err := c.err(); err != nil {
 		return nil, err
 	}
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
 	if t.ID == 0 {
+		if err := r.allowed(nil, t); err != nil {
+			return nil, err
+		}
+		t.Accepted = r.user.Can(store.RightPlan) || !set.ReviewNew
 		return created(s.Store.AddTicket(r.Context(), t, r.user.Name))
 	}
-	return done(s.Store.UpdateTicket(r.Context(), t, r.user.Name))
+	old, err := s.Store.Ticket(r.Context(), t.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.allowed(old, t); err != nil {
+		return nil, err
+	}
+	if err := s.Store.UpdateTicket(r.Context(), t, r.user.Name); err != nil {
+		return nil, err
+	}
+	if !old.Accepted && t.AssigneeID != 0 && r.user.Can(store.RightPlan) { // whoever assigns it has seen it
+		return done(s.Store.AcceptTicket(r.Context(), t.ID, r.user.Name))
+	}
+	return done(nil)
 }
 
 func (s *Server) addNote(r *request) (any, error) {
@@ -494,6 +539,7 @@ func (s *Server) addPosition(r *request) (any, error) {
 		p.Quantity, p.Note, p.Billable = in.Quantity, in.Note, in.Billable
 	}
 	p.ID, p.TicketID = 0, r.id()
+	p.Billable = p.Billable || !r.user.Can(store.RightJudge)
 	c := checks{}
 	checkPosition(c, &p)
 	if len(in.Times) > 0 && p.Unit != billing.Hour {
@@ -522,7 +568,10 @@ func (s *Server) changePosition(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Name, p.Interval, p.Quantity, p.Note, p.Billable = in.Name, in.Interval, in.Quantity, in.Note, in.Billable
+	p.Name, p.Interval, p.Quantity, p.Note = in.Name, in.Interval, in.Quantity, in.Note
+	if r.user.Can(store.RightJudge) {
+		p.Billable = in.Billable
+	}
 	c := checks{}
 	checkPosition(c, p)
 	if err := c.err(); err != nil {
@@ -550,6 +599,7 @@ type timeInput struct {
 	Day        string `json:"day"`
 	Start      string `json:"start"`
 	End        string `json:"end"`
+	Pause      int    `json:"pause"` // minutes in between that nobody worked
 	Note       string `json:"note"`
 	Billable   bool   `json:"billable"`
 }
@@ -571,14 +621,33 @@ func (s *Server) checkTime(r *request, c checks, in timeInput, at string) store.
 			x.Minutes += 24 * 60
 		}
 		c.add(x.Minutes > 0, "end"+at, "Das Ende ist gleich dem Beginn.")
+		x.Pause = in.Pause
+		c.add(in.Pause >= 0 && (in.Pause == 0 || in.Pause < x.Minutes), "pause"+at, "Die Pause ist länger als die ganze Zeit.")
+		x.Minutes -= in.Pause
 		c.add(x.Minutes <= maxShift, "end"+at, "Das wären mehr als 16 Stunden. Stimmen Beginn und Ende?")
 	}
-	if r.user.Role == store.Admin && in.UserID != 0 {
+	if !r.user.Can(store.RightJudge) { // what is charged is decided later, by somebody else
+		x.Billable = true
+	}
+	if r.user.Can(store.RightJudge) && in.UserID != 0 {
 		_, err := s.Store.User(r.Context(), in.UserID)
 		c.add(err == nil, "user_id", "Diesen Benutzer gibt es nicht.")
 		x.UserID = in.UserID
 	}
 	return x
+}
+
+// positionFor is the service of a ticket a time belongs to: one that is there, or a new one of the catalog.
+func (s *Server) positionFor(r *request, ticket, position, service int64, c checks) (p store.Position) {
+	if position != 0 {
+		if found, err := s.Store.Position(r.Context(), position); err == nil {
+			p = *found
+		}
+	} else if service != 0 {
+		p, _ = s.fromCatalog(r.Context(), ticket, service)
+	}
+	c.add(p.TicketID == ticket && p.Unit == billing.Hour, "position_id", "Bitte eine Leistung wählen, die nach Zeit geht.")
+	return p
 }
 
 // readTime reads a time and the service it belongs to.
@@ -589,15 +658,7 @@ func (s *Server) readTime(r *request, ticket int64) (store.Time, store.Position,
 	}
 	c := checks{}
 	x := s.checkTime(r, c, in, "")
-	var p store.Position
-	if in.PositionID != 0 {
-		if found, err := s.Store.Position(r.Context(), in.PositionID); err == nil {
-			p = *found
-		}
-	} else if in.ServiceID != 0 {
-		p, _ = s.fromCatalog(r.Context(), ticket, in.ServiceID)
-	}
-	c.add(p.TicketID == ticket && p.Unit == billing.Hour, "position_id", "Bitte eine Leistung wählen, die nach Zeit geht.")
+	p := s.positionFor(r, ticket, in.PositionID, in.ServiceID, c)
 	return x, p, c.err()
 }
 
@@ -615,8 +676,8 @@ func (s *Server) addTime(r *request) (any, error) {
 // ownTime returns a time the user may change: technicians only their own.
 func (s *Server) ownTime(r *request) (*store.Time, error) {
 	x, err := s.Store.Time(r.Context(), r.id())
-	if err == nil && r.user.Role != store.Admin && x.UserID != r.user.ID {
-		err = bad(http.StatusForbidden, "Zeiten anderer ändern nur Administratoren.")
+	if err == nil && !r.user.Can(store.RightJudge) && x.UserID != r.user.ID {
+		err = bad(http.StatusForbidden, "Zeiten anderer ändert nur, wer die Abrechnung prüft.")
 	}
 	return x, err
 }
@@ -631,6 +692,9 @@ func (s *Server) changeTime(r *request) (any, error) {
 		return nil, err
 	}
 	x.ID = old.ID
+	if !r.user.Can(store.RightJudge) {
+		x.Billable = old.Billable
+	}
 	return created(s.Store.SaveTime(r.Context(), x, p, r.user.Name))
 }
 
@@ -655,6 +719,7 @@ func (s *Server) addMaterial(r *request) (any, error) {
 		return nil, err
 	}
 	m.ID, m.TicketID, m.Number = 0, r.id(), ""
+	m.Billable = m.Billable || !r.user.Can(store.RightJudge)
 	if m.MaterialID != 0 {
 		a, err := s.Store.Material(r.Context(), m.MaterialID)
 		if err != nil {
@@ -679,7 +744,10 @@ func (s *Server) changeMaterial(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.Name, m.Unit, m.Quantity, m.Note, m.Billable = in.Name, in.Unit, in.Quantity, in.Note, in.Billable
+	m.Name, m.Unit, m.Quantity, m.Note = in.Name, in.Unit, in.Quantity, in.Note
+	if r.user.Can(store.RightJudge) {
+		m.Billable = in.Billable
+	}
 	c := checks{}
 	checkMaterial(c, m)
 	if err := c.err(); err != nil {
@@ -856,64 +924,20 @@ func (s *Server) period(r *request) (from, to string, err error) {
 	return from, to, nil
 }
 
+// whose times may be listed: who only works on tickets sees the own ones.
+func (r *request) whose() int64 {
+	if r.user.Can(store.RightPlan, store.RightJudge, store.RightHandover) {
+		return r.number("user")
+	}
+	return r.user.ID
+}
+
 func (s *Server) times(r *request) (any, error) {
 	from, to, err := s.period(r)
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.Times(r.Context(), from, to, r.number("user"), r.number("customer"))
-}
-
-func (s *Server) billingTickets(r *request) ([]*store.Detail, error) {
-	state := store.StatusDone
-	if r.URL.Query().Get("state") == "billed" {
-		state = "billed"
-	}
-	list, err := s.Store.Tickets(r.Context(), store.Filter{State: state, Customer: r.number("customer")})
-	if err != nil {
-		return nil, err
-	}
-	out := []*store.Detail{}
-	for _, t := range list {
-		d, err := s.Store.Detail(r.Context(), t.ID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, nil
-}
-
-func (s *Server) billing(r *request) (any, error) {
-	list, err := s.billingTickets(r)
-	if err != nil {
-		return nil, err
-	}
-	type row struct {
-		store.Ticket
-		Bill   billing.Result `json:"bill"`
-		Signed bool           `json:"signed"`
-	}
-	out := []row{}
-	for _, d := range list {
-		out = append(out, row{d.Ticket, d.Bill, len(d.Reports) > 0})
-	}
-	return out, nil
-}
-
-func (s *Server) bill(r *request) (any, error) {
-	in, err := decode[struct{ IDs []int64 }](r)
-	if err != nil {
-		return nil, err
-	}
-	if len(in.IDs) == 0 {
-		return nil, bad(http.StatusBadRequest, "Bitte mindestens ein Ticket auswählen.")
-	}
-	err = s.Store.Bill(r.Context(), in.IDs, r.user.Name)
-	if errors.Is(err, store.ErrLocked) {
-		return nil, bad(http.StatusConflict, "Ein Ticket ist nicht erledigt oder schon übergeben. Lade die Seite neu.")
-	}
-	return done(err)
+	return s.Store.Times(r.Context(), from, to, r.whose(), r.number("customer"))
 }
 
 // cell protects against text that a spreadsheet would run as a formula.
@@ -938,29 +962,13 @@ func (s *Server) customerNumbers(r *request) (map[int64]string, error) {
 	return out, err
 }
 
-// workOf joins what was done under a service, each text once.
-func workOf(d *store.Detail, service string) string {
-	var out []string
-	for _, p := range d.Positions {
-		if p.Name != service || !p.Billable {
-			continue
-		}
-		for _, x := range p.Times {
-			if note := strings.Join(strings.Fields(x.Note), " "); note != "" && x.Billable && !slices.Contains(out, note) {
-				out = append(out, note)
-			}
-		}
-	}
-	return strings.Join(out, "; ")
-}
-
 // timesCSV are the single times as they were recorded, for systems that round on their own.
 func (s *Server) timesCSV(r *request) (any, error) {
 	from, to, err := s.period(r)
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.Store.Times(r.Context(), from, to, r.number("user"), r.number("customer"))
+	list, err := s.Store.Times(r.Context(), from, to, r.whose(), r.number("customer"))
 	if err != nil {
 		return nil, err
 	}
@@ -972,51 +980,18 @@ func (s *Server) timesCSV(r *request) (any, error) {
 	b.WriteString("\xef\xbb\xbf")
 	w := csv.NewWriter(&b)
 	w.Comma, w.UseCRLF = ';', true
-	_ = w.Write([]string{"Datum", "Von", "Bis", "Minuten", "Stunden", "Techniker", "Kundennummer", "Kunde", "Ticket", "Titel", "Leistung", "Tätigkeit", "Berechnen"})
+	_ = w.Write([]string{"Datum", "Von", "Bis", "Pause (Min.)", "Minuten", "Stunden", "Techniker", "Kundennummer", "Kunde", "Ticket", "Titel", "Leistung", "Tätigkeit", "Berechnen"})
 	yes := map[bool]string{true: "Ja", false: "Nein"}
 	for i := len(list) - 1; i >= 0; i-- { // oldest first
 		x := list[i]
 		day, _ := time.Parse(time.DateOnly, x.Day)
 		start, _ := time.Parse("15:04", x.Start)
-		_ = w.Write([]string{day.Format("02.01.2006"), x.Start, start.Add(time.Duration(x.Minutes) * time.Minute).Format("15:04"), strconv.Itoa(x.Minutes), decimal((int64(x.Minutes)*10000+30)/60, 4),
+		_ = w.Write([]string{day.Format("02.01.2006"), x.Start, start.Add(time.Duration(x.Minutes+x.Pause) * time.Minute).Format("15:04"), strconv.Itoa(x.Pause), strconv.Itoa(x.Minutes), decimal((int64(x.Minutes)*10000+30)/60, 4),
 			cell(x.User), cell(numbers[x.CustomerID]), cell(x.Customer), x.Number, cell(x.Ticket), cell(x.Service), cell(strings.Join(strings.Fields(x.Note), " ")), yes[x.Charged]})
 	}
 	w.Flush()
 	r.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	r.w.Header().Set("Content-Disposition", `attachment; filename="zeiten-`+from+`.csv"`)
-	_, _ = r.w.Write(b.Bytes())
-	return nil, w.Error()
-}
-
-func (s *Server) billingCSV(r *request) (any, error) {
-	list, err := s.billingTickets(r)
-	if err != nil {
-		return nil, err
-	}
-	var b bytes.Buffer
-	b.WriteString("\xef\xbb\xbf") // tells Excel that this is UTF-8
-	w := csv.NewWriter(&b)
-	w.Comma, w.UseCRLF = ';', true
-	numbers, err := s.customerNumbers(r)
-	if err != nil {
-		return nil, err
-	}
-	_ = w.Write([]string{"Kundennummer", "Kunde", "Ticket", "Titel", "Erledigt", "Art", "Artikelnummer", "Bezeichnung", "Tätigkeit", "Gearbeitet (Min.)", "Zu berechnen (Min.)", "Menge", "Einheit"})
-	kinds := map[string]string{billing.Hour: "Zeit", billing.Flat: "Pauschale", "material": "Material"}
-	for _, d := range list {
-		for _, l := range d.Bill.Lines {
-			worked, billed, quantity, work := "", "", decimal(l.Quantity, 3), ""
-			if l.Kind == billing.Hour { // the quantity in hours, as invoices want it
-				worked, billed, quantity = strconv.Itoa(l.Worked), strconv.Itoa(l.Billed), decimal((int64(l.Billed)*10000+30)/60, 4)
-				work = workOf(d, l.Name)
-			}
-			_ = w.Write([]string{cell(numbers[d.CustomerID]), cell(d.Customer), d.Number, cell(d.Title), time.Unix(d.Done, 0).Format("02.01.2006"), kinds[l.Kind], cell(l.Number), cell(l.Name),
-				cell(work), worked, billed, quantity, cell(l.Unit)})
-		}
-	}
-	w.Flush()
-	r.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	r.w.Header().Set("Content-Disposition", `attachment; filename="uebergabe-`+time.Now().Format(time.DateOnly)+`.csv"`)
 	_, _ = r.w.Write(b.Bytes())
 	return nil, w.Error()
 }

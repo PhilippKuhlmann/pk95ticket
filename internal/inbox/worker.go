@@ -246,7 +246,7 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 	}
 
 	t := store.Ticket{CustomerID: customer, Title: m.Subject, Description: m.Text, Status: store.StatusNew, Priority: "normal",
-		Contact: m.FromName, Email: m.FromEmail, Source: "mail"}
+		Contact: m.FromName, Email: m.FromEmail, Source: "mail", Accepted: !set.ReviewNew}
 	if t.Title == "" {
 		t.Title = "E-Mail ohne Betreff"
 	}

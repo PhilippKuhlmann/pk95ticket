@@ -1,8 +1,11 @@
 // The frame: sign-in, navigation and the router.
-import { html, icon, api, state, isAdmin, field, input, check, onSubmit, oops, showProblem, Problem } from './core.js';
+import { html, icon, api, state, can, field, input, check, onSubmit, oops, showProblem, Problem } from './core.js';
 import * as tickets from './tickets.js';
 import * as report from './report.js';
 import * as pages from './pages.js';
+import * as planning from './dispatch.js';
+import { billing } from './billing.js';
+import { loadWatches } from './watch.js';
 import * as settings from './settings.js';
 import { passkeyProblem, usePasskey } from './passkey.js';
 
@@ -12,19 +15,22 @@ const routes = [
   [/^\/tickets\/(\d+)$/, 'tickets', 'Ticket', tickets.detail],
   [/^\/tickets\/(\d+)\/report$/, 'tickets', 'Arbeitsbericht', report.preview],
   [/^\/reports\/(\d+)$/, 'tickets', 'Arbeitsbericht', report.signed],
+  [/^\/dispatch$/, 'dispatch', 'Disposition', planning.dispatch, ['plan']],
+  [/^\/calendar$/, 'calendar', 'Einsatzplan', planning.calendar],
   [/^\/times$/, 'times', 'Zeiten', pages.times],
-  [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox],
-  [/^\/billing$/, 'billing', 'Übergabe', pages.billing, true],
+  [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox, ['plan']],
+  [/^\/billing$/, 'billing', 'Abrechnung', billing, ['judge', 'handover']],
   [/^\/customers$/, 'customers', 'Kunden', pages.customers],
-  [/^\/services$/, 'services', 'Leistungen', pages.services],
-  [/^\/materials$/, 'materials', 'Material', pages.materials],
-  [/^\/ai$/, 'ai', 'KI-Protokoll', pages.aiLog, true],
+  [/^\/services$/, 'services', 'Leistungen', pages.services, ['catalog']],
+  [/^\/materials$/, 'materials', 'Material', pages.materials, ['catalog']],
+  [/^\/ai$/, 'ai', 'KI-Protokoll', pages.aiLog, ['admin']],
   [/^\/settings(?:\/([a-z-]+))?$/, 'settings', 'Einstellungen', settings.page],
 ];
 const nav = [
-  ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach'],
-  ['/billing', 'billing', 'upload', 'Übergabe', true], 'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen'],
-  ['/materials', 'materials', 'box', 'Material'], 'Verwaltung', ['/ai', 'ai', 'sparkles', 'KI-Protokoll', true], ['/settings', 'settings', 'cog', 'Einstellungen'],
+  ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
+  ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']],
+  'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']],
+  ['Verwaltung', ['admin']], ['/ai', 'ai', 'sparkles', 'KI-Protokoll', ['admin']], ['/settings', 'settings', 'cog', 'Einstellungen', ['admin']],
 ];
 
 function frame() {
@@ -37,15 +43,15 @@ function frame() {
       ${state.settings.company ? html`<span class="pk-tag pk-instance">${state.settings.company}</span>` : ''}
     </div>
     <div>
-      <a class="pk-btn pk-btn--plain pk-btn--small tk-timer" id="timer" href="/" hidden></a>
+      <details class="pk-menu" id="watches" hidden><summary class="pk-btn pk-btn--plain pk-btn--small tk-timer" aria-label="Stoppuhren"></summary><div class="pk-menu__box"></div></details>
       <button type="button" class="pk-iconbtn pk-iconbtn--bar" data-pk-theme aria-label="Zwischen hell und dunkel wechseln">${icon('moon')}${icon('sun')}</button>
       <details class="pk-menu"><summary class="pk-user" aria-label="Benutzermenü"><span class="pk-avatar">${initials}</span><span class="pk-only-large">${state.user.name}</span></summary>
-        <div class="pk-menu__box"><p>Angemeldet als <b>${state.user.login}</b></p><a href="/settings/account">${icon('key')} Mein Konto</a><hr><button type="button" class="red" id="logout">${icon('logout')} Abmelden</button></div></details>
+        <div class="pk-menu__box"><p>Angemeldet als <b>${state.user.login}</b><br>${state.user.role_names.join(', ')}</p><a href="/settings/account">${icon('key')} Mein Konto</a><hr><button type="button" class="red" id="logout">${icon('logout')} Abmelden</button></div></details>
     </div>
   </header>
   <div class="pk-frame">
-    <nav class="pk-sidebar" aria-label="Seitenleiste"><ul class="pk-nav">${nav.map((n) => typeof n === 'string' ? html`<li class="pk-nav__head">${n}</li>`
-    : n[4] && !isAdmin() ? '' : html`<li><a href="${n[0]}" data-nav="${n[1]}">${icon(n[2])}<span>${n[3]}</span></a></li>`)}</ul>
+    <nav class="pk-sidebar" aria-label="Seitenleiste"><ul class="pk-nav">${nav.map((n) => typeof n === 'string' ? html`<li class="pk-nav__head">${n}</li>` : n.length === 2 ? (can(...n[1]) ? html`<li class="pk-nav__head">${n[0]}</li>` : '')
+    : n[4] && !can(...n[4]) ? '' : html`<li><a href="${n[0]}" data-nav="${n[1]}">${icon(n[2])}<span>${n[3]}</span></a></li>`)}</ul>
       <div class="pk-sidebar__foot">PK95 Ticket ${state.version}</div></nav>
     <div class="pk-scrim"></div>
     <main class="pk-main" id="main"></main>
@@ -66,7 +72,7 @@ export async function show() {
   const page = document.createElement('div');
   page.className = 'pk-stack';
   try {
-    if (!route || (route[4] && !isAdmin())) throw new Problem('Diese Seite gibt es nicht.', {}, 404);
+    if (!route || (route[4] && !can(...route[4]))) throw new Problem('Diese Seite gibt es nicht.', {}, 404);
     await route[3](page, { params: path.match(route[0]).slice(1), query: new URLSearchParams(location.search), title: (t) => { if (mine === visit) document.title = `PK95 Ticket - ${t}`; } });
   } catch (error) {
     if (!(error instanceof Problem)) console.error(error);
@@ -82,7 +88,7 @@ export async function show() {
 // --- pages keep themselves up to date, but never under somebody's fingers ---
 
 let rev = '';
-const live = ['overview', 'tickets', 'inbox'];
+const live = ['overview', 'tickets', 'inbox', 'dispatch', 'calendar'];
 const busy = () => document.querySelector('dialog[open], details.pk-menu[open]') || document.getElementById('main').contains(document.activeElement) && document.activeElement.matches('input, textarea, select, button')
   || [...document.querySelectorAll('#main textarea')].some((t) => t.value !== t.defaultValue);
 async function pulse() {
@@ -105,21 +111,6 @@ setInterval(pulse, 20000);
 document.addEventListener('visibilitychange', pulse);
 document.addEventListener('click', (e) => { if (e.target.closest('[data-news-show]')) show(); });
 
-/** The running stopwatch in the top bar. */
-let watch = null;
-async function drawTimer(ask) {
-  const el = document.getElementById('timer');
-  if (!el) return;
-  if (ask) try { watch = (await api('GET', '/timer')).timer; } catch { return; }
-  el.hidden = !watch;
-  if (!watch) return;
-  const m = Math.max(0, Math.floor((Date.now() / 1000 - watch.started) / 60));
-  el.href = `/tickets/${watch.ticket_id}`;
-  el.innerHTML = html`${icon('clock')} <span class="tk-num">${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}</span><span class="pk-only-large">${watch.number}</span>`;
-  el.setAttribute('aria-label', `Stoppuhr läuft für ${watch.number}`);
-}
-setInterval(() => drawTimer(false), 10000);
-document.addEventListener('tk-timer', () => drawTimer(true));
 /** Goes to another page of the app. */
 export function go(path, replace) {
   history[replace ? 'replaceState' : 'pushState'](null, '', path);
@@ -183,6 +174,6 @@ async function start() {
     document.body.innerHTML = html`<div class="pk-pad"><div class="pk-note pk-note--red" role="alert"><div>${error.message}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="">Neu laden</a></div></div>`;
     return;
   }
-  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); drawTimer(true); await show(); }
+  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); loadWatches().catch(() => {}); await show(); }
 }
 start();

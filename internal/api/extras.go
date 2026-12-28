@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"pk95ticket/internal/ai"
@@ -69,15 +70,7 @@ func (s *Server) makeBackup(r *request) (any, error) {
 
 // --- stopwatch, pulse ---
 
-func (s *Server) timer(r *request) (any, error) {
-	t, err := s.Store.Timer(r.Context(), r.user.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		return object{"timer": nil}, nil
-	}
-	return object{"timer": t}, err
-}
-
-func (s *Server) startTimer(r *request) (any, error) {
+func (s *Server) startWatch(r *request) (any, error) {
 	in, err := decode[struct {
 		PositionID int64 `json:"position_id"`
 	}](r)
@@ -89,11 +82,37 @@ func (s *Server) startTimer(r *request) (any, error) {
 			return nil, bad(http.StatusUnprocessableEntity, "Diese Leistung gehört nicht zum Ticket.")
 		}
 	}
-	err = s.Store.StartTimer(r.Context(), r.user.ID, r.id(), in.PositionID)
-	if errors.Is(err, store.ErrInUse) {
-		return nil, bad(http.StatusConflict, "Deine Stoppuhr läuft schon. Halte sie zuerst an.")
+	return done(s.Store.StartWatch(r.Context(), r.user.ID, r.id(), in.PositionID))
+}
+
+// saveWatch records what a stopwatch measured, as it was corrected in the form, and ends it.
+func (s *Server) saveWatch(r *request) (any, error) {
+	in, err := decode[struct {
+		PositionID int64       `json:"position_id"`
+		ServiceID  int64       `json:"service_id"`
+		Times      []timeInput `json:"times"`
+	}](r)
+	if err != nil {
+		return nil, err
 	}
-	return done(err)
+	w, err := s.Store.Watch(r.Context(), r.id(), r.user.ID)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	p := s.positionFor(r, w.TicketID, in.PositionID, in.ServiceID, c)
+	if len(in.Times) == 0 || len(in.Times) > maxTimes {
+		return nil, bad(http.StatusUnprocessableEntity, "Es ist keine Zeit zum Speichern da.")
+	}
+	var times []store.Time
+	for i, t := range in.Times {
+		t.UserID, t.Billable = 0, true
+		times = append(times, s.checkTime(r, c, t, ":"+strconv.Itoa(i)))
+	}
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return done(s.Store.SaveWatch(r.Context(), *w, p, times, r.user.Name))
 }
 
 func (s *Server) pulse(r *request) (any, error) {
@@ -230,7 +249,14 @@ func (s *Server) alert(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, bad(http.StatusBadRequest, "Das ist keine Meldung von PK95 Monitoring. Stell dort den Webhook auf JSON."))
 		return
 	}
-	id, err := s.Store.AddAlert(r.Context(), customer, readAlert(in.Severity, in.Status, in.Title, in.Body, in.Details))
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	a := readAlert(in.Severity, in.Status, in.Title, in.Body, in.Details)
+	a.Accepted = !set.ReviewNew
+	id, err := s.Store.AddAlert(r.Context(), customer, a)
 	if err != nil {
 		s.fail(w, err)
 		return

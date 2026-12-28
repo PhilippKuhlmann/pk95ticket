@@ -83,13 +83,21 @@ func (p *problem) Error() string { return p.Text }
 
 func bad(status int, text string) error { return &problem{Status: status, Text: text} }
 
-// who may call a route.
-type access int
+// access says who may call a route: everybody, staff (any signed-in user), or one of the rights,
+// separated by spaces.
+type access string
 
 const (
-	everybody access = iota
-	staff
-	admins
+	everybody access = "everybody"
+	staff     access = "staff"
+	admins    access = store.RightAdmin
+	workers   access = store.RightWork + " " + store.RightPlan
+	editors   access = store.RightWork + " " + store.RightPlan + " " + store.RightJudge
+	planners  access = store.RightPlan
+	catalog   access = store.RightCatalog
+	judges    access = store.RightJudge
+	billers   access = store.RightJudge + " " + store.RightHandover
+	handovers access = store.RightHandover
 )
 
 // New builds the server.
@@ -154,12 +162,12 @@ func (s *Server) handle(pattern string, who access, h handler) {
 			}
 			r.user = u
 		}
-		if who > everybody && r.user == nil {
+		if who != everybody && r.user == nil {
 			s.fail(w, bad(http.StatusUnauthorized, "Bitte melde dich an."))
 			return
 		}
-		if who == admins && r.user.Role != store.Admin {
-			s.fail(w, bad(http.StatusForbidden, "Das dürfen nur Administratoren."))
+		if who != everybody && who != staff && !r.user.Can(strings.Fields(string(who))...) {
+			s.fail(w, bad(http.StatusForbidden, "Dafür fehlt dir das Recht. Ein Administrator kann dir eine passende Rolle geben."))
 			return
 		}
 		v, err := h(r)

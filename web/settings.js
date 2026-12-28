@@ -4,7 +4,7 @@ import { reload } from './tickets.js';
 import { passkeyProblem, createPasskey, deviceName } from './passkey.js';
 const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
 
-const areas = [['', 'cog', 'Allgemein', general, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+const areas = [['', 'cog', 'Allgemein', general, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
 
 export async function page(el, { params, title }) {
   const name = params[0] || (isAdmin() ? '' : 'account');
@@ -40,11 +40,12 @@ function tester(form, path, read, answer) {
 
 async function general(el) {
   const { settings: s } = await api('GET', '/settings');
-  el.innerHTML = html`${panel('Berechnete Zeit', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet, bevor die Zeiten ans Abrechnungssystem gehen. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
+  el.innerHTML = html`${panel('Ablauf', check('review_new', 'Neue Tickets prüft zuerst die Disposition', s.review_new, 'Tickets aus E-Mail, Monitoring und von Technikern stehen dann im Eingang, bis sie jemand annimmt. Bearbeiten kann man sie trotzdem schon.'))}
+    ${panel('Berechnete Zeit', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet, bevor die Zeiten ans Abrechnungssystem gehen. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
       ${field('Zusammenfassen', select('grouping', c.groupings, s.grouping), { help: 'Was zusammengezählt wird, bevor aufgerundet wird.' })}
       <div class="pk-note pk-form__wide" data-example></div>`)}
     ${panel('Deine Firma', html`${field('Name', input('company', s.company), { wide: true })}${field('Anschrift', area('company_address', s.company_address, { rows: 3 }))}${field('Kontakt', area('company_contact', s.company_contact, { rows: 3 }), { help: 'Steht mit Name und Anschrift auf dem Arbeitsbericht.' })}`)}`;
-  const [bill, company] = el.querySelectorAll('form'), box = el.querySelector('[data-example]');
+  const [flow, bill, company] = el.querySelectorAll('form'), box = el.querySelector('[data-example]');
   // the same four times under every rule, so the choice explains itself
   const example = () => {
     const step = Number(bill.elements.interval.value), up = (m) => Math.ceil(m / step) * step;
@@ -53,6 +54,7 @@ async function general(el) {
   };
   example();
   bill.addEventListener('change', example);
+  c.onSubmit(flow, (f) => save(f));
   c.onSubmit(bill, (f) => save({ ...f, interval: Number(f.interval) }));
   c.onSubmit(company, (f) => save(f));
 }
@@ -144,18 +146,43 @@ async function ai(el) {
   });
 }
 
+const rights = [['work', 'Tickets bearbeiten', 'Tickets anlegen und abarbeiten, eigene Zeiten, Material, Antworten, Arbeitsbericht. Freie Tickets übernehmen.'],
+  ['plan', 'Disponieren', 'Eingang prüfen und annehmen, Personen zuordnen, Priorität, Fälligkeit und Kundentermine, Postfach.'],
+  ['judge', 'Abrechenbarkeit entscheiden', 'Bei erledigten Tickets bestimmen, was berechnet wird. Zeiten anderer berichtigen.'],
+  ['handover', 'Zusammenfassen und übergeben', 'Freigegebene Tickets zusammenfassen und ans Abrechnungssystem geben.'],
+  ['catalog', 'Stammdaten pflegen', 'Kunden, Leistungen und Material anlegen und ändern.']];
+
+async function roles(el) {
+  const list = await api('GET', '/roles');
+  const edit = (r) => dialog({
+    title: r ? r.name : 'Neue Rolle', button: r ? 'Speichern' : 'Anlegen',
+    body: html`${field('Name', input('name', r?.name, { required: true, maxlength: 60 }), { required: true, wide: true })}<fieldset class="pk-group pk-form__wide"><legend>Darf</legend><div class="pk-stack">${rights.map(([id, label, text]) => check(`right:${id}`, label, r?.rights.includes(id), text))}</div></fieldset>`,
+    save: async (f) => { await api(r ? 'PUT' : 'POST', r ? `/roles/${r.id}` : '/roles', { name: f.name, rights: rights.map(([id]) => id).filter((id) => f[`right:${id}`]) }); toast('Gespeichert.'); },
+  });
+  el.innerHTML = html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Rollen</h2><button type="button" class="pk-btn pk-btn--small" data-edit="">${icon('plus')} Neue Rolle</button></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Rollen</th><th>Darf</th><th>Benutzer</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
+    ${list.map((r) => html`<tr><td><b>${r.name}</b></td><td data-label="Darf"><span>${r.id === 1 ? 'Alles, auch Einstellungen, KI, Benutzer und Rollen' : rights.filter(([id]) => r.rights.includes(id)).map(([, label]) => label).join(', ')}</span></td><td data-label="Benutzer">${r.users || '–'}</td><td class="pk-table__act">${r.id === 1 ? '' : html`<button type="button" class="pk-iconbtn" data-edit="${r.id}" aria-label="${r.name} bearbeiten">${icon('pencil')}</button>${r.users ? '' : html`<button type="button" class="pk-iconbtn pk-iconbtn--red" data-remove="${r.id}" aria-label="${r.name} löschen">${icon('trash')}</button>`}`}</td></tr>`)}</tbody></table></div></section>
+    <p class="pk-help">Wer mehrere Rollen hat, darf alles, was eine davon erlaubt. Tickets lesen und Notizen schreiben dürfen alle.</p>`;
+  el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-edit]'), gone = e.target.closest('[data-remove]')?.dataset.remove;
+    try {
+      if (b && await edit(list.find((r) => String(r.id) === b.dataset.edit))) reload();
+      if (gone && await window.pk95ui.confirm({ title: 'Rolle löschen?', text: 'Das lässt sich nicht rückgängig machen.', button: 'Löschen' })) { await api('DELETE', `/roles/${gone}`); toast('Gelöscht.'); reload(); }
+    } catch (error) { oops(error); }
+  });
+}
+
 async function users(el) {
-  const list = await api('GET', '/users');
+  const [list, all] = await Promise.all([api('GET', '/users'), api('GET', '/roles')]);
   const edit = (u) => dialog({
     title: u ? u.name : 'Neuer Benutzer', button: u ? 'Speichern' : 'Anlegen',
     body: html`${field('Name', input('name', u?.name, { required: true }), { required: true })}${field('Benutzername', input('login', u?.login, { required: true, autocomplete: 'off', autocapitalize: 'none' }), { required: true })}
-      ${field('Rolle', select('role', [['technician', 'Techniker'], ['admin', 'Administrator']], u?.role || 'technician'), { wide: true, help: 'Nur Administratoren rechnen ab, ändern Leistungen, Benutzer und Einstellungen und bearbeiten Zeiten anderer.' })}
+      <fieldset class="pk-group pk-form__wide"><legend>Rollen</legend><div class="pk-stack">${all.map((r) => check(`role:${r.id}`, r.name, u ? u.roles.includes(r.id) : r.id === 2))}</div></fieldset>
       ${field(u ? 'Neues Passwort' : 'Passwort', (id) => html`<div class="pk-inputwrap"><input class="pk-input" id="${id}" name="password" type="password" autocomplete="new-password"${u ? '' : html` required`}><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">${icon('eye')}</button></div>`, { required: !u, wide: true, help: u ? 'Leer lassen, um das alte zu behalten.' : 'Mindestens 10 Zeichen.' })}
       ${u ? check('active', 'Aktiv', u.active, 'Gesperrte Benutzer werden sofort abgemeldet. Ihre Zeiten bleiben.') : ''}`,
-    save: async (f, d) => { await api(u ? 'PUT' : 'POST', u ? `/users/${u.id}` : '/users', { ...f, password: d.querySelector('[name=password]').value }); toast('Gespeichert.'); },
+    save: async (f, d) => { await api(u ? 'PUT' : 'POST', u ? `/users/${u.id}` : '/users', { name: f.name, login: f.login, active: f.active, roles: all.map((r) => r.id).filter((id) => f[`role:${id}`]), password: d.querySelector('[name=password]').value }); toast('Gespeichert.'); },
   });
   el.innerHTML = html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Benutzer</h2><button type="button" class="pk-btn pk-btn--small" data-id="">${icon('plus')} Neuer Benutzer</button></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Name</th><th>Rolle</th><th>Status</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-    ${list.map((u) => html`<tr class="${u.active ? '' : 'pk-table__off'}"><td><b>${u.name}</b><small>${u.login}</small></td><td data-label="Rolle">${u.role === 'admin' ? 'Administrator' : 'Techniker'}</td><td data-label="Status">${u.active ? html`<span class="pk-badge pk-badge--green">Aktiv</span>` : html`<span class="pk-badge">Gesperrt</span>`}</td><td class="pk-table__act"><button type="button" class="pk-iconbtn" data-id="${u.id}" aria-label="${u.name} bearbeiten">${icon('pencil')}</button></td></tr>`)}</tbody></table></div></section>`;
+    ${list.map((u) => html`<tr class="${u.active ? '' : 'pk-table__off'}"><td><b>${u.name}</b><small>${u.login}</small></td><td data-label="Rollen">${u.role_names.join(', ')}</td><td data-label="Status">${u.active ? html`<span class="pk-badge pk-badge--green">Aktiv</span>` : html`<span class="pk-badge">Gesperrt</span>`}</td><td class="pk-table__act"><button type="button" class="pk-iconbtn" data-id="${u.id}" aria-label="${u.name} bearbeiten">${icon('pencil')}</button></td></tr>`)}</tbody></table></div></section>`;
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-id]');
     if (b) try { if (await edit(list.find((u) => String(u.id) === b.dataset.id))) reload(); } catch (error) { oops(error); }

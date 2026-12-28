@@ -34,8 +34,10 @@ func Seed(ctx context.Context, st *store.Store) error {
 	}
 	ok := func(err error) { id(0, err) }
 
-	max := id(st.AddUser(ctx, store.User{Login: Login, Name: "Max Beispiel", Role: store.Admin, Active: true, Password: string(hash)}))
-	anna := id(st.AddUser(ctx, store.User{Login: "anna", Name: "Anna Techniker", Role: store.Technician, Active: true, Password: string(hash)}))
+	max := id(st.AddUser(ctx, store.User{Login: Login, Name: "Max Beispiel", Roles: []int64{store.RoleAdmin}, Active: true, Password: string(hash)}))
+	anna := id(st.AddUser(ctx, store.User{Login: "anna", Name: "Anna Techniker", Roles: []int64{store.RoleTechnician}, Active: true, Password: string(hash)}))
+	id(st.AddUser(ctx, store.User{Login: "dora", Name: "Dora Disposition", Roles: []int64{store.RoleDispatcher}, Active: true, Password: string(hash)}))
+	id(st.AddUser(ctx, store.User{Login: "arne", Name: "Arne Abrechnung", Roles: []int64{store.RoleBilling}, Active: true, Password: string(hash)}))
 
 	set, err := st.Settings(ctx)
 	ok(err)
@@ -80,7 +82,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 	}
 
 	t := id(st.AddTicket(ctx, store.Ticket{CustomerID: muster, Title: "WLAN im Lager bricht ab", Status: "open", Priority: "high", AssigneeID: max, Contact: "Erika Muster",
-		Email: "erika@muster.example", Phone: "030 5550110", Due: day(-1), Source: "app",
+		Email: "erika@muster.example", Phone: "030 5550110", Due: day(-1), Source: "app", Accepted: true,
 		Description: "Die Handscanner im Lager verlieren mehrmals am Tag die Verbindung.\n- Betroffen: Halle 2, Regale 10 bis 20\n- Seit dem Umbau der Regale"}, "Max Beispiel"))
 	p := service(t, onsite, "Techniker vor Ort")
 	p.ID = id(st.SavePosition(ctx, p))
@@ -93,11 +95,11 @@ func Seed(ctx context.Context, st *store.Store) error {
 	ok(st.AddNote(ctx, t, "Max Beispiel", "Kabelweg über die Deckentrasse ist mit dem Hausmeister geklärt."))
 
 	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: praxis, Title: "Neuer Arbeitsplatz am Empfang", Status: "waiting", Priority: "normal", AssigneeID: anna, Contact: "Petra Klein",
-		Email: "empfang@praxis-sommer.example", Due: day(-6), Source: "app", Description: "Zweiter Arbeitsplatz am Empfang mit Zugriff auf das Praxisprogramm.\n- Netzwerkdose ist vorhanden"}, "Anna Techniker"))
+		Email: "empfang@praxis-sommer.example", Due: day(-6), Source: "app", Accepted: true, Description: "Zweiter Arbeitsplatz am Empfang mit Zugriff auf das Praxisprogramm.\n- Netzwerkdose ist vorhanden"}, "Anna Techniker"))
 	record(service(t, remote, "Fernwartung"), anna, 2, "14:05", 18, "Benutzer angelegt, Lizenz bestellt")
 
 	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: bau, Title: "SSD im Notebook der Bauleitung getauscht", Status: "open", Priority: "normal", AssigneeID: anna, Contact: "Jonas Bauer",
-		Email: "jonas@bauer-bau.example", Source: "app", Description: "Notebook startet sehr langsam, SMART-Werte der SSD sind auffällig."}, "Anna Techniker"))
+		Email: "jonas@bauer-bau.example", Source: "app", Accepted: true, Description: "Notebook startet sehr langsam, SMART-Werte der SSD sind auffällig."}, "Anna Techniker"))
 	record(service(t, onsite, "Techniker vor Ort"), anna, 3, "13:00", 95, "Daten übernommen, SSD getauscht, getestet")
 	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["PC-1001"], Number: "PC-1001", Name: "SSD 1 TB NVMe", Unit: "Stk.", Quantity: 1000, Billable: true}))
 	if d, err := st.Ticket(ctx, t); err != nil {
@@ -107,7 +109,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 		ok(st.UpdateTicket(ctx, *d, "Anna Techniker"))
 	}
 
-	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: praxis, Title: "Praxisprogramm meldet: Datenbank nicht erreichbar", Status: "open", Priority: "high", AssigneeID: anna, Source: "app",
+	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: praxis, Title: "Praxisprogramm meldet: Datenbank nicht erreichbar", Status: "open", Priority: "high", AssigneeID: anna, Source: "app", Accepted: true,
 		Description: "Nach dem Neustart des Servers findet das Praxisprogramm die Datenbank nicht."}, "Anna Techniker"))
 	record(service(t, remote, "Fernwartung"), anna, 5, "08:10", 25, "Dienst der Datenbank war nicht gestartet, Starttyp auf automatisch gestellt")
 	if d, err := st.Ticket(ctx, t); err != nil {
@@ -115,7 +117,29 @@ func Seed(ctx context.Context, st *store.Store) error {
 	} else {
 		d.Status = "done"
 		ok(st.UpdateTicket(ctx, *d, "Anna Techniker"))
-		ok(st.Bill(ctx, []int64{t}, "Max Beispiel"))
+		ok(st.Judge(ctx, t, store.Decision{Charge: store.ChargeYes}, "Arne Abrechnung"))
+		_, err := st.HandOver(ctx, []int64{t}, "ticket", "Arne Abrechnung")
+		ok(err)
+	}
+
+	// two more done ones of the same customer, to join
+	for i, v := range []struct {
+		title, note string
+		minutes     int
+	}{{"Drucker im Büro neu verbunden", "Druckertreiber neu installiert und Testseite gedruckt", 12}, {"Kennwort für Bauleiter zurückgesetzt", "Kennwort zurückgesetzt, Anmeldung getestet", 7}} {
+		t = id(st.AddTicket(ctx, store.Ticket{CustomerID: bau, Title: v.title, Status: "open", Priority: "normal", AssigneeID: anna, Source: "app", Accepted: true}, "Anna Techniker"))
+		record(service(t, remote, "Fernwartung"), anna, 2-i, "09:30", v.minutes, v.note)
+		if d, err := st.Ticket(ctx, t); err != nil {
+			ok(err)
+		} else {
+			d.Status = "done"
+			ok(st.UpdateTicket(ctx, *d, "Anna Techniker"))
+			ok(st.Judge(ctx, t, store.Decision{Charge: store.ChargeYes}, "Arne Abrechnung"))
+		}
+	}
+	for _, a := range []store.Appointment{{TicketID: 1, UserID: max, Day: day(-1), Start: "09:00", Minutes: 120, Note: "Restliche Access Points montieren"}, {TicketID: 2, UserID: anna, Day: day(-1), Start: "13:00", Minutes: 90, Note: "Arbeitsplatz aufbauen"},
+		{TicketID: 1, UserID: anna, Day: day(-2), Start: "10:00", Minutes: 60, Note: "Messung wiederholen"}} {
+		id(st.SaveAppointment(ctx, a, "Dora Disposition"))
 	}
 
 	// Mails: what the AI makes of them is written here, the demo asks nobody.
@@ -140,7 +164,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 		"Hallo,\n\nwir sind auf der Suche nach jemandem, der sich unsere Datensicherung ansieht. Haben Sie im Januar Zeit?\n\nGruß\nSven Neu", 3*time.Hour)
 	id(st.MailToTicket(ctx, &m, store.Ticket{Title: "Anfrage: Datensicherung prüfen lassen", Status: "new", Priority: "low", Contact: "Sven Neu", Email: m.FromEmail, Source: "ai",
 		Description: "Interessent sucht jemanden, der die vorhandene Datensicherung prüft.\n- Wunschtermin: im Januar"}, []store.Position{{ServiceID: onsite, Name: "Techniker vor Ort", Unit: "hour", Note: "Vorhandene Datensicherung prüfen", Billable: true}}, nil, "Von der KI aus einer E-Mail angelegt"))
-	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: m.ID, TicketID: 6}, &store.Suggestion{To: "sven@neukunde.example", Missing: "Was gesichert wird und womit\nWie viele Server und Arbeitsplätze\nPassende Tage im Januar",
+	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: m.ID, TicketID: 8}, &store.Suggestion{To: "sven@neukunde.example", Missing: "Was gesichert wird und womit\nWie viele Server und Arbeitsplätze\nPassende Tage im Januar",
 		Text: "Guten Tag Herr Neu,\n\nvielen Dank für Ihre Anfrage. Gern sehen wir uns Ihre Datensicherung an. Damit wir uns vorbereiten können, brauchen wir noch ein paar Angaben:\n\n- Welche Daten werden heute gesichert, und mit welchem Programm oder Gerät?\n- Wie viele Server und Arbeitsplätze gibt es bei Ihnen?\n- An welchen Tagen im Januar passt es Ihnen am besten?"}))
 	m = raw("Toner Discount <news@toner.example>", "Nur heute: 30 % auf alle Toner", "demo-3", "Jetzt zugreifen! Alle Toner 30 % günstiger.", 5*time.Hour)
 	ok(st.IgnoreMail(ctx, m.ID, "Von der KI als Werbung aussortiert"))

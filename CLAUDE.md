@@ -17,6 +17,11 @@ Features and rules for users: `README.md` (German, keep current).
   `ai/tasks.go`, method in `assist`. Internal notes and times never go to the AI.
 - `internal/outbox` sends only what a person has just sent; no automatic mails to customers.
 - Cost of the AI: billionths of a euro; prices: millionths of a euro per million tokens; unknown is null, never 0.
+- Rights, not roles, are checked (`store.Right…`, `User.Can`, in the browser `can()`); a role is a set of them, only role 1
+  has `admin`. A new route needs a line in `TestRights`. Technicians never decide what is charged: the server ignores
+  `billable` from them.
+- A done ticket is judged (`charge`), then joined with others into a hand-over. Everything that goes through `edit` resets
+  the decision. Numbers of hand-overs are never used twice.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.
   A stored secret is never sent to a server other than the one it was entered for.
 - `internal/notify`: a notice is written in the transaction of what it is about, `Deliver` sends it. Without

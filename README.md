@@ -14,15 +14,18 @@ SQLite, Oberfläche im PK95-Design.
 - **Material** aus der eigenen Datenbank (CSV-Import) oder frei eingetragen.
 - **Arbeitsbericht** mit Unterschrift auf dem Handy oder Tablet, zum Drucken oder als PDF. Der unterschriebene Stand
   bleibt, wie er war.
-- **Übergabe:** erledigte Tickets sammeln, als CSV herunterladen und als übergeben markieren. Danach ändern sie sich
-  nicht mehr. PK95 Ticket kennt nur Zeiten und Mengen, kein Geld: Preise und Rechnungen macht dein anderes System.
+- **Rollen:** Techniker, Disposition, Abrechnung und Administrator, oder eigene aus einzelnen Rechten, siehe unten.
+- **Disposition:** was hereinkommt, prüfen und annehmen, Personen zuordnen, Termine mit Kunden im **Einsatzplan**.
+- **Abrechnung:** je Ticket entscheiden, was berechnet wird, Tickets eines Kunden zusammenfassen und als CSV übergeben.
+  PK95 Ticket kennt nur Zeiten und Mengen, kein Geld: Preise und Rechnungen macht dein anderes System.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
   Rückfrage bereit. Verschickt wird nur, was du selbst abschickst.
 - **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Probleme mit Postfach
   oder Sicherung.
-- **Stoppuhr:** beim Kunden starten, am Ende anhalten, die Zeit ist eingetragen. **Ähnliche Tickets** zeigen, wie ein
-  Problem früher gelöst wurde; gesucht wird nur auf deinem Server.
+- **Stoppuhren:** eine je Ticket, auch mehrere gleichzeitig, mit Pause. Beim Beenden speicherst du die Zeit oder verwirfst
+  sie. Was an einem Tag gemessen wurde, wird ein Eintrag mit Von, Bis und Pause.
+- **Ähnliche Tickets** zeigen, wie ein Problem früher gelöst wurde; gesucht wird nur auf deinem Server.
 - **PK95 Monitoring:** Störungen werden von selbst zu Tickets, siehe unten.
 - **Anmeldung** mit Passwort oder Passkey, auf Wunsch nur noch mit Passkey. **Sicherung** jede Nacht.
 - **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV.
@@ -33,7 +36,8 @@ SQLite, Oberfläche im PK95-Design.
 make demo
 ```
 
-Dann <http://localhost:8097> öffnen, Anmeldung `demo` / `pk95-demo-2026`. Die Demo beginnt bei jedem Start von vorn
+Dann <http://localhost:8097> öffnen, Anmeldung `demo` / `pk95-demo-2026`. Mit demselben Passwort zeigen `anna` (Techniker),
+`dora` (Disposition) und `arne` (Abrechnung) die anderen Rollen. Die Demo beginnt bei jedem Start von vorn
 und verbindet sich mit keinem Postfach und keiner KI.
 
 ## Betreiben
@@ -79,6 +83,28 @@ unter `ReadWritePaths=` stehen.
 **Zurückspielen:** Dienst anhalten, den Datenordner beiseitelegen, die Datei in einen neuen Datenordner entpacken, dem
 Benutzer des Dienstes geben und wieder starten.
 
+## Rollen und Ablauf
+
+| Rolle | Darf |
+|---|---|
+| Techniker | Tickets anlegen und bearbeiten, eigene Zeiten eintragen, freie Tickets übernehmen |
+| Disposition | dazu den Eingang prüfen, Personen zuordnen, Priorität, Fälligkeit, Kundentermine, Postfach, Stammdaten |
+| Abrechnung | entscheiden, was berechnet wird, Zeiten anderer berichtigen, zusammenfassen und übergeben, Stammdaten |
+| Administrator | alles, dazu Einstellungen, KI, Benutzer und Rollen |
+
+Jeder Benutzer kann mehrere Rollen haben. Unter **Einstellungen → Rollen** änderst du sie oder legst eigene an, zum
+Beispiel getrennte für „Entscheiden“ und „Übergeben“. Administrator bleibt, wie er ist.
+
+1. **Eingang:** Tickets aus E-Mail, Monitoring und von Technikern sind „ungeprüft“, bis die Disposition sie annimmt.
+   Bearbeiten kann man sie trotzdem schon. Abschalten: Einstellungen → Allgemein → Ablauf.
+2. **Verteilen:** Zuständigen festlegen, auf Wunsch gleich mit Termin. Ist jemand schon verplant, fragt PK95 Ticket nach.
+3. **Bearbeiten:** Zeiten, Material, Bericht. Ob etwas berechnet wird, sehen und entscheiden Techniker nicht.
+4. **Prüfen:** Ist das Ticket erledigt, entscheidet die Abrechnung: abrechenbar, nicht abrechenbar oder zurück an den
+   Techniker, bei Bedarf Zeile für Zeile. Ändert sich danach etwas am Ticket, muss sie neu entscheiden.
+5. **Übergeben:** Freigegebene Tickets eines Kunden werden ein Vorgang mit eigener Nummer (Ü-1001) und einer CSV-Datei.
+   Gleiche Leistungen werden ein Posten: entweder die gerundeten Zeiten der Tickets zusammengezählt, oder erst alles
+   zusammengezählt und dann einmal aufgerundet.
+
 ## So wird die Zeit berechnet
 
 Unter **Einstellungen → Allgemein** stehen Takt und Zusammenfassung für alle. Aufgerundet wird immer auf den vollen Takt.
@@ -98,8 +124,8 @@ zweite Fernwartung mit 12 Minuten. Gearbeitet sind 33 Minuten.
 
 Den Takt einer Leistung übernimmt das Ticket beim Hinzufügen; spätere Änderungen am Katalog lassen es in Ruhe.
 
-**Zwei CSV-Dateien** gibt es für das andere System: unter **Übergabe** je Ticket und Leistung die gerundete Zeit, dazu
-Pauschalen und Material, unter **Zeiten** jede einzelne Zeit ungerundet mit Datum, Uhrzeit und Techniker.
+**Zwei CSV-Dateien** gibt es für das andere System: unter **Abrechnung** je Übergabe die Posten mit der gerundeten Zeit,
+Pauschalen und Material, unter **Zeiten** jede einzelne Zeit ungerundet mit Datum, Uhrzeit, Pause und Techniker.
 
 ## Postfach und KI einrichten
 

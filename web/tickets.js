@@ -1,6 +1,8 @@
 // Overview, list of tickets and the ticket itself with services, times and material.
 import * as c from './core.js';
-const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
+import { watchOf, watchButtons, loadWatches, stopWatch } from './watch.js';
+import { editAppointment, appointmentText } from './dispatch.js';
+const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
 
 export const go = (path, replace) => document.dispatchEvent(new CustomEvent('tk-go', { detail: { path, replace } }));
 export const reload = () => document.dispatchEvent(new Event('tk-reload'));
@@ -11,7 +13,7 @@ const dueText = (t) => t.due ? html`<span class="${overdue(t) ? 'pk-badge pk-bad
 export function ticketTable(list, columns = true) {
   return html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Ticket</th><th>Status</th>${columns ? html`<th>Kunde</th><th>Zuständig</th>` : ''}<th>Fällig</th><th class="pk-table__num">Zeit</th></tr></thead><tbody>
     ${list.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}${columns ? '' : ` · ${t.customer || 'ohne Kunde'}`}</small></td>
-      <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${t.suggested ? html`<span class="pk-badge pk-badge--blue">Rückfrage bereit</span>` : ''}</span></td>
+      <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${t.accepted ? '' : html`<span class="pk-badge pk-badge--yellow">Ungeprüft</span>`}${t.suggested ? html`<span class="pk-badge pk-badge--blue">Rückfrage bereit</span>` : ''}</span></td>
       ${columns ? html`<td data-label="Kunde">${t.customer || html`<span class="pk-badge pk-badge--yellow">Nicht zugeordnet</span>`}</td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td>` : ''}
       <td data-label="Fällig">${dueText(t)}</td><td data-label="Zeit" class="pk-table__num">${t.minutes ? hours(t.minutes) : '–'}</td></tr>`)}</tbody></table></div>`;
 }
@@ -20,27 +22,29 @@ export async function overview(page) {
   const d = await api('GET', '/overview'), n = d.counts;
   const stat = (href, name, tone, value, label, small) => html`<a class="pk-stat ${tone && value ? 'pk-stat--' + tone : ''}" href="${href}">${icon(name)}<b>${value}</b><span>${label}<small>${small}</small></span></a>`;
   page.innerHTML = html`<div class="pk-pagehead"><div><h1>Übersicht</h1><p>Heute ${hours(n.today)}, diese Woche ${hours(n.week)} erfasst</p></div>
-    <div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain" data-time>${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button></div></div>
-    ${d.mail_error ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Das Postfach lässt sich nicht abrufen</b>${d.mail_error}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="${isAdmin() ? '/settings/mailbox' : '/inbox'}">Ansehen</a></div>` : ''}
-    ${n.mails_bad ? html`<div class="pk-note pk-note--yellow"><div><b>${n.mails_bad === 1 ? 'Eine E-Mail wartet' : `${n.mails_bad} E-Mails warten`} auf die KI</b>Klappt es weiter nicht, wird daraus ein Ticket ohne KI.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/inbox">Ansehen</a></div>` : ''}
+    <div class="pk-actions">${can('work', 'plan') ? html`<button type="button" class="pk-btn pk-btn--plain" data-time>${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}</div></div>
+    ${d.mail_error && can('plan') ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Das Postfach lässt sich nicht abrufen</b>${d.mail_error}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="${isAdmin() ? '/settings/mailbox' : '/inbox'}">Ansehen</a></div>` : ''}
+    ${n.mails_bad && can('plan') ? html`<div class="pk-note pk-note--yellow"><div><b>${n.mails_bad === 1 ? 'Eine E-Mail wartet' : `${n.mails_bad} E-Mails warten`} auf die KI</b>Klappt es weiter nicht, wird daraus ein Ticket ohne KI.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/inbox">Ansehen</a></div>` : ''}
     ${n.suggested ? html`<div class="pk-note"><div><b>${n.suggested === 1 ? 'Eine Rückfrage liegt' : `${n.suggested} Rückfragen liegen`} bereit</b>Die KI meint, dass Angaben fehlen, und hat die E-Mail schon geschrieben. Du musst sie nur noch abschicken.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets?state=suggested">Ansehen</a></div>` : ''}
     <div class="pk-stats"><section><h2>Offene Tickets</h2><div>${stat('/tickets?state=new', 'mail', '', n.new, 'Neu', 'unbearbeitet')}${stat('/tickets', 'play', '', n.open, 'In Arbeit', 'begonnen')}
       ${stat('/tickets?state=waiting', 'clock', '', n.waiting, 'Wartet', 'auf Kunde oder Ware')}${stat('/tickets?state=overdue', 'warn', 'red', n.overdue, 'Überfällig', 'Termin vorbei')}</div></section>
-      <section><h2>Danach</h2><div>${stat('/tickets?assignee=-1', 'user', 'yellow', n.unassigned, 'Ohne Zuständigen', 'offen')}${stat(isAdmin() ? '/billing' : '/tickets?state=done', 'upload', 'green', n.done, 'Zu übergeben', 'erledigt')}</div></section></div>
+      ${can('plan') ? html`<section><h2>Disposition</h2><div>${stat('/dispatch', 'mail', 'yellow', n.incoming, 'Eingang', 'zu prüfen')}${stat('/tickets?assignee=-1', 'user', 'yellow', n.unassigned, 'Verteilen', 'niemand zuständig')}</div></section>` : ''}
+      ${can('judge', 'handover') ? html`<section><h2>Abrechnung</h2><div>${stat('/billing?state=judge', 'check', 'yellow', n.judge, 'Prüfen', 'erledigt')}${stat('/billing?state=ready', 'upload', 'green', n.ready, 'Bereit', 'zu übergeben')}</div></section>` : ''}</div>
+    ${d.appointments.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Meine Termine</h2><a class="pk-link" href="/calendar?user=${state.user.id}">Einsatzplan</a></div><ul class="pk-list">${d.appointments.map((a) => html`<li><time>${c.weekday(a.day).slice(0, 2)}, ${day(a.day).slice(0, 6)}<br>${a.start}–${c.endOf(a.start, a.minutes)}</time><div><a class="pk-link" href="/tickets/${a.ticket_id}">${a.customer || a.title}</a><small>${a.customer ? a.title : a.number}</small><small>${a.address}${a.note ? ` · ${a.note}` : ''}</small></div></li>`)}</ul></section>` : ''}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Meine Tickets</h2><a class="pk-link" href="/tickets?assignee=${state.user.id}">Alle ${n.mine}</a></div>
       ${d.mine.length ? ticketTable(d.mine, false) : c.empty('check', 'Dir ist nichts zugewiesen', 'Neue Tickets stehen darunter.')}</section>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Noch ohne Zuständigen</h2><a class="pk-link" href="/tickets?assignee=-1">Alle ${n.unassigned}</a></div>
       ${d.unassigned.length ? ticketTable(d.unassigned, false) : c.empty('check', 'Alles verteilt', 'Jedes offene Ticket hat einen Zuständigen.')}</section>`;
-  page.querySelector('[data-new]').addEventListener('click', () => editTicket().catch(oops));
-  page.querySelector('[data-time]').addEventListener('click', () => recordTime({}).then((ok) => ok && reload()).catch(oops));
+  page.querySelector('[data-new]')?.addEventListener('click', () => editTicket().catch(oops));
+  page.querySelector('[data-time]')?.addEventListener('click', () => recordTime({}).then((ok) => ok && reload()).catch(oops));
 }
 
-const states = [['open', 'Offen'], ['new', 'Neu'], ['waiting', 'Wartet'], ['overdue', 'Überfällig'], ['suggested', 'Rückfrage bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
+const states = [['open', 'Offen'], ['incoming', 'Ungeprüft'], ['new', 'Neu'], ['waiting', 'Wartet'], ['overdue', 'Überfällig'], ['suggested', 'Rückfrage bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
 
 export async function list(page, { query }) {
   const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);
   const f = { state: query.get('state') || 'open', q: query.get('q') || '', customer: query.get('customer') || '', assignee: query.get('assignee') || '' };
-  page.innerHTML = html`<div class="pk-pagehead"><div><h1>Tickets</h1><p data-count></p></div><div class="pk-actions"><button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button></div></div>
+  page.innerHTML = html`<div class="pk-pagehead"><div><h1>Tickets</h1><p data-count></p></div><div class="pk-actions">${can('work', 'plan') ? html`<button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}</div></div>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><form class="pk-filters" role="search">
       <label class="pk-search">${icon('search')}<span class="pk-sr">Tickets suchen</span><input class="pk-input" name="q" type="search" placeholder="Nummer, Titel, Kunde" value="${f.q}"></label>
       <select class="pk-input" name="state" aria-label="Status">${c.options(states, f.state)}</select>
@@ -59,21 +63,21 @@ export async function list(page, { query }) {
   form.addEventListener('submit', (e) => e.preventDefault());
   form.addEventListener('input', c.later(() => draw().catch(oops)));
   form.addEventListener('change', () => draw().catch(oops));
-  page.querySelector('[data-new]').addEventListener('click', () => editTicket().catch(oops));
+  page.querySelector('[data-new]')?.addEventListener('click', () => editTicket().catch(oops));
   await draw();
 }
 
 /** The form of a ticket, new or existing. */
 export async function editTicket(t) {
   const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);
-  const v = t || { priority: 'normal', status: 'new', assignee_id: state.user.id };
+  const v = t || { priority: 'normal', status: 'new', assignee_id: can('plan') ? 0 : state.user.id }, plan = can('plan');
   return dialog({
     title: t ? `${t.number} bearbeiten` : 'Neues Ticket', wide: true, button: t ? 'Speichern' : 'Anlegen',
     body: html`${field('Titel', input('title', v.title, { required: true, maxlength: 200, placeholder: 'Was ist zu tun?' }), { required: true, wide: true })}
       ${field('Kunde', select('customer_id', [['0', 'Noch nicht zugeordnet'], ...customers.filter((x) => !x.archived || x.id === v.customer_id).map((x) => [x.id, x.name, x.number])], v.customer_id || 0))}
-      ${field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === v.assignee_id).map((u) => [u.id, u.name])], v.assignee_id || 0))}
+      ${field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => plan ? u.active || u.id === v.assignee_id : u.id === state.user.id || u.id === v.assignee_id).map((u) => [u.id, u.name])], v.assignee_id || 0), { help: plan ? '' : 'Andere Personen ordnet die Disposition zu.' })}
       ${field('Beschreibung', area('description', v.description, { rows: 5 }), { wide: true })}
-      ${field('Priorität', select('priority', c.priorities, v.priority))}${field('Fällig am', input('due', v.due, { type: 'date' }))}
+      ${field('Priorität', select('priority', c.priorities, v.priority, { disabled: !!t && !plan }))}${field('Fällig am', input('due', v.due, { type: 'date', disabled: !!t && !plan }))}
       ${field('Ansprechpartner', input('contact', v.contact))}${field('Telefon', input('phone', v.phone, { type: 'tel' }))}
       ${field('E-Mail', input('email', v.email, { type: 'email' }), { wide: true })}`,
     ready: (el) => {
@@ -87,7 +91,7 @@ export async function editTicket(t) {
     },
     save: async (f) => {
       const body = { ...v, ...f, customer_id: Number(f.customer_id), assignee_id: Number(f.assignee_id) };
-      if (t) { await api('PUT', `/tickets/${t.id}`, body); toast('Gespeichert.'); if (body.customer_id && body.customer_id !== t.customer_id && body.email) setTimeout(() => rememberSender(body.email, customers.find((x) => x.id === body.customer_id)).catch(oops)); reload(); } else { const { id } = await api('POST', '/tickets', body); toast('Ticket angelegt.'); go(`/tickets/${id}`); }
+      if (t) { await api('PUT', `/tickets/${t.id}`, body); toast('Gespeichert.'); if (can('catalog') && body.customer_id && body.customer_id !== t.customer_id && body.email) setTimeout(() => rememberSender(body.email, customers.find((x) => x.id === body.customer_id)).catch(oops)); reload(); } else { const { id } = await api('POST', '/tickets', body); toast('Ticket angelegt.'); go(`/tickets/${id}`); }
     },
   });
 }
@@ -115,28 +119,29 @@ const nextService = (d) => { const mine = d.positions.filter((p) => p.unit === '
 const planned = (p) => p && !p.times.length ? p.note : '';
 
 /** The form of a time. ticket: a detail, or nothing to choose one first; time: an existing one. */
-export async function recordTime({ ticket, time, position, preset }) {
-  const [services, users, open] = await Promise.all([api('GET', '/services'), isAdmin() ? api('GET', '/users') : [], ticket ? [] : api('GET', '/tickets')]);
-  if (!ticket && !open.length) throw new c.Problem('Es gibt kein offenes Ticket. Lege zuerst eines an.');
-  const now = new Date(), start = time?.start || preset?.start || '', end = time ? c.endOf(time.start, time.minutes) : preset?.end || '';
-  const serviceList = (d) => {
-    const mine = d.positions.filter((p) => p.unit === 'hour'), known = new Set(mine.map((p) => p.service_id));
-    const others = services.filter((s) => s.unit === 'hour' && !s.archived && !known.has(s.id));
-    const next = nextService(d), chosen = time ? `p${time.position_id}` : position ? `p${position.id}` : next ? `p${next.id}` : '';
-    return html`${chosen ? '' : html`<option value="">Bitte wählen</option>`}
+/** The services a time can belong to: those of the ticket, then the catalog. */
+function serviceOptions(d, services, chosen) {
+  const mine = d.positions.filter((p) => p.unit === 'hour'), known = new Set(mine.map((p) => p.service_id)), others = services.filter((s) => s.unit === 'hour' && !s.archived && !known.has(s.id));
+  return html`${chosen ? '' : html`<option value="">Bitte wählen</option>`}
       ${mine.length ? html`<optgroup label="In diesem Ticket">${c.options(mine.map((p) => [`p${p.id}`, p.name, p.note.slice(0, 40)]), chosen)}</optgroup>` : ''}
       ${others.length ? html`<optgroup label="Neu aus dem Katalog">${c.options(others.map((s) => [`s${s.id}`, s.name]))}</optgroup>` : ''}`;
-  };
+}
+
+export async function recordTime({ ticket, time, position }) {
+  const [services, users, open] = await Promise.all([api('GET', '/services'), can('judge') ? api('GET', '/users') : [], ticket ? [] : api('GET', '/tickets')]);
+  if (!ticket && !open.length) throw new c.Problem('Es gibt kein offenes Ticket. Lege zuerst eines an.');
+  const now = new Date(), start = time?.start || '', end = time ? c.until(time) : '';
+  const serviceList = (d) => { const next = nextService(d); return serviceOptions(d, services, time ? `p${time.position_id}` : position ? `p${position.id}` : next ? `p${next.id}` : ''); };
   return dialog({
     title: time ? 'Zeit bearbeiten' : 'Zeit eintragen', button: time ? 'Speichern' : 'Eintragen',
     body: html`${ticket ? '' : field('Ticket', select('ticket', [['', 'Bitte wählen'], ...open.map((t) => [t.id, `${t.number} ${t.title}`, t.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
       ${field('Leistung', (id) => html`<select class="pk-input" id="${id}" name="position_id" required${ticket ? '' : ' disabled'}>${ticket ? serviceList(ticket) : html`<option value="">Zuerst das Ticket wählen</option>`}</select>`, { required: true, wide: true })}
-      <div class="pk-form__wide tk-when">${field('Datum', input('day', time?.day || preset?.day || c.isoDay(now), { type: 'date', required: true }), { required: true })}
-      ${field('Von', input('start', start, { type: 'time', required: true }), { required: true })}${field('Bis', input('end', end, { type: 'time', required: true }), { required: true })}</div>
+      <div class="pk-form__wide tk-when tk-when--4">${field('Datum', input('day', time?.day || c.isoDay(now), { type: 'date', required: true }), { required: true })}
+      ${field('Von', input('start', start, { type: 'time', required: true }), { required: true })}${field('Bis', input('end', end, { type: 'time', required: true }), { required: true })}${field('Pause (Min.)', input('pause', time?.pause || 0, { type: 'number', min: 0, max: 1440 }))}</div>
       ${field('Was wurde gemacht?', area('note', time ? time.note : planned(position || (ticket && nextService(ticket))), { rows: 3 }), { wide: true })}
       ${polishButton()}
-      ${isAdmin() ? field('Techniker', select('user_id', users.filter((u) => u.active || u.id === time?.user_id).map((u) => [u.id, u.name]), time?.user_id || state.user.id), { wide: true }) : ''}
-      ${check('billable', 'Berechnen', time ? time.billable : true, 'Ohne Häkchen steht die Zeit auf dem Arbeitsbericht, wird aber nicht übergeben.')}
+      ${can('judge') ? field('Techniker', select('user_id', users.filter((u) => u.active || u.id === time?.user_id).map((u) => [u.id, u.name]), time?.user_id || state.user.id), { wide: true }) : ''}
+      ${can('judge') ? check('billable', 'Berechnen', time ? time.billable : true, 'Ohne Häkchen steht die Zeit auf dem Arbeitsbericht, wird aber nicht übergeben.') : ''}
       <p class="pk-help pk-form__wide" data-rule>${rule()}</p>`,
     ready: (el) => {
       const form = el.querySelector('form'), hint = el.querySelector('[data-rule]');
@@ -149,11 +154,11 @@ export async function recordTime({ ticket, time, position, preset }) {
         const [a, b] = ['start', 'end'].map((k) => form.elements[k].value.split(':').map(Number));
         if (a.length < 2 || b.length < 2) { hint.textContent = rule(); return; }
         const m = b[0] * 60 + b[1] - a[0] * 60 - a[1];
-        hint.textContent = `Gearbeitet: ${hours(m < 0 ? m + 1440 : m)}${m < 0 ? ', bis zum nächsten Tag' : ''}. ${rule()}`;
+        hint.textContent = `Gearbeitet: ${hours(Math.max(0, (m < 0 ? m + 1440 : m) - Number(form.elements.pause.value || 0)))}${m < 0 ? ', bis zum nächsten Tag' : ''}. ${rule()}`;
       });
     },
     save: async (f) => {
-      const body = { ...f, user_id: Number(f.user_id || 0), [f.position_id[0] === 's' ? 'service_id' : 'position_id']: Number(f.position_id.slice(1)) };
+      const body = { ...f, pause: Number(f.pause || 0), user_id: Number(f.user_id || 0), [f.position_id[0] === 's' ? 'service_id' : 'position_id']: Number(f.position_id.slice(1)) };
       if (f.position_id[0] === 's') delete body.position_id;
       if (time) await api('PUT', `/times/${time.id}`, body); else await api('POST', `/tickets/${ticket?.id || f.ticket}/times`, body);
       toast(time ? 'Gespeichert.' : 'Zeit eingetragen.');
@@ -183,7 +188,7 @@ function polish(form, ticket) {
 }
 
 async function editPosition(ticket, p) {
-  const [services, users] = p ? [[], []] : await Promise.all([api('GET', '/services').then((l) => l.filter((s) => !s.archived)), isAdmin() ? api('GET', '/users') : []]);
+  const [services, users] = p ? [[], []] : await Promise.all([api('GET', '/services').then((l) => l.filter((s) => !s.archived)), can('judge') ? api('GET', '/users') : []]);
   let rows = 0;
   // one time; its fields end in the number of the row
   const row = (date = c.isoDay(new Date())) => { const n = rows++; return html`<div class="tk-row" data-row="${n}"><div class="tk-when">${field('Datum', input(`day:${n}`, date, { type: 'date' }))}${field('Von', input(`start:${n}`, '', { type: 'time' }))}${field('Bis', input(`end:${n}`, '', { type: 'time' }))}</div>
@@ -197,7 +202,7 @@ async function editPosition(ticket, p) {
       ${p ? '' : html`<fieldset class="pk-group pk-form__wide" data-times hidden><legend>Zeiten</legend><div class="pk-stack" data-rows>${row()}</div>
         <div class="pk-actions tk-more"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-more>${icon('plus')} Weitere Zeit</button><span class="pk-help" data-sum></span></div>
         ${users.length > 1 ? field('Techniker', select('user_id', users.filter((u) => u.active).map((u) => [u.id, u.name]), state.user.id)) : ''}</fieldset>`}
-      ${field('Notiz zur Leistung', area('note', p?.note, { rows: 2 }), { wide: true })}${check('billable', 'Berechnen', p ? p.billable : true)}`,
+      ${field('Notiz zur Leistung', area('note', p?.note, { rows: 2 }), { wide: true })}${can('judge') ? check('billable', 'Berechnen', p ? p.billable : true) : ''}`,
     ready: (el) => {
       if (p) return;
       const form = el.querySelector('form'), list = el.querySelector('[data-rows]'), sum = el.querySelector('[data-sum]');
@@ -248,7 +253,7 @@ async function editMaterial(ticket, m) {
       ${field('Bezeichnung', input('name', m?.name, { required: true }), { required: true, wide: true })}
       <div class="pk-form__wide pk-grid" style="--pk-min: 80px">${field('Menge', input('quantity', m ? c.plainAmount(m.quantity) : '1', { inputmode: 'decimal', required: true }), { required: true })}
       ${field('Einheit', input('unit', m?.unit || 'Stk.', { required: true }), { required: true })}</div>
-      ${field('Notiz', input('note', m?.note, { placeholder: 'Zum Beispiel die Seriennummer' }), { wide: true })}${check('billable', 'Berechnen', m ? m.billable : true)}`,
+      ${field('Notiz', input('note', m?.note, { placeholder: 'Zum Beispiel die Seriennummer' }), { wide: true })}${can('judge') ? check('billable', 'Berechnen', m ? m.billable : true) : ''}`,
     ready: (el) => {
       if (m) return;
       const form = el.querySelector('form'), results = el.querySelector('[data-results]'), search = el.querySelector('#m-search');
@@ -289,34 +294,34 @@ export function billTable(bill) {
 }
 
 export async function detail(page, { params, title }) {
-  const [t, users, customers, { timer }, similar] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), api('GET', '/timer'), api('GET', `/tickets/${params[0]}/similar`)]);
-  const running = timer?.ticket_id === t.id;
+  const [t, users, customers, , similar] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`)]);
+  const watch = watchOf(t.id), work = can('work', 'plan'), edits = can('work', 'plan', 'judge'), plan = can('plan');
   title(`${t.number} ${t.title}`);
-  const customer = customers.find((x) => x.id === t.customer_id), locked = !!t.billed, address = customer && [customer.street, `${customer.zip} ${customer.city}`.trim()].filter(Boolean).join(', ');
+  const customer = customers.find((x) => x.id === t.customer_id), locked = !!t.billed || !edits, address = customer && [customer.street, `${customer.zip} ${customer.city}`.trim()].filter(Boolean).join(', ');
   const phone = t.phone || customer?.phone;
   const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
   const free = html`<span class="pk-badge">Nicht berechnet</span>`;
   page.innerHTML = html`
   <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}</h1><p>${t.number} · ${t.customer || 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : ''}</p></div>
-    <div class="pk-actions">${locked ? '' : html`${running ? html`<button type="button" class="pk-btn pk-btn--red" data-act="stop">${icon('stop')} Stoppuhr anhalten</button>` : ''}<button type="button" class="pk-btn ${running ? 'pk-btn--plain' : ''}" data-act="time">${icon('clock')} Zeit eintragen</button>${timer ? '' : html`<button type="button" class="pk-btn pk-btn--plain" data-act="start">${icon('play')} Stoppuhr</button>`}<button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
+    <div class="pk-actions">${locked ? '' : html`${work ? watchButtons(watch) : ''}<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
       <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
-        ${locked ? (isAdmin() ? html`<button type="button" data-act="unbill">${icon('refresh')} Übergabe zurücknehmen</button>` : html`<p>Übergeben, nichts mehr zu ändern.</p>`)
-    : html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button><button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>${running ? html`<button type="button" data-act="discard">${icon('x')} Stoppuhr verwerfen</button>` : ''}${isAdmin() ? html`<hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
-  ${!t.customer_id && !locked ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">Zuordnen</button></div>` : ''}
+        ${t.billed ? html`<p>Übergeben, nichts mehr zu ändern.</p>` : html`${work ? html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button>` : ''}${edits ? html`<button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>` : ''}${plan ? html`<button type="button" data-act="date">${icon('calendar')} Termin vereinbaren</button>` : ''}${isAdmin() ? html`<hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
+  ${!t.accepted && t.status !== 'done' ? html`<div class="pk-note pk-note--yellow"><div><b>Noch nicht geprüft</b>${plan ? 'Stimmen Kunde, Priorität und Zuständiger?' : 'Die Disposition hat dieses Ticket noch nicht angenommen.'}</div>${plan ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="accept">Annehmen</button>` : ''}</div>` : ''}
+  ${!t.customer_id && !locked && work ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">Zuordnen</button></div>` : ''}
   <div class="tk-ticket"><div class="pk-stack">
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Beschreibung</h2></div><p class="tk-text">${t.description || html`<span class="pk-muted">Keine Beschreibung.</span>`}</p></section>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Leistungen und Zeiten</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="service">Leistung hinzufügen</button>`}</div>
       ${t.positions.length ? t.positions.map((p) => html`<div class="tk-service"><div class="tk-service__head"><div><b>${p.name}</b> ${p.billable ? '' : free}<small>${p.unit === 'hour' ? `${hours(p.times.reduce((n, x) => n + x.minutes, 0))}` : `${amount(p.quantity)} ×`}${p.note ? ` · ${p.note}` : ''}</small></div>
         ${locked ? '' : html`<div class="pk-actions">${p.unit === 'hour' && p.times.length ? act('time', p.id, 'Zeit eintragen', 'plus') : ''}${act('edit-service', p.id, 'Leistung bearbeiten', 'pencil')}${p.times.length ? '' : act('delete-service', p.id, 'Leistung löschen', 'trash', true)}</div>`}</div>
-        ${p.unit === 'hour' && !p.times.length && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small tk-fill" data-act="time" data-id="${p.id}">${icon('clock')} Zeit eintragen</button>` : ''}${p.times.length ? html`<ul class="tk-times">${p.times.map((x) => html`<li><span class="tk-num">${day(x.day).slice(0, 6)} ${x.start}–${c.endOf(x.start, x.minutes)}</span><b class="tk-num">${hours(x.minutes)}</b><span>${x.note} <small>${x.user}</small> ${x.billable ? '' : free}</span>
-          <span class="pk-actions">${locked || !(isAdmin() || x.user_id === state.user.id) ? '' : html`${act('edit-time', x.id, 'Zeit bearbeiten', 'pencil')}${act('delete-time', x.id, 'Zeit löschen', 'trash', true)}`}</span></li>`)}</ul>` : ''}</div>`) : c.empty('clock', 'Noch nichts erfasst', 'Mit der ersten Zeit wählst du auch die Leistung.')}</section>
+        ${p.unit === 'hour' && !p.times.length && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small tk-fill" data-act="time" data-id="${p.id}">${icon('clock')} Zeit eintragen</button>` : ''}${p.times.length ? html`<ul class="tk-times">${p.times.map((x) => html`<li><span class="tk-num">${day(x.day).slice(0, 6)} ${x.start}–${c.until(x)}</span><b class="tk-num">${hours(x.minutes)}</b><span>${x.note} <small>${x.user}${x.pause ? `, ${x.pause} Min. Pause` : ''}</small> ${x.billable ? '' : free}</span>
+          <span class="pk-actions">${locked || !(can('judge') || x.user_id === state.user.id) ? '' : html`${act('edit-time', x.id, 'Zeit bearbeiten', 'pencil')}${act('delete-time', x.id, 'Zeit löschen', 'trash', true)}`}</span></li>`)}</ul>` : ''}</div>`) : c.empty('clock', 'Noch nichts erfasst', 'Mit der ersten Zeit wählst du auch die Leistung.')}</section>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Material</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="material">Material hinzufügen</button>`}</div>
       ${t.materials.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Artikel</th><th class="pk-table__num">Menge</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
         ${t.materials.map((m) => html`<tr><td>${m.name} ${m.billable ? '' : free}<small>${[m.number, m.note].filter(Boolean).join(' · ')}</small></td><td data-label="Menge" class="pk-table__num">${amount(m.quantity)} ${m.unit}</td>
           <td class="pk-table__act">${locked ? '' : html`${act('edit-material', m.id, 'Material bearbeiten', 'pencil')}${act('delete-material', m.id, 'Material löschen', 'trash', true)}`}</td></tr>`)}</tbody></table></div>` : c.empty('box', 'Kein Material', 'Aus der Materialdatenbank oder frei eingetragen.')}</section>
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Verlauf</h2></div>
-      <div class="pk-segments" role="group" aria-label="Was möchtest du schreiben?" data-write><button type="button" value="note" aria-pressed="${!t.suggestion}">Interne Notiz</button><button type="button" value="reply" aria-pressed="${!!t.suggestion}">Antwort an den Kunden</button></div>
+      <div class="pk-segments" role="group" aria-label="Was möchtest du schreiben?" data-write${work ? '' : html` hidden`}><button type="button" value="note" aria-pressed="${!t.suggestion}">Interne Notiz</button><button type="button" value="reply" aria-pressed="${!!t.suggestion}">Antwort an den Kunden</button></div>
       <form class="pk-stack tk-write" data-note-form${t.suggestion ? html` hidden` : ''}>${field('Notiz', area('text', '', { rows: 2, required: true, placeholder: 'Was sollen die Kollegen wissen?' }))}<div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn pk-btn--plain">Notiz speichern</button></div></form>
       ${state.settings.smtp_on ? html`<form class="pk-stack tk-write" data-reply-form${t.suggestion ? '' : html` hidden`}>
         ${t.suggestion ? html`<div class="pk-note" data-suggestion><div><b>Die KI schlägt eine Rückfrage vor</b>${t.suggestion.missing ? html`Es fehlt noch:<ul class="pk-bullets">${t.suggestion.missing.split('\n').map((m) => html`<li>${m}</li>`)}</ul>` : 'Es fehlen noch Angaben.'}</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-drop>Verwerfen</button></div>` : ''}
@@ -325,41 +330,40 @@ export async function detail(page, { params, title }) {
         ${field('Anhänge', input('files', '', { type: 'file', multiple: true }))}
         <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>`
       : html`<div class="tk-write" data-reply-form hidden><div class="pk-note pk-note--yellow"><div><b>Antworten ist noch nicht eingerichtet</b>${isAdmin() ? 'Dafür braucht PK95 Ticket den Server, über den es E-Mails verschickt.' : 'Ein Administrator kann es unter Einstellungen, Postfach einschalten.'}</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/mailbox">Einrichten</a>` : ''}</div></div>`}
-      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button></span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
+      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span>${work ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button>` : ''}</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
-      ${field('Status', select('status', c.statuses, t.status, { disabled: locked }))}${field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked }))}</form>
+      ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && !t.assignee_id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
       <dl class="pk-kv">${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
-    <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Berechnete Zeit</h2></div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
+    ${t.appointments.length || plan ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Termine</h2>${plan && !t.billed ? html`<button type="button" class="pk-link" data-act="date">Termin vereinbaren</button>` : ''}</div>${t.appointments.length ? t.appointments.map((a) => html`<div class="tk-service__head"><div><b>${c.weekday(a.day)}, ${day(a.day)}</b><small>${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}${a.note ? ` · ${a.note}` : ''}</small></div>${plan ? html`<div class="pk-actions">${state.settings.smtp_on ? act('tell', a.id, 'Dem Kunden mailen', 'arrow-right') : ''}${act('edit-date', a.id, 'Termin ändern', 'pencil')}${act('delete-date', a.id, 'Termin absagen', 'trash', true)}</div>` : ''}</div>`) : html`<p class="pk-muted">Noch kein Termin.</p>`}</section>` : ''}
+    <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Berechnete Zeit</h2>${t.status === 'done' ? html`<span class="pk-badge ${{ yes: 'pk-badge--green', no: '' }[t.charge] ?? 'pk-badge--yellow'}">${t.billed ? 'Übergeben' : { yes: 'Abrechenbar', no: 'Nicht abrechenbar' }[t.charge] || 'Wird geprüft'}</span>` : ''}</div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
     ${similar.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Ähnliche Tickets</h2></div>${similar.map((x) => html`<div class="tk-similar"><a class="pk-link" href="/tickets/${x.id}">${x.title}</a><small>${x.number}${x.customer ? ` · ${x.customer}` : ''} · ${when(x.done).split(',')[0]}</small>${x.work ? html`<p>${x.work}</p>` : ''}</div>`)}</section>` : ''}
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Dateien und Berichte</h2></div>
       ${t.reports.map((r) => html`<a class="pk-link" href="/reports/${r.id}">Arbeitsbericht, ${r.signer}, ${when(r.created)}</a>`)}
-      ${t.files.map((f) => html`<div class="tk-service__head"><div><a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${fileLine(f)}</small></div>${locked ? '' : act('delete-file', f.id, 'Datei löschen', 'trash', true)}</div>`)}
-      <form data-files>${field('Fotos oder Dateien', input('files', '', { type: 'file', multiple: true }))}</form></section>
+      ${t.files.map((f) => html`<div class="tk-service__head"><div><a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${fileLine(f)}</small></div>${locked || !work ? '' : act('delete-file', f.id, 'Datei löschen', 'trash', true)}</div>`)}
+      <form data-files${work ? '' : html` hidden`}>${field('Fotos oder Dateien', input('files', '', { type: 'file', multiple: true }))}</form></section>
   </div></div>`;
 
   const position = (id) => t.positions.find((p) => String(p.id) === id), time = (id) => t.positions.flatMap((p) => p.times).find((x) => String(x.id) === id);
   const material = (id) => t.materials.find((m) => String(m.id) === id);
   const remove = (title, path, text = 'Das lässt sich nicht rückgängig machen.') => async () => { if (await window.pk95ui.confirm({ title, text, button: 'Löschen' })) { await api('DELETE', path); toast('Gelöscht.'); return true; } };
   const actions = {
-    start: async () => { await api('POST', `/tickets/${t.id}/timer`, {}); document.dispatchEvent(new Event('tk-timer')); toast('Die Stoppuhr läuft.'); return true; },
-    discard: async () => { if (await window.pk95ui.confirm({ title: 'Stoppuhr verwerfen?', text: 'Die gemessene Zeit wird nicht eingetragen.', button: 'Verwerfen' })) { await api('DELETE', '/timer'); document.dispatchEvent(new Event('tk-timer')); return true; } },
-    stop: async () => { // it only ends once the time is saved: whoever cancels goes on measuring
-      const from = new Date(timer.started * 1000), to = new Date(Math.max(Date.now(), timer.started * 1000 + 60000)), clock = (d) => d.toTimeString().slice(0, 5);
-      if (!await recordTime({ ticket: t, position: position(String(timer.position_id)), preset: { day: c.isoDay(from), start: clock(from), end: clock(to) } })) return false;
-      await api('DELETE', '/timer');
-      document.dispatchEvent(new Event('tk-timer'));
-      return true;
-    },
+    start: async () => { await api('POST', `/tickets/${t.id}/watch`, {}); await loadWatches(); return true; },
+    pause: async () => { await api('POST', `/watches/${watch.id}/pause`); await loadWatches(); return true; },
+    stop: async () => { const services = await api('GET', '/services'), next = position(String(watch.position_id)) || nextService(t); return stopWatch(watchOf(t.id), serviceOptions(t, services, next ? `p${next.id}` : ''), planned(next), { button: polishButton, ready: polish }); },
+    accept: async () => { await api('POST', `/tickets/${t.id}/accept`); toast('Angenommen.'); return true; },
+    take: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: state.user.id }); toast('Das Ticket gehört jetzt dir.'); return true; },
+    leave: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: 0 }); toast('Abgegeben.'); return true; },
+    date: () => editAppointment({ ticket: t }), 'edit-date': (id) => editAppointment({ a: t.appointments.find((a) => String(a.id) === id) }), 'delete-date': (id) => remove('Termin absagen?', `/appointments/${id}`, 'Dem Kunden musst du selbst Bescheid geben.')(),
+    tell: (id) => { const a = t.appointments.find((x) => String(x.id) === id), f = page.querySelector('[data-reply-form]'); page.querySelector('[data-write] [value=reply]').click(); f.elements.text.value = appointmentText(a); f.elements.text.dispatchEvent(new Event('input', { bubbles: true })); f.elements.subject.value = `[${t.number}] Termin am ${day(a.day)}`; page.querySelector('[data-write]').scrollIntoView({ block: 'start', behavior: 'smooth' }); },
     time: (id) => recordTime({ ticket: t, position: position(id) }), 'edit-time': (id) => recordTime({ ticket: t, time: time(id) }), 'delete-time': (id) => remove('Zeit löschen?', `/times/${id}`)(),
     service: () => editPosition(t), 'edit-service': (id) => editPosition(t, position(id)), 'delete-service': (id) => remove(`${position(id).name} löschen?`, `/positions/${id}`)(),
     material: () => editMaterial(t), 'edit-material': (id) => editMaterial(t, material(id)), 'delete-material': (id) => remove(`${material(id).name} löschen?`, `/ticket-materials/${id}`)(),
     'delete-file': (id) => remove('Datei löschen?', `/files/${id}`)(), edit: async () => { await editTicket(t); },
     delete: async () => { if (await remove(`${t.number} löschen?`, `/tickets/${t.id}`, 'Zeiten, Material, Dateien und unterschriebene Berichte des Tickets werden mit gelöscht. Das lässt sich nicht rückgängig machen.')()) go('/tickets'); },
-    unbill: async () => { if (await window.pk95ui.confirm({ title: 'Übergabe zurücknehmen?', text: 'Das Ticket ist dann wieder erledigt und lässt sich ändern. Steht es schon im anderen System, musst du es dort selbst berichtigen.', button: 'Zurücknehmen', tone: 'blue' })) { await api('DELETE', `/billing/${t.id}`); return true; } },
   };
   page.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
@@ -369,7 +373,7 @@ export async function detail(page, { params, title }) {
   });
   page.querySelector('[data-quick]').addEventListener('change', async (e) => {
     const f = c.values(e.currentTarget);
-    try { await api('PUT', `/tickets/${t.id}`, { ...t, status: f.status, assignee_id: Number(f.assignee_id) }); toast('Gespeichert.'); } catch (error) { oops(error); }
+    try { await api('PUT', `/tickets/${t.id}`, { ...t, status: f.status, assignee_id: 'assignee_id' in f ? Number(f.assignee_id) : t.assignee_id }); toast('Gespeichert.'); } catch (error) { oops(error); }
     reload();
   });
   c.onSubmit(page.querySelector('[data-note-form]'), async (f) => { await api('POST', `/tickets/${t.id}/notes`, f); reload(); });

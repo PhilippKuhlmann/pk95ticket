@@ -1,0 +1,304 @@
+package api
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"pk95ticket/internal/store"
+)
+
+// as signs in a new user with these roles.
+func (c *client) as(login string, roles ...int64) *client {
+	c.Helper()
+	hash, _ := bcrypt.GenerateFromPassword([]byte("password-1"), bcrypt.MinCost)
+	if _, err := c.st.AddUser(context.Background(), store.User{Login: login, Name: login, Roles: roles, Active: true, Password: string(hash)}); err != nil {
+		c.Fatal(err)
+	}
+	jar, _ := cookiejar.New(nil)
+	n := &client{T: c.T, url: c.url, http: &http.Client{Jar: jar}, st: c.st}
+	n.do("POST", "/api/login", object{"login": login, "password": "password-1"}, 200)
+	return n
+}
+
+// Who may do what, route by route. 200 stands for "let in": whatever comes after that is not about rights.
+func TestRights(t *testing.T) {
+	admin, tech := newServer(t)
+	dispo, bill := admin.as("dispo", store.RoleDispatcher), admin.as("bill", store.RoleBilling)
+	admin.id("POST", "/api/customers", object{"name": "Muster"})
+	admin.id("POST", "/api/tickets", object{"title": "x", "customer_id": 1})
+	for _, c := range []struct {
+		method, path             string
+		tech, dispo, bill, admin bool
+	}{
+		{"GET", "/api/tickets", true, true, true, true},
+		{"GET", "/api/tickets/1", true, true, true, true},
+		{"GET", "/api/appointments?from=2026-01-01&to=2026-01-02", true, true, true, true},
+		{"POST", "/api/tickets", true, true, false, true},
+		{"PUT", "/api/tickets/1", true, true, false, true},
+		{"POST", "/api/tickets/1/reply", true, true, false, true},
+		{"POST", "/api/tickets/1/watch", true, true, false, true},
+		{"POST", "/api/tickets/1/reports", true, true, false, true},
+		{"POST", "/api/tickets/1/times", true, true, true, true},
+		{"POST", "/api/tickets/1/accept", false, true, false, true},
+		{"POST", "/api/tickets/1/appointments", false, true, false, true},
+		{"PUT", "/api/appointments/9", false, true, false, true},
+		{"DELETE", "/api/appointments/9", false, true, false, true},
+		{"GET", "/api/mails", false, true, false, true},
+		{"POST", "/api/mails/9/ticket", false, true, false, true},
+		{"POST", "/api/tickets/1/charge", false, false, true, true},
+		{"GET", "/api/billing?state=judge", false, false, true, true},
+		{"GET", "/api/handovers", false, false, true, true},
+		{"POST", "/api/handovers", false, false, true, true},
+		{"POST", "/api/handovers/preview", false, false, true, true},
+		{"DELETE", "/api/handovers/9", false, false, true, true},
+		{"PUT", "/api/customers/1", false, true, true, true},
+		{"POST", "/api/services", false, true, true, true},
+		{"POST", "/api/materials", false, true, true, true},
+		{"DELETE", "/api/tickets/9", false, false, false, true},
+		{"GET", "/api/settings", false, false, false, true},
+		{"PUT", "/api/settings", false, false, false, true},
+		{"POST", "/api/users", false, false, false, true},
+		{"PUT", "/api/users/1", false, false, false, true},
+		{"GET", "/api/roles", false, false, false, true},
+		{"POST", "/api/roles", false, false, false, true},
+		{"GET", "/api/ai/log?from=2026-01-01&to=2026-01-02", false, false, false, true},
+		{"GET", "/api/backups", false, false, false, true},
+		{"POST", "/api/customers/9/alert-token", false, false, false, true},
+	} {
+		for _, who := range []struct {
+			name string
+			c    *client
+			may  bool
+		}{{"technician", tech, c.tech}, {"dispatcher", dispo, c.dispo}, {"billing", bill, c.bill}, {"admin", admin, c.admin}} {
+			req, _ := http.NewRequest(c.method, admin.url+c.path, strings.NewReader("{}"))
+			req.Header.Set("X-PK95", "1")
+			res, err := who.c.http.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := io.ReadAll(res.Body)
+			if refused := res.StatusCode == 403 && strings.Contains(string(raw), "fehlt dir das Recht"); refused == who.may {
+				t.Errorf("%s %s as %s: %d %s", c.method, c.path, who.name, res.StatusCode, raw)
+			}
+		}
+	}
+}
+
+func TestDispatch(t *testing.T) {
+	admin, tech := newServer(t)
+	dispo := admin.as("dispo", store.RoleDispatcher)
+	one := object{"title": "Drucker", "priority": "normal", "status": "new"}
+	with := func(more object) object {
+		out := object{}
+		for k, v := range one {
+			out[k] = v
+		}
+		for k, v := range more {
+			out[k] = v
+		}
+		return out
+	}
+	tech.id("POST", "/api/tickets", one)
+	if d := tech.do("GET", "/api/tickets/1", nil, 200); d["accepted"] != false {
+		t.Error("what a technician adds is checked first")
+	}
+	// a technician takes a free ticket and gives it back, but assigns nobody and sets no priority
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 1}), 403)
+	tech.do("PUT", "/api/tickets/1", with(object{"priority": "urgent"}), 403)
+	tech.do("PUT", "/api/tickets/1", with(object{"due": "2026-12-31"}), 403)
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 2, "status": "open"}), 200)
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 1}), 403)
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 0}), 200)
+	dispo.do("PUT", "/api/tickets/1", with(object{"assignee_id": 1, "priority": "high"}), 200)
+	d := tech.do("GET", "/api/tickets/1", nil, 200)
+	if d["accepted"] != true || d["assignee"] != "Chef" {
+		t.Errorf("assigned means checked: %v", d)
+	}
+	tech.do("PUT", "/api/tickets/1", with(object{"assignee_id": 2, "priority": "high"}), 403) // not free
+
+	// appointments: nobody is sent to two places at once without being asked
+	date := object{"user_id": 2, "day": "2026-12-30", "start": "09:00", "end": "11:00"}
+	dispo.id("POST", "/api/tickets", with(object{"title": "Zweites"}))
+	dispo.do("POST", "/api/tickets/2/appointments", date, 200)
+	if d = tech.do("GET", "/api/tickets/2", nil, 200); d["assignee"] != "Technik" || len(d["appointments"].([]any)) != 1 {
+		t.Errorf("the appointment brings the person along: %v", d["assignee"])
+	}
+	date["start"], date["end"] = "10:30", "12:00"
+	if r := dispo.do("POST", "/api/tickets/1/appointments", date, 409); r["fields"].(map[string]any)["overlap"] == nil {
+		t.Errorf("overlap: %v", r)
+	}
+	date["force"] = true
+	dispo.do("POST", "/api/tickets/1/appointments", date, 200)
+	date["force"], date["start"] = false, "12:00"
+	dispo.do("POST", "/api/tickets/1/appointments", date, 422)
+	date["end"] = "13:00"
+	dispo.do("POST", "/api/tickets/1/appointments", date, 200) // right after it is fine
+	dispo.do("DELETE", "/api/appointments/3", nil, 200)
+}
+
+func TestChargeAndJoin(t *testing.T) {
+	admin, tech := newServer(t)
+	bill := admin.as("bill", store.RoleBilling)
+	admin.id("POST", "/api/customers", object{"name": "Muster GmbH", "number": "K-1"})
+	remote := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
+	work := func(title string, customer int, times ...string) string {
+		id := tech.id("POST", "/api/tickets", object{"title": title, "customer_id": customer})
+		list := []object{}
+		for i := 0; i < len(times); i += 2 {
+			list = append(list, object{"day": "2026-12-01", "start": times[i], "end": times[i+1], "note": title})
+		}
+		path := "/api/tickets/" + strings.TrimPrefix(store.Number(id), "T-100")
+		tech.do("POST", path+"/positions", object{"service_id": remote, "billable": false, "times": list}, 200)
+		return path
+	}
+	finish := func(path, title string, customer int) {
+		tech.do("PUT", path, object{"title": title, "customer_id": customer, "status": "done", "priority": "normal"}, 200)
+	}
+	a := work("Eins", 1, "09:00", "09:07", "10:00", "10:10")
+	if tech.do("GET", a, nil, 200)["positions"].([]any)[0].(map[string]any)["billable"] != true {
+		t.Error("a technician does not decide what is charged")
+	}
+	bill.do("POST", a+"/charge", object{"charge": "yes"}, 409) // not done
+	finish(a, "Eins", 1)
+	bill.do("POST", a+"/charge", object{"charge": "no"}, 422) // needs a reason
+	bill.do("POST", a+"/charge", object{"charge": "back", "note": "Was genau?"}, 200)
+	if d := tech.do("GET", a, nil, 200); d["status"] != "open" {
+		t.Error("back to the technician")
+	}
+	finish(a, "Eins", 1)
+	bill.do("POST", a+"/charge", object{"charge": "yes", "off_times": []int{2}}, 200)
+	if d := tech.do("GET", a, nil, 200); d["bill"].(map[string]any)["billed"] != 15.0 || d["bill"].(map[string]any)["worked"] != 17.0 {
+		t.Errorf("one of two times: %v", d["bill"])
+	}
+	// a change after the decision needs a new one
+	tech.do("POST", a+"/materials", object{"name": "Kabel", "unit": "m", "quantity": 1500}, 200)
+	bill.do("POST", "/api/handovers", object{"ids": []int{1}}, 409)
+	bill.do("POST", a+"/charge", object{"charge": "yes", "off_times": []int{2}}, 200)
+
+	b := work("Zwei", 1, "11:00", "11:07")
+	finish(b, "Zwei", 1)
+	bill.do("POST", b+"/charge", object{"charge": "yes"}, 200)
+	c := work("Kulanz", 1, "12:00", "13:00")
+	finish(c, "Kulanz", 1)
+	bill.do("POST", c+"/charge", object{"charge": "no", "note": "Kulanz"}, 200)
+	bill.do("POST", "/api/handovers", object{"ids": []int{1, 3}}, 409)
+	e := work("Ohne Kunde", 0, "12:00", "13:00")
+	finish(e, "Ohne Kunde", 0)
+	bill.do("POST", e+"/charge", object{"charge": "yes"}, 200)
+	bill.do("POST", "/api/handovers", object{"ids": []int{4}}, 409)
+
+	res, err := bill.http.Post(bill.url+"/api/handovers/preview", "application/json", strings.NewReader(`{}`))
+	if err != nil || res.StatusCode != 403 {
+		t.Error("the header is needed here too")
+	}
+	// twice 7 minutes in 15: 30 rounded one by one, 15 rounded once
+	ctx := context.Background()
+	for mode, want := range map[string]int{"ticket": 30, "total": 15} {
+		h, err := bill.st.PreviewHandover(ctx, []int64{1, 2, 2}, mode)
+		if err != nil || len(h) != 1 || h[0].Billed != want || len(h[0].Tickets) != 2 || len(h[0].Lines) != 2 {
+			t.Errorf("%s: %+v, %v", mode, h, err)
+		}
+	}
+	bill.do("POST", "/api/handovers", object{"ids": []int{1, 2}, "mode": "total"}, 200)
+	csv, err := bill.http.Get(bill.url + "/api/handovers/1/csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(csv.Body)
+	if !strings.Contains(string(raw), "Ü-1001;") || !strings.Contains(string(raw), ";K-1;Muster GmbH;T-1001 T-1002;Zeit;;Fernwartung;T-1001: Eins | T-1002: Zwei;14;15;0,2500;Std.") || !strings.Contains(string(raw), "Material;;Kabel;;;;1,500;m") {
+		t.Errorf("csv: %s", raw)
+	}
+	tech.do("POST", b+"/materials", object{"name": "x", "unit": "m", "quantity": 1000}, 409)
+	bill.do("DELETE", "/api/handovers/1", nil, 200)
+	bill.do("POST", "/api/handovers", object{"ids": []int{1, 2}}, 200)
+	if h, _ := bill.st.Handovers(ctx, 0); len(h) != 2 || h[0].Number != "Ü-1002" || h[1].Undone == 0 {
+		t.Errorf("a number is never used twice: %+v", h)
+	}
+}
+
+func TestRoles(t *testing.T) {
+	admin, tech := newServer(t)
+	admin.do("PUT", "/api/roles/1", object{"name": "x", "rights": []string{"work"}}, 409)
+	admin.do("POST", "/api/roles", object{"name": "Techniker", "rights": []string{"work"}}, 422)
+	admin.do("POST", "/api/roles", object{"name": "Nichts", "rights": []string{"admin", "root"}}, 422) // no way to make a second administrator
+	id := admin.id("POST", "/api/roles", object{"name": "Leitung", "rights": []string{"plan", "judge", "admin"}})
+	user := object{"login": "tech", "name": "Technik", "active": true, "roles": []int64{2, id, 99}}
+	admin.do("PUT", "/api/users/2", user, 200)
+	if u := tech.do("GET", "/api/session", nil, 200)["user"].(map[string]any); len(u["rights"].([]any)) != 3 || len(u["roles"].([]any)) != 2 {
+		t.Errorf("several roles add up, at once: %v", u)
+	}
+	tech.do("GET", "/api/billing?state=judge", nil, 200)
+	tech.do("GET", "/api/settings", nil, 403)
+	admin.do("DELETE", "/api/roles/5", nil, 409) // still in use
+	user["roles"] = []int64{}
+	admin.do("PUT", "/api/users/2", user, 422)
+	user["roles"] = []int64{2}
+	admin.do("PUT", "/api/users/2", user, 200)
+	tech.do("GET", "/api/billing?state=judge", nil, 403)
+	admin.do("DELETE", "/api/roles/5", nil, 200)
+	admin.do("PUT", "/api/users/1", object{"login": "admin", "name": "Chef", "active": true, "roles": []int64{2}}, 409)
+	tech.do("GET", "/api/times?from=2026-01-01&to=2026-12-31&user=1", nil, 200)
+}
+
+func TestStopwatches(t *testing.T) {
+	admin, tech := newServer(t)
+	service := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
+	for _, title := range []string{"Eins", "Zwei"} {
+		tech.id("POST", "/api/tickets", object{"title": title})
+	}
+	ctx := context.Background()
+	watches := func() []store.Watch {
+		t.Helper()
+		w, err := admin.st.Watches(ctx, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	tech.do("POST", "/api/tickets/1/watch", object{}, 200)
+	tech.do("POST", "/api/tickets/2/watch", object{}, 200)
+	tech.do("POST", "/api/tickets/1/watch", object{}, 200) // runs already: nothing happens
+	if w := watches(); len(w) != 2 || !w[0].Running || !w[1].Running || len(w[0].Spans) != 1 {
+		t.Fatalf("one per ticket, at the same time: %+v", w)
+	}
+	tech.do("POST", "/api/watches/1/pause", nil, 200)
+	tech.do("POST", "/api/watches/1/pause", nil, 200)
+	if w := watches(); w[0].Running || !w[1].Running {
+		t.Errorf("only this one pauses: %+v", w)
+	}
+	tech.do("POST", "/api/tickets/1/watch", object{}, 200)
+	if w := watches(); !w[0].Running || len(w[0].Spans) != 2 || w[0].Spans[0].End == 0 {
+		t.Errorf("going on adds to it: %+v", w[0])
+	}
+	// a stopwatch belongs to its owner
+	admin.do("DELETE", "/api/watches/1", nil, 404)
+	admin.do("POST", "/api/watches/1/pause", nil, 200)
+	if !watches()[0].Running {
+		t.Error("somebody else paused it")
+	}
+
+	time := object{"day": "2026-12-01", "start": "09:00", "end": "11:30", "pause": 45, "note": "Test"}
+	tech.do("POST", "/api/watches/1/save", object{"times": []object{time}}, 422) // no service
+	time["pause"] = 150
+	tech.do("POST", "/api/watches/1/save", object{"service_id": service, "times": []object{time}}, 422)
+	time["pause"] = 45
+	if len(watches()) != 2 {
+		t.Error("it goes on until its time is saved")
+	}
+	tech.do("POST", "/api/watches/1/save", object{"service_id": service, "times": []object{time}}, 200)
+	d := tech.do("GET", "/api/tickets/1", nil, 200)
+	x := d["positions"].([]any)[0].(map[string]any)["times"].([]any)[0].(map[string]any)
+	if x["minutes"] != 105.0 || x["pause"] != 45.0 || d["bill"].(map[string]any)["billed"] != 105.0 || d["status"] != "open" {
+		t.Errorf("one time without the pause: %v", x)
+	}
+	tech.do("DELETE", "/api/watches/2", nil, 200)
+	if d := tech.do("GET", "/api/tickets/2", nil, 200); len(watches()) != 0 || len(d["positions"].([]any)) != 0 {
+		t.Error("thrown away means nothing is recorded")
+	}
+}

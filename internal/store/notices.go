@@ -104,6 +104,7 @@ type Alert struct {
 	Title    string
 	Text     string
 	Priority string
+	Accepted bool // nobody has to check it first
 }
 
 // AddAlert makes a ticket of a new problem, notes changes of a known one and its end. The ticket
@@ -134,7 +135,7 @@ func (s *Store) AddAlert(ctx context.Context, c *Customer, a Alert) (id int64, e
 			}
 		}
 		if !known {
-			if id, err = s.insertTicket(ctx, tx, Ticket{CustomerID: c.ID, Title: a.Title, Description: a.Text, Status: StatusNew, Priority: a.Priority, Contact: c.Contact, Phone: c.Phone, Source: "alert"}); err != nil {
+			if id, err = s.insertTicket(ctx, tx, Ticket{CustomerID: c.ID, Title: a.Title, Description: a.Text, Status: StatusNew, Priority: a.Priority, Contact: c.Contact, Phone: c.Phone, Source: "alert", Accepted: a.Accepted}); err != nil {
 				return err
 			}
 			if err := s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: "Störung gemeldet"}); err != nil {
@@ -151,53 +152,10 @@ func (s *Store) AddAlert(ctx context.Context, c *Customer, a Alert) (id int64, e
 	return id, err
 }
 
-// --- stopwatch ---
-
-// Timer is a running stopwatch; everybody has at most one.
-type Timer struct {
-	TicketID   int64  `json:"ticket_id"`
-	Number     string `json:"number"`
-	Title      string `json:"title"`
-	PositionID int64  `json:"position_id"`
-	Started    int64  `json:"started"`
-}
-
-// Timer returns the running stopwatch of a user, ErrNotFound if there is none.
-func (s *Store) Timer(ctx context.Context, user int64) (*Timer, error) {
-	return one(ctx, s.db, func(row func(...any) error, t *Timer) error {
-		err := row(&t.TicketID, &t.Title, &t.PositionID, &t.Started)
-		t.Number = Number(t.TicketID)
-		return err
-	}, "SELECT m.ticket_id, t.title, COALESCE(m.position_id,0), m.started FROM timers m JOIN tickets t ON t.id = m.ticket_id WHERE m.user_id = ?", user)
-}
-
-// StartTimer starts the stopwatch; ErrInUse if one is running.
-func (s *Store) StartTimer(ctx context.Context, user, ticket, position int64) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		if err := unlocked(ctx, tx, ticket); err != nil {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, "INSERT INTO timers (user_id, ticket_id, position_id, started) VALUES (?,?,?,?) ON CONFLICT DO NOTHING", user, ticket, null(position), s.now().Unix())
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrInUse
-		}
-		return nil
-	})
-}
-
-// StopTimer ends the stopwatch. Its time is recorded by the caller, or not at all.
-func (s *Store) StopTimer(ctx context.Context, user int64) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM timers WHERE user_id = ?", user)
-	return err
-}
-
 // Pulse changes whenever something changed that a page shows.
 func (s *Store) Pulse(ctx context.Context) (rev string, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT (SELECT COALESCE(MAX(id),0) FROM events) || '-' || (SELECT COALESCE(MAX(updated),0) || '-' || COUNT(*) FROM tickets)
-		|| '-' || (SELECT COALESCE(MAX(created),0) || '-' || COUNT(*) FROM suggestions) || '-' || (SELECT COUNT(*) || '-' || COALESCE(SUM(state = 'pending'),0) || '-' || COALESCE(SUM(attempts),0) FROM mails)`).Scan(&rev)
+		|| '-' || (SELECT COALESCE(MAX(created),0) || '-' || COUNT(*) FROM suggestions) || '-' || (SELECT COUNT(*) || '-' || COALESCE(MAX(id),0) FROM appointments) || '-' || (SELECT COUNT(*) || '-' || COALESCE(SUM(state = 'pending'),0) || '-' || COALESCE(SUM(attempts),0) FROM mails)`).Scan(&rev)
 	return rev, err
 }
 

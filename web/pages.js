@@ -1,7 +1,7 @@
 // Times, mailbox, billing, customers, services and material.
 import * as c from './core.js';
-import { recordTime, reload, go, billTable } from './tickets.js';
-const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops, hours, day, when } = c;
+import { recordTime, reload, go } from './tickets.js';
+const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, day, when } = c;
 
 const head = (title, text, actions = '') => html`<div class="pk-pagehead"><div><h1>${title}</h1><p>${text}</p></div><div class="pk-actions">${actions}</div></div>`;
 const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
@@ -26,11 +26,12 @@ function period(name) {
 export async function times(page, { query }) {
   const [users, customers] = await Promise.all([api('GET', '/users'), api('GET', '/customers')]);
   const [from, to] = period('week');
+  const all = can('plan', 'judge', 'handover');
   const f = { from: query.get('from') || from, to: query.get('to') || to, user: query.get('user') ?? '', customer: query.get('customer') || '' };
-  page.innerHTML = html`${head('Zeiten', 'Alle Arbeitszeiten, über alle Tickets', html`<a class="pk-btn pk-btn--plain" data-csv href="" download>${icon('download')} Als CSV</a><button type="button" class="pk-btn" data-act="add">${icon('plus')} Zeit eintragen</button>`)}
+  page.innerHTML = html`${head('Zeiten', all ? 'Alle Arbeitszeiten, über alle Tickets' : 'Deine Arbeitszeiten, über alle Tickets', html`<a class="pk-btn pk-btn--plain" data-csv href="" download>${icon('download')} Als CSV</a>${can('work', 'plan', 'judge') ? html`<button type="button" class="pk-btn" data-act="add">${icon('plus')} Zeit eintragen</button>` : ''}`)}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pk-segments" role="group" aria-label="Zeitraum">${[['today', 'Heute'], ['week', 'Woche'], ['month', 'Monat'], ['last', 'Letzter Monat']].map(([v, l]) => html`<button type="button" value="${v}" aria-pressed="${period(v).join() === [f.from, f.to].join()}">${l}</button>`)}</div>
       <form class="pk-filters"><div style="width: 150px"><input class="pk-input" type="date" name="from" value="${f.from}" aria-label="Von"></div><div style="width: 150px"><input class="pk-input" type="date" name="to" value="${f.to}" aria-label="Bis"></div>
-      <select class="pk-input" name="user" aria-label="Techniker">${c.options([['', 'Alle Techniker'], ...users.map((u) => [u.id, u.name])], f.user)}</select><select class="pk-input" name="customer" aria-label="Kunde">${c.options([['', 'Alle Kunden'], ...customers.map((x) => [x.id, x.name])], f.customer)}</select></form></div><div data-list></div></section>`;
+      ${all ? html`<select class="pk-input" name="user" aria-label="Techniker">${c.options([['', 'Alle Techniker'], ...users.map((u) => [u.id, u.name])], f.user)}</select>` : ''}<select class="pk-input" name="customer" aria-label="Kunde">${c.options([['', 'Alle Kunden'], ...customers.map((x) => [x.id, x.name])], f.customer)}</select></form></div><div data-list></div></section>`;
   const form = page.querySelector('form');
   let found = [], run = 0;
   const draw = async () => {
@@ -42,9 +43,9 @@ export async function times(page, { query }) {
     if (page.isConnected) history.replaceState(null, '', '/times?' + params);
     const days = [...new Set(found.map((x) => x.day))], sum = (l) => l.reduce((n, x) => n + x.minutes, 0);
     page.querySelector('[data-list]').innerHTML = found.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Zeit</th><th>Ticket</th><th>Leistung</th><th>Techniker</th><th class="pk-table__num">Dauer</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-      ${days.map((d) => { const l = found.filter((x) => x.day === d); return html`<tr><td colspan="4"><b>${c.weekday(d)}, ${day(d)}</b></td><td class="pk-table__num" data-label="Summe"><b>${hours(sum(l))}</b></td><td></td></tr>${l.map((x) => html`<tr><td class="tk-num">${x.start}–${c.endOf(x.start, x.minutes)}</td>
+      ${days.map((d) => { const l = found.filter((x) => x.day === d); return html`<tr><td colspan="4"><b>${c.weekday(d)}, ${day(d)}</b></td><td class="pk-table__num" data-label="Summe"><b>${hours(sum(l))}</b></td><td></td></tr>${l.map((x) => html`<tr><td class="tk-num">${x.start}–${c.until(x)}${x.pause ? html`<small>${x.pause} Min. Pause</small>` : ''}</td>
         <td data-label="Ticket"><span><a href="/tickets/${x.ticket_id}">${x.ticket}</a><small>${x.number}${x.customer ? ` · ${x.customer}` : ''}</small></span></td><td data-label="Leistung"><span>${x.service}<small>${x.note}</small></span></td><td data-label="Techniker">${x.user}</td>
-        <td class="pk-table__num" data-label="Dauer">${hours(x.minutes)}${x.charged ? '' : html`<small>nicht berechnet</small>`}</td><td class="pk-table__act">${x.locked || !(isAdmin() || x.user_id === state.user.id) ? '' : html`${act('edit', x.id, 'Zeit bearbeiten', 'pencil')}${act('delete', x.id, 'Zeit löschen', 'trash', true)}`}</td></tr>`)}`; })}</tbody></table></div>
+        <td class="pk-table__num" data-label="Dauer">${hours(x.minutes)}${x.charged ? '' : html`<small>nicht berechnet</small>`}</td><td class="pk-table__act">${x.locked || !(can('judge') || x.user_id === state.user.id) ? '' : html`${act('edit', x.id, 'Zeit bearbeiten', 'pencil')}${act('delete', x.id, 'Zeit löschen', 'trash', true)}`}</td></tr>`)}`; })}</tbody></table></div>
       <div class="pk-panel__foot"><span>${found.length === 1 ? 'Eine Zeit' : `${found.length} Zeiten`}</span><b>${hours(sum(found))}</b></div>` : c.empty('clock', 'Keine Zeiten in diesem Zeitraum', 'Wähle einen anderen Zeitraum oder trage eine Zeit ein.');
   };
   form.addEventListener('submit', (e) => e.preventDefault());
@@ -83,50 +84,6 @@ export async function inbox(page) {
     fetch: async () => { await api('POST', '/mails/fetch'); toast('Abgerufen.'); return true; },
     open: async (id) => { const m = await api('GET', `/mails/${id}`); await dialog({ title: m.subject || 'Ohne Betreff', wide: true, body: html`<p class="pk-muted pk-form__wide">${m.from_name} ${m.from_email}, ${when(m.received)}</p><p class="tk-text pk-form__wide">${m.text}</p>` }); },
     ticket: async (id) => { const r = await api('POST', `/mails/${id}/ticket`); toast('Ticket angelegt.'); go(`/tickets/${r.id}`); },
-  });
-}
-
-// --- billing ---
-
-export async function billing(page, { query }) {
-  const billed = query.get('state') === 'billed', customer = query.get('customer') || '';
-  const params = new URLSearchParams({ ...(billed ? { state: 'billed' } : {}), ...(customer ? { customer } : {}) });
-  const [list, customers] = await Promise.all([api('GET', '/billing?' + params), api('GET', '/customers')]);
-  const total = (l) => l.reduce((n, t) => n + t.bill.billed, 0);
-  page.innerHTML = html`${head('Übergabe', billed ? 'Diese Tickets stehen schon im Abrechnungssystem' : 'Erledigte Tickets, die noch ins Abrechnungssystem müssen', html`<a class="pk-btn pk-btn--plain" href="/api/billing.csv?${params}" download>${icon('download')} Als CSV</a>${billed || !list.length ? '' : html`<button type="button" class="pk-btn" data-act="bill">${icon('check')} Als übergeben markieren</button>`}`)}
-    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pk-segments" role="group" aria-label="Stand"><button type="button" value="" aria-pressed="${!billed}">Offen</button><button type="button" value="billed" aria-pressed="${billed}">Übergeben</button></div>
-      <form class="pk-filters"><select class="pk-input" name="customer" aria-label="Kunde">${c.options([['', 'Alle Kunden'], ...customers.map((x) => [x.id, x.name])], customer)}</select></form></div>
-      ${list.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${billed ? '' : html`<th><label class="pk-check"><input type="checkbox" data-all checked><span class="pk-sr">Alle auswählen</span></label></th>`}<th>Ticket</th><th>Kunde</th><th>${billed ? 'Übergeben' : 'Erledigt'}</th><th>Bericht</th><th class="pk-table__num">Gearbeitet</th><th class="pk-table__num">Berechnet</th></tr></thead><tbody>
-        ${list.map((t) => html`<tr>${billed ? '' : html`<td><label class="pk-check"><input type="checkbox" data-pick="${t.id}" checked><span class="pk-sr">${t.number} auswählen</span></label></td>`}<td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}</small></td><td data-label="Kunde">${t.customer || html`<span class="pk-badge pk-badge--yellow">Nicht zugeordnet</span>`}</td>
-          <td data-label="${billed ? 'Übergeben' : 'Erledigt'}">${when(billed ? t.billed : t.done).split(',')[0]}</td><td data-label="Bericht">${t.signed ? html`<span class="pk-badge pk-badge--green">Unterschrieben</span>` : html`<span class="pk-muted">–</span>`}</td><td data-label="Gearbeitet" class="pk-table__num">${hours(t.bill.worked)}</td><td data-label="Berechnet" class="pk-table__num"><button type="button" class="pk-link" data-act="lines" data-id="${t.id}" aria-label="Posten von ${t.number}">${hours(t.bill.billed)}</button></td></tr>`)}</tbody></table></div><div class="pk-panel__foot"><span data-picked></span><b data-total></b></div>`
-    : c.empty('upload', billed ? 'Noch nichts übergeben' : 'Nichts zu übergeben', billed ? 'Übergebene Tickets stehen hier.' : 'Sobald ein Ticket erledigt ist, steht es hier.')}</section>`;
-  const picked = () => billed ? list : list.filter((t) => page.querySelector(`[data-pick="${t.id}"]`).checked);
-  const sum = () => {
-    if (!list.length) return;
-    const l = picked(), all = page.querySelector('[data-all]');
-    page.querySelector('[data-picked]').textContent = l.length === 1 ? 'Ein Ticket' : `${l.length} Tickets`;
-    page.querySelector('[data-total]').textContent = `${hours(total(l))} berechnet`;
-    if (all) { all.checked = l.length === list.length; all.indeterminate = l.length > 0 && l.length < list.length; }
-    const b = page.querySelector('[data-act=bill]');
-    if (b) b.disabled = !l.length;
-  };
-  sum();
-  const show = (s, cu) => go('/billing?' + new URLSearchParams({ ...(s ? { state: s } : {}), ...(cu ? { customer: cu } : {}) }), true);
-  page.addEventListener('change', (e) => {
-    if (e.target.name === 'customer') { show(billed ? 'billed' : '', e.target.value); return; }
-    if ('all' in e.target.dataset) page.querySelectorAll('[data-pick]').forEach((x) => { x.checked = e.target.checked; });
-    sum();
-  });
-  page.querySelector('.pk-segments').addEventListener('click', (e) => { if (e.target.matches('button')) show(e.target.value, customer); });
-  onAct(page, {
-    lines: async (id) => { const t = list.find((x) => String(x.id) === id); await dialog({ title: `${t.number} ${t.title}`, body: html`<div class="pk-form__wide">${billTable(t.bill)}</div>` }); },
-    bill: async () => {
-      const l = picked();
-      if (!l.length || !await window.pk95ui.confirm({ title: l.length === 1 ? 'Ein Ticket als übergeben markieren?' : `${l.length} Tickets als übergeben markieren?`, text: `${hours(total(l))} berechnet. Die Tickets lassen sich danach nicht mehr ändern. Ihre CSV-Datei findest du dann unter „Übergeben“.`, button: 'Markieren', tone: 'blue' })) return false;
-      await api('POST', '/billing', { ids: l.map((t) => t.id) });
-      toast('Als übergeben markiert.');
-      return true;
-    },
   });
 }
 
@@ -194,11 +151,11 @@ const searchBox = (text) => html`<label class="pk-search">${icon('search')}<span
 
 export async function customers(page) {
   const list = await api('GET', '/customers');
-  page.innerHTML = html`${head('Kunden', list.length === 1 ? 'Ein Kunde' : `${list.length} Kunden`, html`<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neuer Kunde</button>`)}
+  page.innerHTML = html`${head('Kunden', list.length === 1 ? 'Ein Kunde' : `${list.length} Kunden`, can('catalog') ? html`<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neuer Kunde</button>` : '')}
     <section class="pk-panel pk-panel--flush">${list.length ? html`<div class="pk-panel__head">${searchBox('Name, Nummer, Ort')}</div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Kunde</th><th>Kontakt</th><th>Ort</th><th>Takt</th><th>Offen</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-      ${list.map((x) => html`<tr class="${x.archived ? 'pk-table__off' : ''}"><td><button type="button" class="pk-link" data-act="edit" data-id="${x.id}">${x.name}</button><small>${x.number}${x.archived ? ' archiviert' : ''}</small></td><td data-label="Kontakt"><span>${x.contact}<small>${x.phone}</small></span></td><td data-label="Ort">${x.city}</td>
+      ${list.map((x) => html`<tr class="${x.archived ? 'pk-table__off' : ''}"><td>${can('catalog') ? html`<button type="button" class="pk-link" data-act="edit" data-id="${x.id}">${x.name}</button>` : html`<b>${x.name}</b>`}<small>${x.number}${x.archived ? ' archiviert' : ''}</small></td><td data-label="Kontakt"><span>${x.contact}<small>${x.phone}</small></span></td><td data-label="Ort">${x.city}</td>
         <td data-label="Takt"><span>${x.interval ? c.nameIn(c.intervals, x.interval) : html`<span class="pk-muted">Wie allgemein</span>`}<small>${x.grouping ? c.nameIn(c.groupings, x.grouping) : ''}</small></span></td><td data-label="Offen">${x.open ? html`<a class="pk-link" href="/tickets?customer=${x.id}">${x.open === 1 ? 'Ein Ticket' : `${x.open} Tickets`}</a>` : html`<span class="pk-muted">–</span>`}</td>
-        <td class="pk-table__act">${act('edit', x.id, `${x.name} bearbeiten`, 'pencil')}</td></tr>`)}</tbody></table></div>` : c.empty('user', 'Noch keine Kunden', 'Lege den ersten Kunden an.')}</section>`;
+        <td class="pk-table__act">${can('catalog') ? act('edit', x.id, `${x.name} bearbeiten`, 'pencil') : ''}</td></tr>`)}</tbody></table></div>` : c.empty('user', 'Noch keine Kunden', 'Lege den ersten Kunden an.')}</section>`;
   searchable(page);
   onAct(page, { edit: (id) => editCustomer(list.find((x) => String(x.id) === id)) });
 }
@@ -218,10 +175,10 @@ async function editService(x) {
 
 export async function services(page) {
   const list = await api('GET', '/services');
-  page.innerHTML = html`${head('Leistungen', 'Was ihr macht, nach Zeit oder als Pauschale', isAdmin() ? html`<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neue Leistung</button>` : '')}
+  page.innerHTML = html`${head('Leistungen', 'Was ihr macht, nach Zeit oder als Pauschale', can('catalog') ? html`<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neue Leistung</button>` : '')}
     <section class="pk-panel pk-panel--flush">${list.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Leistung</th><th>Art</th><th>Takt</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
       ${list.map((x) => html`<tr class="${x.archived ? 'pk-table__off' : ''}"><td><b>${x.name}</b>${x.archived ? html`<small>archiviert</small>` : ''}</td><td data-label="Art">${x.unit === 'hour' ? 'Nach Zeit' : 'Pauschale'}</td><td data-label="Takt">${x.unit === 'flat' ? '–' : x.interval ? c.nameIn(c.intervals, x.interval) : html`<span class="pk-muted">Wie allgemein</span>`}</td>
-        <td class="pk-table__act">${isAdmin() ? act('edit', x.id, `${x.name} bearbeiten`, 'pencil') : ''}</td></tr>`)}</tbody></table></div>` : c.empty('briefcase', 'Noch keine Leistungen', 'Zum Beispiel Fernwartung, Techniker vor Ort und Anfahrt. Ohne Leistung lässt sich keine Zeit eintragen.')}</section>`;
+        <td class="pk-table__act">${can('catalog') ? act('edit', x.id, `${x.name} bearbeiten`, 'pencil') : ''}</td></tr>`)}</tbody></table></div>` : c.empty('briefcase', 'Noch keine Leistungen', 'Zum Beispiel Fernwartung, Techniker vor Ort und Anfahrt. Ohne Leistung lässt sich keine Zeit eintragen.')}</section>`;
   onAct(page, { edit: (id) => editService(list.find((x) => String(x.id) === id)) });
 }
 
@@ -247,7 +204,7 @@ const importArticles = () => dialog({
 });
 
 export async function materials(page) {
-  page.innerHTML = html`${head('Material', html`<span data-count></span>`, html`${isAdmin() ? html`<button type="button" class="pk-btn pk-btn--plain" data-act="import">${icon('upload')} CSV importieren</button>` : ''}<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neuer Artikel</button>`)}
+  page.innerHTML = html`${head('Material', html`<span data-count></span>`, html`${can('catalog') ? html`<button type="button" class="pk-btn pk-btn--plain" data-act="import">${icon('upload')} CSV importieren</button>` : ''}<button type="button" class="pk-btn" data-act="edit">${icon('plus')} Neuer Artikel</button>`)}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head">${searchBox('Nummer oder Bezeichnung')}<label class="pk-check"><input type="checkbox" data-archived><span>Auch archivierte</span></label></div><div data-list></div></section>`;
   let items = [], run = 0;
   const q = page.querySelector('[data-search]'), archived = page.querySelector('[data-archived]');

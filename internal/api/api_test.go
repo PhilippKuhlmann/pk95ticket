@@ -44,7 +44,7 @@ func newServer(t *testing.T) (*client, *client) {
 	}
 	t.Cleanup(func() { st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("password-1"), bcrypt.MinCost)
-	for _, u := range []store.User{{Login: "admin", Name: "Chef", Role: store.Admin}, {Login: "tech", Name: "Technik", Role: store.Technician}} {
+	for _, u := range []store.User{{Login: "admin", Name: "Chef", Roles: []int64{store.RoleAdmin}}, {Login: "tech", Name: "Technik", Roles: []int64{store.RoleTechnician}}} {
 		u.Active, u.Password = true, string(hash)
 		if _, err := st.AddUser(context.Background(), u); err != nil {
 			t.Fatal(err)
@@ -102,14 +102,14 @@ func signature() string {
 // The whole way of an order: customer, ticket, times, material, signature, bill.
 func TestOrder(t *testing.T) {
 	admin, tech := newServer(t)
-	customer := tech.id("POST", "/api/customers", object{"name": "Muster GmbH", "interval": 0, "mail_match": "muster.example; chef@example.org"})
+	customer := admin.id("POST", "/api/customers", object{"name": "Muster GmbH", "interval": 0, "mail_match": "muster.example; chef@example.org"})
 	remote := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
 	trip := admin.id("POST", "/api/services", object{"name": "Anfahrt", "unit": "flat"})
-	cable := tech.id("POST", "/api/materials", object{"number": "K1", "name": "Kabel", "unit": "m"})
+	cable := admin.id("POST", "/api/materials", object{"number": "K1", "name": "Kabel", "unit": "m"})
 	ticket := tech.id("POST", "/api/tickets", object{"title": "Drucker", "customer_id": customer})
 	path := fmt.Sprintf("/api/tickets/%d", ticket)
 	admin.do("PUT", fmt.Sprintf("/api/services/%d", trip), object{"name": "Anfahrt Stadt", "unit": "flat"}, 200)
-	tech.do("PUT", fmt.Sprintf("/api/materials/%d", cable), object{"number": "K1", "name": "Kabel", "unit": "m"}, 200)
+	admin.do("PUT", fmt.Sprintf("/api/materials/%d", cable), object{"number": "K1", "name": "Kabel", "unit": "m"}, 200)
 	if v, _ := admin.st.Service(context.Background(), trip); v.Name != "Anfahrt Stadt" || v.Unit != "flat" {
 		t.Errorf("changed service: %+v", v)
 	}
@@ -135,7 +135,7 @@ func TestOrder(t *testing.T) {
 	if got := billed(); got != 20 { // 17 together in 5
 		t.Errorf("billed after new general rules %v", got)
 	}
-	tech.do("PUT", fmt.Sprintf("/api/customers/%d", customer), object{"name": "Muster GmbH", "interval": 60}, 200)
+	admin.do("PUT", fmt.Sprintf("/api/customers/%d", customer), object{"name": "Muster GmbH", "interval": 60}, 200)
 	if got := billed(); got != 60 { // the customer's own interval wins
 		t.Errorf("billed with the customer's interval %v", got)
 	}
@@ -144,16 +144,20 @@ func TestOrder(t *testing.T) {
 	report := tech.id("POST", path+"/reports", object{"signer": "Erika", "signature": signature()})
 
 	tech.do("PUT", path, object{"title": "Drucker", "customer_id": customer, "status": "done", "priority": "normal"}, 200)
-	tech.do("POST", "/api/billing", object{"ids": []int64{ticket}}, 403)
-	admin.do("POST", "/api/billing", object{"ids": []int64{ticket}}, 200)
-	admin.do("POST", "/api/billing", object{"ids": []int64{ticket}}, 409)
+	hand := object{"ids": []int64{ticket}}
+	tech.do("POST", path+"/charge", object{"charge": "yes"}, 403)
+	tech.do("POST", "/api/handovers", hand, 403)
+	admin.do("POST", "/api/handovers", hand, 409) // nobody decided yet
+	admin.do("POST", path+"/charge", object{"charge": "yes"}, 200)
+	admin.do("POST", "/api/handovers", hand, 200)
+	admin.do("POST", "/api/handovers", hand, 409)
 
 	// from now on nothing changes: neither the ticket nor its times, nor the signed report
 	tech.do("POST", path+"/times", object{"position_id": position, "day": "2026-12-01", "start": "10:00", "end": "11:00"}, 409)
 	tech.do("PUT", path, object{"title": "Anders", "status": "open", "priority": "normal"}, 409)
 	admin.do("DELETE", path, nil, 409)
 	admin.do("PUT", "/api/settings", object{"interval": 1}, 200)
-	tech.do("PUT", fmt.Sprintf("/api/customers/%d", customer), object{"name": "Muster AG"}, 200)
+	admin.do("PUT", fmt.Sprintf("/api/customers/%d", customer), object{"name": "Muster AG"}, 200)
 	if got := billed(); got != 60 {
 		t.Errorf("a ticket that was handed over keeps its times, got %v", got)
 	}
@@ -161,7 +165,7 @@ func TestOrder(t *testing.T) {
 		t.Error("the signed report changed")
 	}
 
-	res, err := admin.http.Get(admin.url + "/api/billing.csv?state=billed")
+	res, err := admin.http.Get(admin.url + "/api/handovers/1/csv")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,13 +174,15 @@ func TestOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if single, _ := io.ReadAll(res.Body); !strings.Contains(string(single), "01.12.2026;09:00;09:07;7;0,1167;Technik;") || !strings.Contains(string(single), ";23:55;00:05;10;") {
+	if single, _ := io.ReadAll(res.Body); !strings.Contains(string(single), "01.12.2026;09:00;09:07;0;7;0,1167;Technik;") || !strings.Contains(string(single), ";23:55;00:05;0;10;") {
 		t.Errorf("single times: %s", single)
 	}
 	if !strings.Contains(string(csv), ";Zeit;;Fernwartung;Papierstau;17;60;1,0000;Std.") || !strings.Contains(string(csv), ";Material;K1;Kabel;;;;2,500;m") {
 		t.Errorf("csv: %s", csv)
 	}
-	admin.do("DELETE", fmt.Sprintf("/api/billing/%d", ticket), nil, 200)
+	tech.do("DELETE", "/api/handovers/1", nil, 403)
+	admin.do("DELETE", "/api/handovers/1", nil, 200)
+	admin.do("DELETE", "/api/handovers/1", nil, 404)
 	tech.do("PUT", path, object{"title": "Anders", "status": "open", "priority": "normal"}, 200)
 }
 
@@ -215,10 +221,10 @@ func TestServiceWithTimes(t *testing.T) {
 
 func TestAccess(t *testing.T) {
 	admin, tech := newServer(t)
-	for _, p := range []string{"/api/settings", "/api/billing", "/api/billing.csv"} {
+	for _, p := range []string{"/api/settings", "/api/billing?state=judge", "/api/handovers", "/api/handovers/1/csv", "/api/roles", "/api/mails", "/api/ai/log"} {
 		tech.do("GET", p, nil, 403)
 	}
-	tech.do("POST", "/api/users", object{"login": "x", "name": "x", "role": "admin", "password": "password-12"}, 403)
+	tech.do("POST", "/api/users", object{"login": "x", "name": "x", "roles": []int{1}, "password": "password-12"}, 403)
 	tech.do("POST", "/api/services", object{"name": "x", "unit": "hour"}, 403)
 
 	service := admin.id("POST", "/api/services", object{"name": "Arbeit", "unit": "hour"})
@@ -237,9 +243,9 @@ func TestAccess(t *testing.T) {
 	}
 
 	// locking ends the session at once, and the last administrator stays
-	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "role": "technician", "active": false}, 200)
+	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "roles": []int{2}, "active": false}, 200)
 	tech.do("GET", "/api/tickets", nil, 401)
-	admin.do("PUT", "/api/users/1", object{"login": "admin", "name": "Chef", "role": "technician", "active": true}, 409)
+	admin.do("PUT", "/api/users/1", object{"login": "admin", "name": "Chef", "roles": []int{2}, "active": true}, 409)
 }
 
 func TestSetup(t *testing.T) {

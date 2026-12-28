@@ -38,6 +38,8 @@ export function endOf(start, minutes) {
   const [h, m] = start.split(':').map(Number), end = (h * 60 + m + minutes) % 1440;
   return `${two(Math.floor(end / 60))}:${two(end % 60)}`;
 }
+/** The end of a recorded time, its pause included. */
+export const until = (x) => endOf(x.start, x.minutes + (x.pause || 0));
 export const fileSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KiB` : `${(n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MiB`;
 
 export const intervals = [[1, 'Minutengenau'], [5, '5 Minuten'], [10, '10 Minuten'], [15, '15 Minuten'], [30, '30 Minuten'], [60, 'Volle Stunde']];
@@ -58,7 +60,9 @@ export class Problem extends Error {
   constructor(text, fields = {}, status = 0) { super(text); this.fields = fields; this.status = status; }
 }
 export const state = { user: null, settings: {}, version: '', demo: false };
-export const isAdmin = () => state.user?.role === 'admin';
+/** Whether the signed-in user has one of the rights. The server checks again. */
+export const can = (...rights) => !!state.user && (state.user.rights.includes('admin') || rights.some((r) => state.user.rights.includes(r)));
+export const isAdmin = () => can('admin');
 
 export async function api(method, path, body) {
   let res;
@@ -114,6 +118,12 @@ export function decimal(text, digits, name) {
   return Math.round(Number(s) * 10 ** digits);
 }
 
+// What the server found wrong must not block the next try: it may be about another button, or true no more.
+const told = new WeakSet();
+window.addEventListener('click', (e) => {
+  const form = e.target.closest?.('button')?.form;
+  if (form) for (const el of form.elements) if (told.has(el)) { told.delete(el); el.setCustomValidity(''); el.dispatchEvent(new Event('input', { bubbles: true })); }
+}, true);
 // An error from the server goes away as soon as its field changes, before the package looks at it.
 for (const name of ['input', 'change']) window.addEventListener(name, (e) => e.target.setCustomValidity?.(''), true);
 
@@ -125,6 +135,7 @@ export function showProblem(form, error) {
     const el = form.elements[name];
     if (!el || !el.willValidate) continue;
     el.setCustomValidity(text);
+    told.add(el);
     el.checkValidity();
     shown = true;
   }
