@@ -1,0 +1,174 @@
+// Package assist is the one place through which the app uses the AI. It knows what the AI may be
+// used for, picks the model, and writes every call with its cost to the log.
+//
+// A new use: a constant in store, an entry in Tasks, its prompt and parser in ai/tasks.go, and a
+// method here that calls run.
+package assist
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"pk95ticket/internal/ai"
+	"pk95ticket/internal/store"
+)
+
+// Task describes a use of the AI for the settings and the log.
+type Task struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// Tasks are all uses that can be switched on and off.
+var Tasks = []Task{
+	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff und Text."},
+	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden und deine Stichworte, keine internen Notizen."},
+}
+
+// ErrOff: this use of the AI is switched off.
+var ErrOff = errors.New("the AI is switched off for this")
+
+// Service uses the AI.
+type Service struct {
+	Store *store.Store
+	Demo  bool // answers from here, asks nobody
+}
+
+// Job says who asks and what for.
+type Job struct {
+	Task     string
+	UserID   int64
+	TicketID int64
+	MailID   int64
+}
+
+// On reports whether a task is switched on in these settings.
+func On(set store.Settings, task string) bool { return set.AIOn && set.AITasks[task].On }
+
+// modelKey makes the spellings of a model equal: Hetzner lists some under two names.
+func modelKey(model string) string {
+	return strings.Replace(strings.ToLower(model), "z-ai/", "zai-org/", 1)
+}
+
+// Cost is what a call costs in billionths of a euro, nil if the model has no price.
+func Cost(prices map[string]store.Price, model string, u ai.Usage) *int64 {
+	for name, p := range prices {
+		if modelKey(name) == modelKey(model) {
+			sum := (int64(u.Input-u.Cached)*p.Input + int64(u.Cached)*p.Cached + int64(u.Output)*p.Output + 500) / 1000
+			return &sum
+		}
+	}
+	return nil
+}
+
+// run asks the model and logs the call, whatever comes of it. read checks the answer.
+func (s *Service) run(ctx context.Context, set store.Settings, token string, job Job, p ai.Prompt, read func(answer string) error) error {
+	model := set.AIModel
+	if m := set.AITasks[job.Task].Model; m != "" {
+		model = m
+	}
+	start := time.Now()
+	client := &ai.Client{URL: set.AIURL, Token: token, Model: model}
+	answer, usage, err := client.Chat(ctx, p)
+	if err == nil {
+		err = read(answer)
+	}
+	call := store.AICall{Task: job.Task, Model: model, UserID: job.UserID, TicketID: job.TicketID, MailID: job.MailID,
+		Input: usage.Input, Cached: usage.Cached, Output: usage.Output, Duration: time.Since(start).Milliseconds(), Cost: Cost(set.AIPrices, model, usage)}
+	var failed *ai.Error
+	switch {
+	case errors.As(err, &failed):
+		call.Error = failed.Text
+		if failed.Lost {
+			call.Cost = nil
+		} else if failed.Code != 0 { // refused: nothing was processed
+			call.Cost = new(int64)
+		}
+	case err != nil:
+		call.Error = err.Error()
+	case usage == ai.Usage{}: // an answer without its usage is not free, it is unknown
+		call.Cost = nil
+	}
+	// also if the caller has given up: the tokens are spent
+	if e := s.Store.AddAICall(context.WithoutCancel(ctx), call); e != nil {
+		slog.Error("assist: call not logged", "task", job.Task, "error", e)
+	}
+	return err
+}
+
+// start loads what a call needs, ErrOff if the task is switched off.
+func (s *Service) start(ctx context.Context, task string) (store.Settings, string, error) {
+	set, err := s.Store.Settings(ctx)
+	if err != nil {
+		return set, "", err
+	}
+	if !On(set, task) {
+		return set, "", ErrOff
+	}
+	token, err := s.Store.Secret(ctx, store.AIToken)
+	return set, token, err
+}
+
+// Ticket reads a mail from the mailbox.
+func (s *Service) Ticket(ctx context.Context, mailID int64, m ai.Mail) (*ai.Suggestion, error) {
+	set, token, err := s.start(ctx, store.AIMail)
+	if err != nil {
+		return nil, err
+	}
+	return s.ticket(ctx, set, token, Job{Task: store.AIMail, MailID: mailID}, m)
+}
+
+func (s *Service) ticket(ctx context.Context, set store.Settings, token string, job Job, m ai.Mail) (out *ai.Suggestion, err error) {
+	err = s.run(ctx, set, token, job, ai.TicketPrompt(m), func(answer string) (err error) {
+		out, err = ai.ParseTicket(answer, m)
+		return err
+	})
+	return out, err
+}
+
+// Reply drafts an answer to the customer. It is only ever a draft: a person sends it.
+func (s *Service) Reply(ctx context.Context, user, ticket int64, r ai.Reply) (text string, err error) {
+	job := Job{Task: store.AIReply, UserID: user, TicketID: ticket}
+	if s.Demo {
+		return s.demoReply(ctx, job, r)
+	}
+	set, token, err := s.start(ctx, store.AIReply)
+	if err != nil {
+		return "", err
+	}
+	err = s.run(ctx, set, token, job, ai.ReplyPrompt(r), func(answer string) (err error) {
+		text, err = ai.ParseReply(answer)
+		return err
+	})
+	return text, err
+}
+
+// Check tests settings that need not be stored yet, with a sample mail.
+func (s *Service) Check(ctx context.Context, set store.Settings, token string, user int64) (models []string, title string, err error) {
+	if models, err = (&ai.Client{URL: set.AIURL, Token: token}).Models(ctx); err != nil {
+		return nil, "", err
+	}
+	out, err := s.ticket(ctx, set, token, Job{Task: store.AICheck, UserID: user}, ai.Mail{From: "Erika Muster", Subject: "Drucker druckt nicht", Received: time.Now(),
+		Text: "Hallo,\n\nseit heute Morgen druckt der Drucker im Empfang nicht mehr, er zeigt Papierstau. Papier ist keins drin.\n\nViele Grüße\nErika Muster"})
+	if err != nil {
+		return models, "", err
+	}
+	return models, out.Title, nil
+}
+
+func (s *Service) demoReply(ctx context.Context, job Job, r ai.Reply) (string, error) {
+	text := "Guten Tag,\n\nvielen Dank für Ihre Nachricht. Wir haben Ihr Anliegen „" + r.Title + "“ aufgenommen und kümmern uns darum.\n\nDamit wir schneller helfen können: Seit wann besteht das Problem, und wer ist alles betroffen? Passt Ihnen für einen Rückruf [Termin]?"
+	if notes := strings.TrimSpace(r.Notes); notes != "" {
+		text = "Guten Tag,\n\nvielen Dank für Ihre Nachricht zu „" + r.Title + "“.\n\n" + notes + "\n\nBei Fragen melden Sie sich gern."
+	}
+	set, err := s.Store.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	u := ai.Usage{Input: 900 + len(r.Notes)/4, Output: len(text) / 4}
+	return text, s.Store.AddAICall(ctx, store.AICall{Task: job.Task, Model: set.AIModel, UserID: job.UserID, TicketID: job.TicketID, Input: u.Input, Output: u.Output, Duration: 1200, Cost: Cost(set.AIPrices, set.AIModel, u)})
+}

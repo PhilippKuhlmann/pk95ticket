@@ -41,6 +41,11 @@
 .tk-sum small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
 .tk-sum .tk-total td { border-top: 1px solid var(--pk-control); font-weight: 600; }
 
+/* Note or answer */
+.tk-write { margin-top: var(--pk-space-3); }
+.tk-write[hidden] { display: none; }
+.pk-table small.tk-bad { color: var(--pk-red-text); }
+
 /* Choosing an article */
 .tk-results { max-height: 260px; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); list-style: none; }
 .tk-results li + li { border-top: 1px solid var(--pk-line-soft); }

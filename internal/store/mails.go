@@ -136,7 +136,8 @@ func (s *Store) IgnoreMail(ctx context.Context, id int64, info string) error {
 func (s *Store) ThreadTicket(ctx context.Context, m *Mail, numbers []int64, customer int64) (int64, error) {
 	for _, ref := range m.Refs {
 		var id int64
-		err := s.db.QueryRowContext(ctx, `SELECT t.id FROM mails m JOIN tickets t ON t.id = m.ticket_id WHERE m.message_id = ? AND t.billed IS NULL`, ref).Scan(&id)
+		err := s.db.QueryRowContext(ctx, `SELECT t.id FROM (SELECT message_id, ticket_id FROM mails UNION ALL
+			SELECT message_id, ticket_id FROM sent) m JOIN tickets t ON t.id = m.ticket_id WHERE m.message_id = ? AND t.billed IS NULL`, ref).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -213,4 +214,22 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, uploads []U
 		s.dropFiles(pathsOf(files))
 	}
 	return id, err
+}
+
+// Thread are the message ids of a ticket's conversation, oldest first: an answer names them so that
+// mail programs, and later the mailbox, put it where it belongs.
+func (s *Store) Thread(ctx context.Context, ticket int64) ([]string, error) {
+	return list(ctx, s.db, func(row func(...any) error, id *string) error { return row(id) }, `SELECT message_id FROM (
+		SELECT message_id, received AS at, 1 AS theirs FROM mails WHERE ticket_id = ? AND message_id NOT LIKE 'sha256:%' UNION ALL
+		SELECT message_id, created, 0 FROM sent WHERE ticket_id = ? ORDER BY at DESC, theirs DESC LIMIT 20) ORDER BY at, theirs`, ticket, ticket)
+}
+
+// AddSent notes a mail that was sent to the customer.
+func (s *Store) AddSent(ctx context.Context, ticket int64, messageID, author, text string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO sent (message_id, ticket_id, created) VALUES (?,?,?)", messageID, ticket, s.now().Unix()); err != nil {
+			return err
+		}
+		return s.addEvent(ctx, tx, ticket, Event{Kind: "reply", Author: author, Text: text})
+	})
 }

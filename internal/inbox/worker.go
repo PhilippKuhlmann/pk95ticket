@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"pk95ticket/internal/ai"
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/store"
 )
 
@@ -24,6 +25,7 @@ var waits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 // Worker fetches and processes in the background.
 type Worker struct {
 	Store *store.Store
+	AI    *assist.Service
 	Off   bool // demo: no connections to anywhere
 
 	// One fetch and one round with the AI at a time, but neither waits for the other.
@@ -137,16 +139,8 @@ func (w *Worker) Process(ctx context.Context) error {
 	if err != nil || len(due) == 0 {
 		return err
 	}
-	var client *ai.Client
-	if set.AIOn {
-		token, err := w.Store.Secret(ctx, store.AIToken)
-		if err != nil {
-			return err
-		}
-		client = &ai.Client{URL: set.AIURL, Token: token, Model: set.AIModel}
-	}
 	for i := range due {
-		if err := w.process(ctx, set, client, &due[i], false); err != nil {
+		if err := w.process(ctx, set, &due[i], false); err != nil {
 			return err
 		}
 	}
@@ -163,7 +157,7 @@ func (w *Worker) MakeTicket(ctx context.Context, id int64) (int64, error) {
 	if m.State == store.MailTicket {
 		return m.TicketID, nil
 	}
-	if err := w.process(ctx, store.Settings{}, nil, m, true); err != nil {
+	if err := w.process(ctx, store.Settings{}, m, true); err != nil {
 		return 0, err
 	}
 	if m, err = w.Store.Mail(ctx, id); err != nil {
@@ -172,7 +166,7 @@ func (w *Worker) MakeTicket(ctx context.Context, id int64) (int64, error) {
 	return m.TicketID, nil
 }
 
-func (w *Worker) process(ctx context.Context, set store.Settings, client *ai.Client, m *store.Mail, byHand bool) error {
+func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail, byHand bool) error {
 	customer, err := w.Store.CustomerByMail(ctx, m.FromEmail)
 	if err != nil {
 		return err
@@ -203,8 +197,8 @@ func (w *Worker) process(ctx context.Context, set store.Settings, client *ai.Cli
 		t.Title = "E-Mail ohne Betreff"
 	}
 	info := "Aus E-Mail angelegt, ohne KI"
-	if client != nil {
-		s, err := client.Ticket(ctx, ai.Mail{From: m.FromName, Subject: m.Subject, Text: m.Text, Received: time.Unix(m.Received, 0)})
+	if assist.On(set, store.AIMail) {
+		s, err := w.AI.Ticket(ctx, m.ID, ai.Mail{From: m.FromName, Subject: m.Subject, Text: m.Text, Received: time.Unix(m.Received, 0)})
 		var failed *ai.Error
 		switch {
 		case errors.As(err, &failed):
@@ -216,6 +210,7 @@ func (w *Worker) process(ctx context.Context, set store.Settings, client *ai.Cli
 				return w.Store.PostponeMail(ctx, m.ID, failed.Text, max(waits[m.Attempts], failed.After))
 			}
 			info += ": " + failed.Text
+		case errors.Is(err, assist.ErrOff): // switched off a moment ago
 		case err != nil:
 			return err
 		case !s.IsRequest && set.AIFilter:

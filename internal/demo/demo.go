@@ -7,6 +7,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"pk95ticket/internal/ai"
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
@@ -35,9 +37,10 @@ func Seed(ctx context.Context, st *store.Store) error {
 	max := id(st.AddUser(ctx, store.User{Login: Login, Name: "Max Beispiel", Role: store.Admin, Active: true, Password: string(hash)}))
 	anna := id(st.AddUser(ctx, store.User{Login: "anna", Name: "Anna Techniker", Role: store.Technician, Active: true, Password: string(hash)}))
 
-	set := store.DefaultSettings()
+	set, err := st.Settings(ctx)
+	ok(err)
 	set.Company, set.CompanyAddress, set.CompanyContact = "Beispiel IT-Service", "Musterweg 1\n12345 Musterstadt", "Tel. 030 5550100\nsupport@example.com"
-	set.Grouping = "day"
+	set.Grouping, set.Signature = "day", "Mit freundlichen Grüßen\nBeispiel IT-Service\nTel. 030 5550100"
 	ok(st.SaveSettings(ctx, set))
 
 	muster := id(st.SaveCustomer(ctx, store.Customer{Name: "Muster GmbH", Number: "K-1001", Contact: "Erika Muster", Email: "erika@muster.example", Phone: "030 5550110",
@@ -128,5 +131,12 @@ func Seed(ctx context.Context, st *store.Store) error {
 		Description: "Interessent sucht jemanden, der die vorhandene Datensicherung prüft.\n- Wunschtermin: im Januar"}, nil, "Von der KI aus einer E-Mail angelegt"))
 	m = raw("Toner Discount <news@toner.example>", "Nur heute: 30 % auf alle Toner", "demo-3", "Jetzt zugreifen! Alle Toner 30 % günstiger.", 5*time.Hour)
 	ok(st.IgnoreMail(ctx, m.ID, "Von der KI als Werbung aussortiert"))
+
+	// the calls behind these mails
+	prices := set.AIPrices
+	for i, u := range []ai.Usage{{Input: 912, Output: 164}, {Input: 868, Cached: 512, Output: 131}, {Input: 840, Cached: 512, Output: 58}} {
+		ok(st.AddAICall(ctx, store.AICall{Task: store.AIMail, Model: set.AIModel, MailID: int64(i + 1), Input: u.Input, Cached: u.Cached, Output: u.Output,
+			Duration: int64(1100 + 250*i), Cost: assist.Cost(prices, set.AIModel, u)}))
+	}
 	return first
 }

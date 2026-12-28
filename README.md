@@ -16,6 +16,9 @@ SQLite, Oberfläche im PK95-Design.
 - **Abrechnung:** erledigte Tickets sammeln, als CSV herunterladen und als abgerechnet markieren. Danach stehen die
   Beträge fest. Rechnungen schreibt PK95 Ticket nicht.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
+- **Antworten** an den Kunden direkt aus dem Ticket, auf Wunsch mit einem Entwurf der KI. Verschickt wird nur, was du
+  selbst abschickst.
+- **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV.
 
 ## Ausprobieren
 
@@ -88,7 +91,24 @@ Was mit einer E-Mail passiert:
 - Werbung sortiert die KI aus (abschaltbar). Aussortiertes bleibt unter „Postfach“ sichtbar.
 - Antwortet die KI nicht, folgen drei weitere Versuche in rund 20 Minuten. Danach wird die E-Mail ohne KI zum Ticket.
 
-An die KI gehen Absendername, Betreff und Text, nie Anhänge oder die Kundenliste. Hetzner verarbeitet laut
+## Antworten verschicken
+
+Unter **Einstellungen → Postfach → Antworten verschicken** den SMTP-Server eintragen. Danach lässt sich im Ticket unter
+„Verlauf“ zwischen interner Notiz und Antwort an den Kunden wechseln. „KI-Entwurf“ macht aus Stichworten einen Text;
+ohne Stichworte bestätigt er das Anliegen und fragt nach, was fehlt. Was die KI nicht weiß, steht als Platzhalter wie
+[Termin] im Entwurf, und vor dem Senden fragt PK95 Ticket danach. Antwortet der Kunde, landet das wieder im Ticket. Eine
+Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
+
+## Die KI und ihre Kosten
+
+Alles, wofür die KI benutzt wird, steht unter **Einstellungen → KI → Funktionen**: einzeln abschaltbar und auf Wunsch mit
+eigenem Modell. Das **KI-Protokoll** (nur für Administratoren) zeigt jeden Aufruf. Die Kosten rechnet PK95 Ticket aus den
+Tokens, die Hetzner meldet, und den Preisen in den Einstellungen. Die Preise ruft es nicht selbst ab. Die Rechnung von
+Hetzner fällt etwas höher aus, weil dort jeder Posten auf volle Cent aufgerundet wird und die Mehrwertsteuer dazukommt.
+Fragen und Antworten stehen nicht im Protokoll.
+
+An die KI gehen bei einer E-Mail Absendername, Betreff und Text, bei einem Entwurf Titel, Beschreibung, der
+Schriftwechsel und deine Stichworte. Nie dorthin gehen Anhänge, interne Notizen, Preise oder die Kundenliste. Hetzner verarbeitet laut
 [eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und
 speichert Anfragen und Antworten nicht. Den Vertrag zur Auftragsverarbeitung schließt du im Hetzner-Konto ab.
 

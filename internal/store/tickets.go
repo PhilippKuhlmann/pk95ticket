@@ -139,7 +139,7 @@ func (s *Store) Ticket(ctx context.Context, id int64) (*Ticket, error) {
 // Event is an entry of a ticket's history.
 type Event struct {
 	ID      int64  `json:"id"`
-	Kind    string `json:"kind"` // note, mail or event
+	Kind    string `json:"kind"` // note, mail (from the customer), reply (to the customer) or event
 	Author  string `json:"author"`
 	Text    string `json:"text"`
 	Created int64  `json:"created"`

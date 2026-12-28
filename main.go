@@ -19,13 +19,14 @@ import (
 	_ "time/tzdata" // the container has no time zones of its own
 
 	"pk95ticket/internal/api"
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/demo"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
-var version = "0.1.0"
+var version = "0.2.0"
 
 //go:embed web
 var web embed.FS
@@ -80,12 +81,13 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	worker := &inbox.Worker{Store: st, Off: isDemo}
+	helper := &assist.Service{Store: st, Demo: isDemo}
+	worker := &inbox.Worker{Store: st, AI: helper, Off: isDemo}
 	files, err := fs.Sub(web, "web")
 	if err != nil {
 		return err
 	}
-	server, err := api.New(api.Config{Version: version, Store: st, Inbox: worker, Web: files, DataDir: dir, Demo: isDemo,
+	server, err := api.New(api.Config{Version: version, Store: st, Inbox: worker, AI: helper, Web: files, DataDir: dir, Demo: isDemo,
 		TrustedProxies: os.Getenv("PK95_TRUSTED_PROXIES")})
 	if err != nil {
 		return err

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
@@ -37,6 +38,7 @@ type Config struct {
 	Version        string
 	Store          *store.Store
 	Inbox          *inbox.Worker
+	AI             *assist.Service
 	Web            fs.FS
 	DataDir        string
 	Demo           bool

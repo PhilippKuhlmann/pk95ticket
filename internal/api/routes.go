@@ -17,6 +17,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/text/encoding/charmap"
 
-	"pk95ticket/internal/ai"
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/billing"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
@@ -46,6 +47,8 @@ func (s *Server) routes() {
 	s.handle("PUT /api/tickets/{id}", staff, s.saveTicket)
 	s.handle("DELETE /api/tickets/{id}", admins, func(r *request) (any, error) { return done(s.Store.DeleteTicket(r.Context(), r.id())) })
 	s.handle("POST /api/tickets/{id}/notes", staff, s.addNote)
+	s.handle("POST /api/tickets/{id}/reply", staff, s.reply)
+	s.handle("POST /api/tickets/{id}/reply-draft", staff, s.replyDraft)
 	s.handle("POST /api/tickets/{id}/positions", staff, s.addPosition)
 	s.handle("PUT /api/positions/{id}", staff, s.changePosition)
 	s.handle("DELETE /api/positions/{id}", staff, s.deletePosition)
@@ -88,7 +91,10 @@ func (s *Server) routes() {
 	s.handle("GET /api/settings", admins, s.settings)
 	s.handle("PUT /api/settings", admins, s.saveSettings)
 	s.handle("POST /api/settings/check-mail", admins, s.checkMail)
+	s.handle("POST /api/settings/check-smtp", admins, s.checkSMTP)
 	s.handle("POST /api/settings/check-ai", admins, s.checkAI)
+	s.handle("GET /api/ai/log", admins, s.aiLog)
+	s.handle("GET /api/ai/log.csv", admins, s.aiLogCSV)
 	s.handle("GET /api/users", staff, func(r *request) (any, error) { return s.Store.Users(r.Context()) })
 	s.handle("POST /api/users", admins, s.saveUser)
 	s.handle("PUT /api/users/{id}", admins, s.saveUser)
@@ -170,7 +176,8 @@ func (s *Server) session(r *request) (any, error) {
 	}
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
-	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "vat": set.VAT, "mail_on": set.MailOn, "ai_on": set.AIOn}
+	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "vat": set.VAT, "mail_on": set.MailOn,
+		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "signature": set.Signature}
 	return out, err
 }
 
@@ -1122,13 +1129,18 @@ func (s *Server) settings(r *request) (any, error) {
 		return nil, err
 	}
 	token, err := s.Store.Secret(r.Context(), store.AIToken)
-	return object{"settings": set, "mail_password_set": password != "", "ai_token_set": token != ""}, err
+	if err != nil {
+		return nil, err
+	}
+	smtp, err := s.Store.Secret(r.Context(), store.SMTPPassword)
+	return object{"settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
 }
 
 // settingsInput are the settings with new secrets; an empty secret keeps the stored one.
 type settingsInput struct {
 	store.Settings
 	MailPassword string `json:"mail_password"`
+	SMTPPassword string `json:"smtp_password"`
 	AIToken      string `json:"ai_token"`
 }
 
@@ -1145,10 +1157,24 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 		return nil, err
 	}
 	in := settingsInput{Settings: old}
+	in.AIPrices = nil // a list replaces the old one, otherwise nothing could be removed from it
 	if in, err = decodeInto(r, in); err != nil {
 		return nil, err
 	}
+	if in.AIPrices == nil {
+		in.AIPrices = old.AIPrices
+	}
 	c := checks{}
+	for name, p := range in.AIPrices {
+		if name == "" || len(name) > 200 || min(p.Input, p.Cached, p.Output) < 0 || max(p.Input, p.Cached, p.Output) > 1_000_000_000 {
+			return nil, bad(http.StatusUnprocessableEntity, "Bitte prüfe die Preise. Jede Zeile braucht ein Modell und Preise ab 0.")
+		}
+	}
+	for id, t := range in.AITasks {
+		if !slices.ContainsFunc(assist.Tasks, func(k assist.Task) bool { return k.ID == id }) || len(t.Model) > 200 {
+			delete(in.AITasks, id)
+		}
+	}
 	in.Company, in.CompanyAddress = c.limit("company", in.Company, 200), c.limit("company_address", in.CompanyAddress, 500)
 	in.CompanyContact = c.limit("company_contact", in.CompanyContact, 500)
 	c.add(billing.ValidInterval(in.Interval), "interval", "Diesen Takt gibt es nicht.")
@@ -1160,12 +1186,22 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	c.add(in.MailPort > 0 && in.MailPort < 65536, "mail_port", "Bitte einen Port von 1 bis 65535 eingeben.")
 	c.add(in.MailMinutes >= 1 && in.MailMinutes <= 1440, "mail_minutes", "Bitte 1 bis 1440 Minuten eingeben.")
 	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
+	in.SMTPHost, in.SMTPUser = c.limit("smtp_host", in.SMTPHost, 200), c.limit("smtp_user", in.SMTPUser, 200)
+	in.SMTPFrom, in.Signature = c.email("smtp_from", in.SMTPFrom), c.limit("signature", in.Signature, 2000)
+	c.add(!strings.ContainsAny(in.SMTPHost, "/: ") || net.ParseIP(in.SMTPHost) != nil, "smtp_host", "Nur der Name des Servers, zum Beispiel mail.example.com")
+	c.add(in.SMTPPort > 0 && in.SMTPPort < 65536, "smtp_port", "Bitte einen Port von 1 bis 65535 eingeben.")
+	c.add(in.SMTPSecurity == "tls" || in.SMTPSecurity == "starttls" || (in.SMTPSecurity == "none" && local(in.SMTPHost)), "smtp_security", "Bitte die Verschlüsselung wählen.")
 	in.AIURL, in.AIModel = strings.TrimRight(c.limit("ai_url", in.AIURL, 300), "/"), c.limit("ai_model", in.AIModel, 200)
 	u, err := url.Parse(in.AIURL)
 	c.add(err == nil && u.Host != "" && u.User == nil && (u.Scheme == "https" || (u.Scheme == "http" && local(u.Hostname()))), "ai_url", "Bitte eine Adresse mit https:// eingeben.")
 
 	if in.MailPassword == "" && old.MailHost == in.MailHost && old.MailUser == in.MailUser && old.MailPort == in.MailPort && old.MailSecurity == in.MailSecurity {
 		if in.MailPassword, err = s.Store.Secret(r.Context(), store.MailPassword); err != nil {
+			return nil, err
+		}
+	}
+	if in.SMTPPassword == "" && old.SMTPHost == in.SMTPHost && old.SMTPUser == in.SMTPUser && old.SMTPPort == in.SMTPPort && old.SMTPSecurity == in.SMTPSecurity {
+		if in.SMTPPassword, err = s.Store.Secret(r.Context(), store.SMTPPassword); err != nil {
 			return nil, err
 		}
 	}
@@ -1179,6 +1215,12 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 		c.add(in.MailUser != "", "mail_user", "Bitte den Benutzernamen eingeben.")
 		c.add(in.MailFolder != "", "mail_folder", "Bitte den Ordner eingeben, meist INBOX.")
 		c.add(in.MailPassword != "", "mail_password", "Bitte das Passwort eingeben. Nach einer Änderung am Server ist es noch einmal nötig.")
+	}
+	if in.SMTPOn {
+		c.add(in.SMTPHost != "", "smtp_host", "Bitte den Mailserver eingeben.")
+		c.add(in.SMTPUser != "", "smtp_user", "Bitte den Benutzernamen eingeben.")
+		c.add(in.SMTPFrom != "", "smtp_from", "Bitte die Absenderadresse eingeben.")
+		c.add(in.SMTPPassword != "", "smtp_password", "Bitte das Passwort eingeben. Nach einer Änderung am Server ist es noch einmal nötig.")
 	}
 	if in.AIOn {
 		c.add(in.AIModel != "", "ai_model", "Bitte ein Modell wählen.")
@@ -1203,10 +1245,13 @@ func (s *Server) saveSettings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Demo && (in.MailOn || in.AIOn) {
+	if s.Demo && (in.MailOn || in.SMTPOn || in.AIOn) {
 		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach und keiner KI.")
 	}
 	if err := s.Store.SetSecret(r.Context(), store.MailPassword, in.MailPassword); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.SMTPPassword, in.SMTPPassword); err != nil {
 		return nil, err
 	}
 	if err := s.Store.SetSecret(r.Context(), store.AIToken, in.AIToken); err != nil {
@@ -1246,18 +1291,15 @@ func (s *Server) checkAI(r *request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 	defer cancel()
-	client := &ai.Client{URL: in.AIURL, Token: in.AIToken, Model: in.AIModel}
-	models, err := client.Models(ctx)
-	if err != nil {
+	models, sample, err := s.AI.Check(ctx, in.Settings, in.AIToken, r.user.ID)
+	if models == nil && err != nil {
 		return nil, bad(http.StatusBadGateway, err.Error())
 	}
 	out := object{"models": models}
-	sample, err := client.Ticket(ctx, ai.Mail{From: "Erika Muster", Subject: "Drucker druckt nicht", Received: time.Now(),
-		Text: "Hallo,\n\nseit heute Morgen druckt der Drucker im Empfang nicht mehr, er zeigt Papierstau. Papier ist keins drin.\n\nViele Grüße\nErika Muster"})
 	if err != nil {
 		out["error"] = err.Error()
 	} else {
-		out["sample"] = sample.Title
+		out["sample"] = sample
 	}
 	return out, nil
 }

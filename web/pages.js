@@ -73,7 +73,7 @@ export async function inbox(page) {
   const d = await api('GET', '/mails'), on = state.settings.mail_on;
   page.innerHTML = html`${head('Postfach', on ? (d.fetched ? `Zuletzt abgerufen: ${when(d.fetched)}` : 'Noch nicht abgerufen') : 'Der Abruf ist ausgeschaltet', on ? html`<button type="button" class="pk-btn pk-btn--plain" data-act="fetch">${icon('refresh')} Jetzt abrufen</button>` : '')}
     ${d.error ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Der letzte Abruf ist fehlgeschlagen</b>${d.error}</div></div>` : ''}
-    ${on && !state.settings.ai_on ? html`<div class="pk-note pk-note--yellow"><div><b>Die KI ist ausgeschaltet</b>Aus jeder E-Mail wird ein Ticket mit dem Text der E-Mail.</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/ai">Einrichten</a>` : ''}</div>` : ''}
+    ${on && !state.settings.ai_mail ? html`<div class="pk-note pk-note--yellow"><div><b>Die KI liest hier nicht mit</b>Aus jeder E-Mail wird ein Ticket mit dem Text der E-Mail.</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/ai">Einrichten</a>` : ''}</div>` : ''}
     <section class="pk-panel pk-panel--flush">${d.items.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>E-Mail</th><th>Absender</th><th>Empfangen</th><th>Ergebnis</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
       ${d.items.map((m) => html`<tr><td><button type="button" class="pk-link" data-act="open" data-id="${m.id}">${m.subject || 'Ohne Betreff'}</button><small>${m.info}</small></td><td data-label="Absender"><span>${m.from_name || m.from_email}<small>${m.from_name ? m.from_email : ''}</small></span></td><td data-label="Empfangen" class="tk-num">${when(m.received)}</td>
         <td data-label="Ergebnis">${mailBadge(m)}</td><td class="pk-table__act">${m.ticket_id ? html`<a class="pk-link" href="/tickets/${m.ticket_id}">${m.number}</a>` : html`<button type="button" class="pk-link" data-act="ticket" data-id="${m.id}">Ticket anlegen</button>`}</td></tr>`)}</tbody></table></div>`
@@ -128,6 +128,32 @@ export async function billing(page, { query }) {
       return true;
     },
   });
+}
+
+// --- log of the AI ---
+
+export async function aiLog(page, { query }) {
+  const [from, to] = period('month'), f = { from: query.get('from') || from, to: query.get('to') || to, task: query.get('task') || '' };
+  const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)), d = await api('GET', '/ai/log?' + params);
+  const total = (key) => d.sums.reduce((n, x) => n + x[key], 0), name = (id) => d.tasks.find((t) => t.id === id)?.name || id, count = (n) => n.toLocaleString('de-DE');
+  const calls = total('calls'), unknown = total('unknown'), failed = total('failed');
+  const stat = (symbol, value, label, small, tone = '') => html`<div class="pk-stat ${tone}">${icon(symbol)}<b>${value}</b><span>${label}<small>${small}</small></span></div>`;
+  page.innerHTML = html`${head('KI-Protokoll', 'Wofür die KI benutzt wurde und was es gekostet hat', html`<a class="pk-btn pk-btn--plain" href="/settings/ai">${icon('cog')} Einstellungen</a><a class="pk-btn pk-btn--plain" href="/api/ai/log.csv?${params}" download>${icon('download')} Als CSV</a>`)}
+    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pk-segments" role="group" aria-label="Zeitraum">${[['today', 'Heute'], ['week', 'Woche'], ['month', 'Monat'], ['last', 'Letzter Monat']].map(([v, l]) => html`<button type="button" value="${v}" aria-pressed="${period(v).join() === [f.from, f.to].join()}">${l}</button>`)}</div>
+      <form class="pk-filters"><div style="width: 150px"><input class="pk-input" type="date" name="from" value="${f.from}" aria-label="Von"></div><div style="width: 150px"><input class="pk-input" type="date" name="to" value="${f.to}" aria-label="Bis"></div><select class="pk-input" name="task" aria-label="Funktion">${c.options([['', 'Alle Funktionen'], ...d.tasks.map((t) => [t.id, t.name])], f.task)}</select></form></div></section>
+    <div class="pk-stats"><section><h2>${day(f.from)} bis ${day(f.to)}</h2><div>${stat('euro', c.cost(total('cost')), 'Kosten', 'netto')}${stat('sparkles', count(calls), calls === 1 ? 'Aufruf' : 'Aufrufe', `${count(total('input') + total('output'))} Tokens`)}${stat('warn', count(failed), 'Fehler', 'ohne Antwort', failed ? 'pk-stat--yellow' : '')}</div></section></div>
+    ${unknown ? html`<div class="pk-note pk-note--yellow"><div><b>Bei ${unknown === 1 ? 'einem Aufruf' : `${unknown} Aufrufen`} sind die Kosten unbekannt</b>Entweder fehlt der Preis des Modells in den Einstellungen, oder die Verbindung brach vor der Antwort ab. In der Summe sind sie nicht enthalten.</div></div>` : ''}
+    ${d.sums.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Wofür</h2></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Funktion</th><th class="pk-table__num">Aufrufe</th><th class="pk-table__num">Eingabe</th><th class="pk-table__num">Ausgabe</th><th class="pk-table__num">Im Schnitt</th><th class="pk-table__num">Kosten</th></tr></thead><tbody>
+      ${d.sums.map((x) => html`<tr><td><b>${name(x.task)}</b><small>${x.model}</small></td><td data-label="Aufrufe" class="pk-table__num">${count(x.calls)}</td><td data-label="Eingabe" class="pk-table__num">${count(x.input)}<small>${x.cached ? `${count(x.cached)} aus dem Cache` : ''}</small></td><td data-label="Ausgabe" class="pk-table__num">${count(x.output)}</td><td data-label="Im Schnitt" class="pk-table__num">${x.calls > x.unknown ? c.cost(x.cost / (x.calls - x.unknown)) : '–'}</td><td data-label="Kosten" class="pk-table__num"><b>${x.calls > x.unknown ? c.cost(x.cost) : 'unbekannt'}</b></td></tr>`)}</tbody></table></div></section>` : ''}
+    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Jeder Aufruf</h2></div>${d.items.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Zeit</th><th>Funktion</th><th>Für</th><th>Wer</th><th class="pk-table__num">Tokens</th><th class="pk-table__num">Dauer</th><th class="pk-table__num">Kosten</th></tr></thead><tbody>
+      ${d.items.map((x) => html`<tr><td class="tk-num">${when(x.created)}</td><td data-label="Funktion"><span>${name(x.task)}<small>${x.model}</small>${x.error ? html`<small class="tk-bad">${x.error}</small>` : ''}</span></td><td data-label="Für"><span>${x.ticket_id ? html`<a class="pk-link" href="/tickets/${x.ticket_id}">${x.number}</a>` : ''}<small>${x.subject}</small>${x.ticket_id || x.subject ? '' : '–'}</span></td><td data-label="Wer">${x.user || 'Automatisch'}</td>
+        <td data-label="Tokens" class="pk-table__num">${count(x.input)} + ${count(x.output)}</td><td data-label="Dauer" class="pk-table__num">${(x.duration / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s</td><td data-label="Kosten" class="pk-table__num">${x.cost === null ? 'unbekannt' : c.cost(x.cost)}</td></tr>`)}</tbody></table></div>
+      ${calls > d.items.length ? html`<div class="pk-panel__foot"><span>Die letzten ${d.items.length} von ${count(calls)}. Alle stehen in der CSV-Datei.</span></div>` : ''}` : c.empty('sparkles', 'Keine Aufrufe in diesem Zeitraum', 'Sobald die KI etwas liest oder schreibt, steht es hier.')}</section>
+    <p class="pk-help">Tokens sind Eingabe + Ausgabe. Die Kosten sind aus den Preisen in den Einstellungen berechnet, netto. Hetzner rundet auf der Rechnung je Monat, Modell und Token-Art auf volle Cent auf, sie fällt deshalb etwas höher aus. Was gefragt und geantwortet wurde, steht hier nicht.</p>`;
+  const form = page.querySelector('form'), show = (v) => go('/ai?' + new URLSearchParams(Object.entries(v).filter(([, x]) => x)), true);
+  form.addEventListener('submit', (e) => e.preventDefault());
+  form.addEventListener('change', () => show(c.values(form)));
+  page.querySelector('.pk-segments').addEventListener('click', (e) => { if (e.target.value) { const [a, b] = period(e.target.value); show({ from: a, to: b, task: f.task }); } });
 }
 
 // --- customers ---

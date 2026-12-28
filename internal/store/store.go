@@ -101,6 +101,19 @@ CREATE TABLE mails (
   ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL, info TEXT NOT NULL DEFAULT '',
   attempts INTEGER NOT NULL DEFAULT 0, next_try INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX mails_state ON mails(state, next_try);
+`, `
+CREATE TABLE sent (
+  id INTEGER PRIMARY KEY, message_id TEXT NOT NULL UNIQUE, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  created INTEGER NOT NULL);
+CREATE INDEX sent_ticket ON sent(ticket_id);
+CREATE TABLE ai_log (
+  id INTEGER PRIMARY KEY, created INTEGER NOT NULL, task TEXT NOT NULL, model TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id), ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+  mail_id INTEGER REFERENCES mails(id) ON DELETE SET NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL,
+  output INTEGER NOT NULL, duration INTEGER NOT NULL, error TEXT NOT NULL DEFAULT '', cost INTEGER);
+CREATE INDEX ai_log_created ON ai_log(created);
+CREATE INDEX ai_log_ticket ON ai_log(ticket_id);
+CREATE INDEX ai_log_mail ON ai_log(mail_id);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -250,23 +263,68 @@ type Settings struct {
 	MailMinutes  int    `json:"mail_minutes"`
 	MailMarkSeen bool   `json:"mail_mark_seen"`
 
-	AIOn     bool   `json:"ai_on"`
-	AIURL    string `json:"ai_url"`
-	AIModel  string `json:"ai_model"`
-	AIFilter bool   `json:"ai_filter"` // the AI may sort out advertising
+	SMTPOn       bool   `json:"smtp_on"`
+	SMTPHost     string `json:"smtp_host"`
+	SMTPPort     int    `json:"smtp_port"`
+	SMTPSecurity string `json:"smtp_security"` // as MailSecurity
+	SMTPUser     string `json:"smtp_user"`
+	SMTPFrom     string `json:"smtp_from"`
+	Signature    string `json:"signature"`
+
+	AIOn     bool              `json:"ai_on"`
+	AIURL    string            `json:"ai_url"`
+	AIModel  string            `json:"ai_model"`
+	AIFilter bool              `json:"ai_filter"` // the AI may sort out advertising
+	AITasks  map[string]AITask `json:"ai_tasks"`  // what the AI is used for
+	AIPrices map[string]Price  `json:"ai_prices"` // by model
+}
+
+// AITask is the setting of one use of the AI.
+type AITask struct {
+	On    bool   `json:"on"`
+	Model string `json:"model"` // "" = the general one
+}
+
+// Price is what a model costs per million tokens, in millionths of a euro without VAT.
+type Price struct {
+	Input  int64 `json:"input"`
+	Cached int64 `json:"cached"`
+	Output int64 `json:"output"`
+}
+
+// Uses of the AI. AICheck is the test in the settings.
+const (
+	AIMail  = "mail_ticket"
+	AIReply = "reply_draft"
+	AICheck = "check"
+)
+
+// hetznerPrices are those of https://www.hetzner.com/ai/inference-api in December 2026.
+func hetznerPrices() map[string]Price {
+	return map[string]Price{
+		"Aleph-Alpha/Bienenelfe-1": {70_000, 18_000, 280_000},
+		"zai-org/GLM-5.3-Flash":    {100_000, 25_000, 400_000},
+		"zai-org/GLM-5.3":          {630_000, 158_000, 2_520_000},
+		"Qwen/Qwen4-35B-A3B":       {55_000, 10_000, 330_000},
+	}
 }
 
 // DefaultSettings are the settings of a new installation.
 func DefaultSettings() Settings {
 	return Settings{Interval: 15, Grouping: "entry", VAT: 1900,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
-		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true}
+		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true,
+		SMTPPort: 465, SMTPSecurity: "tls",
+		AITasks: map[string]AITask{AIMail: {On: true}, AIReply: {On: true}}}
 }
 
 // Settings reads the settings.
 func (s *Store) Settings(ctx context.Context) (Settings, error) {
 	set := DefaultSettings()
 	_, err := s.value(ctx, "settings", &set)
+	if set.AIPrices == nil { // not among the defaults: a removed model would come back
+		set.AIPrices = hetznerPrices()
+	}
 	return set, err
 }
 
@@ -299,6 +357,7 @@ func (s *Store) setValue(ctx context.Context, q querier, key string, v any) erro
 // Names of the secrets.
 const (
 	MailPassword = "secret.mail_password"
+	SMTPPassword = "secret.smtp_password"
 	AIToken      = "secret.ai_token"
 )
 

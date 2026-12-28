@@ -11,6 +11,11 @@ Features and rules for users: `README.md` (German, keep current).
 - `internal/inbox`: a mail is stored together with the mailbox cursor, then processed. It always ends as a ticket,
   in a ticket, or visibly sorted out. `internal/ai`: the answer is untrusted, every field is checked; the customer
   comes from the sender's address, never from the model.
+- `internal/assist` is the only way to the AI: it checks whether a use is on, picks the model and logs every call with
+  its cost, also failed ones. A new use = constant in `store`, entry in `assist.Tasks`, prompt and parser in
+  `ai/tasks.go`, method in `assist`. Internal notes, prices and times never go to the AI.
+- `internal/outbox` sends only what a person has just sent; no automatic mails to customers.
+- Cost of the AI: billionths of a euro; prices: millionths of a euro per million tokens; unknown is null, never 0.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.
   A stored secret is never sent to a server other than the one it was entered for.
 - `web/`: `html\`…\`` in `core.js` escapes every value; never build HTML another way. `web/ui` is an unchanged copy

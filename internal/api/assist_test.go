@@ -1,0 +1,215 @@
+package api
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"pk95ticket/internal/inbox"
+	"pk95ticket/internal/store"
+)
+
+// smtpServer takes mails on this machine and keeps them.
+type smtpServer struct {
+	port   int
+	refuse bool
+	mu     sync.Mutex
+	mails  []string
+}
+
+func newSMTP(t *testing.T) *smtpServer {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	s := &smtpServer{port: l.Addr().(*net.TCPAddr).Port}
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go s.serve(conn)
+		}
+	}()
+	return s
+}
+
+func (s *smtpServer) serve(conn net.Conn) {
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	say := func(line string) { fmt.Fprint(conn, line+"\r\n") }
+	say("220 test")
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		switch cmd := strings.ToUpper(line); {
+		case strings.HasPrefix(cmd, "EHLO"):
+			say("250-test")
+			say("250 AUTH PLAIN")
+		case strings.HasPrefix(cmd, "AUTH"):
+			say("235 ok")
+		case strings.HasPrefix(cmd, "RCPT") && s.refuse:
+			say("550 no such user")
+		case strings.HasPrefix(cmd, "DATA"):
+			say("354 go")
+			var b strings.Builder
+			for {
+				l, err := r.ReadString('\n')
+				if err != nil || l == ".\r\n" {
+					break
+				}
+				b.WriteString(l)
+			}
+			s.mu.Lock()
+			s.mails = append(s.mails, b.String())
+			s.mu.Unlock()
+			say("250 ok")
+		case strings.HasPrefix(cmd, "QUIT"):
+			say("221 bye")
+			return
+		default:
+			say("250 ok")
+		}
+	}
+}
+
+// aiServer answers every question with text and remembers the last one.
+func aiServer(t *testing.T, status *int, text *string, asked *string) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		*asked = string(raw)
+		if *status != 200 {
+			http.Error(w, "error", *status)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"content": *text}}},
+			"usage": object{"prompt_tokens": 1000, "completion_tokens": 200, "prompt_tokens_details": object{"cached_tokens": 400}}})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/v1"
+}
+
+func TestReply(t *testing.T) {
+	admin, tech := newServer(t)
+	smtp := newSMTP(t)
+	ticket := tech.id("POST", "/api/tickets", object{"title": "Drucker", "email": "erika@muster.example"})
+	path := fmt.Sprintf("/api/tickets/%d", ticket)
+	mail := object{"to": "erika@muster.example", "subject": "Drucker", "text": "Hallo Frau Müller,\nwir kommen morgen."}
+	tech.do("POST", path+"/reply", mail, 409) // not set up
+	admin.do("PUT", "/api/settings", object{"company": "IT-Service", "smtp_on": true, "smtp_host": "127.0.0.1", "smtp_port": smtp.port, "smtp_security": "none",
+		"smtp_user": "support", "smtp_password": "geheim-2", "smtp_from": "support@example.com", "signature": "Viele Grüße"}, 200)
+	admin.do("POST", "/api/settings/check-smtp", object{}, 200)
+	admin.do("PUT", "/api/settings", object{"smtp_host": "evil.example.net"}, 422) // needs the password again
+
+	tech.do("POST", path+"/reply", object{"to": "x@example.com\r\nBcc: y@example.com", "subject": "x", "text": "x"}, 422)
+	smtp.refuse = true
+	tech.do("POST", path+"/reply", mail, 502)
+	smtp.refuse = false
+	if d := tech.do("GET", path, nil, 200); len(d["events"].([]any)) != 1 {
+		t.Error("a mail that was not sent must not be in the history")
+	}
+	tech.do("POST", path+"/reply", mail, 200)
+	if len(smtp.mails) != 1 {
+		t.Fatalf("mails: %d", len(smtp.mails))
+	}
+	got, _ := inbox.Parse([]byte(smtp.mails[0]), time.Now())
+	if got.Subject != "[T-1001] Drucker" || got.FromEmail != "support@example.com" || got.FromName != "IT-Service" || got.Text != "Hallo Frau Müller,\nwir kommen morgen.\n\nViele Grüße" {
+		t.Errorf("mail: %+v", got)
+	}
+
+	// the customer answers from another address and without the number: the message id leads back
+	ctx := context.Background()
+	raw := []byte("From: privat@example.org\r\nSubject: Re: Termin\r\nMessage-ID: <a@example.org>\r\nIn-Reply-To: <" + got.MessageID + ">\r\n\r\nPasst.\r\n")
+	m, _ := inbox.Parse(raw, time.Now())
+	if _, err := admin.st.AddMail(ctx, m, raw, store.Cursor{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&inbox.Worker{Store: admin.st}).Process(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := admin.st.Tickets(ctx, store.Filter{State: "all"}); len(list) != 1 {
+		t.Errorf("the answer belongs into the ticket, now there are %d", len(list))
+	}
+	// and our next mail names the whole conversation
+	tech.do("POST", path+"/reply", mail, 200)
+	if last := smtp.mails[1]; !strings.Contains(last, "In-Reply-To: <a@example.org>") || !strings.Contains(last, got.MessageID) {
+		t.Errorf("thread: %s", last)
+	}
+}
+
+func TestDraftAndLog(t *testing.T) {
+	admin, tech := newServer(t)
+	status, text, asked := 200, "Betreff: Drucker\n\nGuten Tag Frau Muster,\n\nwir kommen [Termin].", ""
+	url := aiServer(t, &status, &text, &asked)
+	ticket := tech.id("POST", "/api/tickets", object{"title": "Drucker", "description": "Papierstau"})
+	path := fmt.Sprintf("/api/tickets/%d", ticket)
+	tech.do("POST", path+"/notes", object{"text": "Kunde zahlt schlecht"}, 200)
+	tech.do("POST", path+"/reply-draft", object{}, 409) // switched off
+
+	const flash = "zai-org/GLM-5.3-Flash"
+	admin.do("PUT", "/api/settings", object{"ai_on": true, "ai_url": url, "ai_token": "token", "ai_tasks": object{"reply_draft": object{"on": true, "model": flash}, "nonsense": object{"on": true}}}, 200)
+	d := tech.do("POST", path+"/reply-draft", object{"notes": "kommen vorbei"}, 200)
+	if d["text"] != "Guten Tag Frau Muster,\n\nwir kommen [Termin]." {
+		t.Errorf("draft: %q", d["text"])
+	}
+	if !strings.Contains(asked, "Papierstau") || !strings.Contains(asked, "kommen vorbei") || !strings.Contains(asked, flash) || strings.Contains(asked, "zahlt schlecht") {
+		t.Errorf("internal notes never go to the AI: %s", asked)
+	}
+	if events := tech.do("GET", path, nil, 200)["events"].([]any); len(events) != 2 {
+		t.Error("a draft is only a draft, nothing is written or sent")
+	}
+
+	status = 503
+	tech.do("POST", path+"/reply-draft", object{}, 502)
+	status = 200
+	admin.do("PUT", "/api/settings", object{"ai_prices": object{}}, 200) // no price: unknown, not free
+	tech.do("POST", path+"/reply-draft", object{}, 200)
+
+	tech.do("GET", "/api/ai/log?from=2020-01-01&to=2099-01-01", nil, 403)
+	log := admin.do("GET", "/api/ai/log?from=2020-01-01&to=2099-01-01", nil, 200)
+	items := log["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("every call belongs in the log, also a failed one: %d", len(items))
+	}
+	newest, failed, first := items[0].(map[string]any), items[1].(map[string]any), items[2].(map[string]any)
+	// 600 at 0.10 + 400 at 0.025 + 200 at 0.40 euros per million = 0.00015 euros
+	if first["cost"] != 150000.0 || first["user"] != "Technik" || first["number"] != "T-1001" || first["model"] != flash || first["task"] != "reply_draft" {
+		t.Errorf("first call: %v", first)
+	}
+	if failed["cost"] != 0.0 || failed["error"] == "" || newest["cost"] != nil {
+		t.Errorf("failed: %v, without a price: %v", failed, newest)
+	}
+	sum := log["sums"].([]any)[0].(map[string]any)
+	if sum["calls"] != 3.0 || sum["cost"] != 150000.0 || sum["failed"] != 1.0 || sum["unknown"] != 1.0 {
+		t.Errorf("sums: %v", sum)
+	}
+	if n := len(admin.do("GET", "/api/ai/log?from=2020-01-01&to=2020-02-01", nil, 200)["items"].([]any)); n != 0 {
+		t.Errorf("outside of the period: %d", n)
+	}
+	res, err := admin.http.Get(admin.url + "/api/ai/log.csv?from=2020-01-01&to=2099-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csv, _ := io.ReadAll(res.Body); !strings.Contains(string(csv), ";1000;400;200;") || !strings.Contains(string(csv), ";0,000150000;") {
+		t.Errorf("csv: %s", csv)
+	}
+
+	// a removed model does not come back, the tasks stay
+	set, _ := admin.st.Settings(context.Background())
+	if len(set.AIPrices) != 0 || !set.AITasks["mail_ticket"].On || len(set.AITasks) != 2 {
+		t.Errorf("settings: %+v %+v", set.AIPrices, set.AITasks)
+	}
+}

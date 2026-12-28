@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
@@ -47,7 +48,7 @@ func newServer(t *testing.T) (*client, *client) {
 			t.Fatal(err)
 		}
 	}
-	s, err := New(Config{Version: "test", Store: st, Inbox: &inbox.Worker{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	s, err := New(Config{Version: "test", Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/emersion/go-imap/backend/memory"
 	"github.com/emersion/go-imap/server"
 
+	"pk95ticket/internal/assist"
 	"pk95ticket/internal/store"
 )
 
@@ -85,7 +86,8 @@ func newAI(t *testing.T) *fakeAI {
 			http.Error(w, "error", f.status)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": f.answer}}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": f.answer}}},
+			"usage": map[string]any{"prompt_tokens": 1000, "completion_tokens": 200, "prompt_tokens_details": map[string]any{"cached_tokens": 400}}})
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -116,7 +118,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	x := &world{T: t, st: st, w: &Worker{Store: st}, box: newMailbox(t), ai: newAI(t), ctx: context.Background()}
+	x := &world{T: t, st: st, w: &Worker{Store: st, AI: &assist.Service{Store: st}}, box: newMailbox(t), ai: newAI(t), ctx: context.Background()}
 	set := store.DefaultSettings()
 	set.MailOn, set.MailHost, set.MailPort, set.MailSecurity, set.MailUser = true, x.box.host, x.box.port, "none", "username"
 	set.AIOn, set.AIURL = true, x.ai.URL+"/v1"
@@ -193,6 +195,13 @@ func TestMailBecomesTicket(t *testing.T) {
 	}
 	if len(d.Events) != 2 || !strings.Contains(d.Events[0].Text, "Der Drucker im Büro zeigt Papierstau.") {
 		t.Errorf("the original mail belongs to the history: %+v", d.Events)
+	}
+
+	calls, err := x.st.AICalls(x.ctx, store.AIFilter{To: 1 << 40}, 10)
+	x.ok(err)
+	// 600 at 0.07 + 400 at 0.018 + 200 at 0.28 euros per million; the log leads to the later ticket
+	if len(calls) != 1 || calls[0].TicketID != d.ID || calls[0].Task != store.AIMail || calls[0].Cost == nil || *calls[0].Cost != 105200 {
+		t.Errorf("log: %+v", calls)
 	}
 
 	ask := x.ai.asked[0]

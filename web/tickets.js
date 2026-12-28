@@ -245,8 +245,12 @@ export async function detail(page, { params, title }) {
         ${t.materials.map((m) => html`<tr><td>${m.name} ${m.billable ? '' : free}<small>${[m.number, m.note].filter(Boolean).join(' · ')}</small></td><td data-label="Menge" class="pk-table__num">${amount(m.quantity)} ${m.unit}</td><td data-label="Einzelpreis" class="pk-table__num">${euro(m.price)}</td><td data-label="Summe" class="pk-table__num">${euro(m.billable ? Math.round(m.quantity * m.price / 1000) : 0)}</td>
           <td class="pk-table__act">${locked ? '' : html`${act('edit-material', m.id, 'Material bearbeiten', 'pencil')}${act('delete-material', m.id, 'Material löschen', 'trash', true)}`}</td></tr>`)}</tbody></table></div>` : c.empty('box', 'Kein Material', 'Aus der Materialdatenbank oder frei eingetragen.')}</section>
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Verlauf</h2></div>
-      <form class="pk-stack" data-note-form>${field('Notiz', area('text', '', { rows: 2, required: true, placeholder: 'Was sollen die Kollegen wissen?' }))}<div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn pk-btn--plain">Notiz speichern</button></div></form>
-      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-badge pk-badge--blue">E-Mail</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
+      ${state.settings.smtp_on ? html`<div class="pk-segments" role="group" aria-label="Was möchtest du schreiben?" data-write><button type="button" value="note" aria-pressed="true">Interne Notiz</button><button type="button" value="reply" aria-pressed="false">Antwort an den Kunden</button></div>` : ''}
+      <form class="pk-stack tk-write" data-note-form>${field('Notiz', area('text', '', { rows: 2, required: true, placeholder: 'Was sollen die Kollegen wissen?' }))}<div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn pk-btn--plain">Notiz speichern</button></div></form>
+      ${state.settings.smtp_on ? html`<form class="pk-stack tk-write" data-reply-form hidden><div class="pk-form">${field('An', input('to', t.email || customer?.email, { type: 'email', required: true }), { required: true })}${field('Betreff', input('subject', `[${t.number}] ${t.title}`, { required: true, maxlength: 300 }), { required: true })}</div>
+        ${field('Text', area('text', '', { rows: 6, required: true, placeholder: state.settings.ai_reply ? 'Schreib selbst, oder nur Stichworte und lass die KI daraus einen Text machen.' : '' }), { required: true, help: state.settings.signature ? 'Die Signatur kommt beim Senden von selbst dazu.' : '' })}
+        <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>` : ''}
+      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-badge pk-badge--blue">E-Mail</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
@@ -284,6 +288,7 @@ export async function detail(page, { params, title }) {
     reload();
   });
   c.onSubmit(page.querySelector('[data-note-form]'), async (f) => { await api('POST', `/tickets/${t.id}/notes`, f); reload(); });
+  if (state.settings.smtp_on) writeReply(page, t);
   page.querySelector('[data-files]').addEventListener('change', async (e) => {
     const body = new FormData();
     for (const f of e.target.files || []) body.append('file', f);
@@ -292,3 +297,38 @@ export async function detail(page, { params, title }) {
   });
 }
 const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}`;
+
+/** The form for an answer: written by hand, or drafted by the AI from keywords. Only a click sends it. */
+function writeReply(page, t) {
+  const form = page.querySelector('[data-reply-form]'), note = page.querySelector('[data-note-form]'), text = form.elements.text;
+  page.querySelector('[data-write]').addEventListener('click', (e) => {
+    if (!e.target.matches('button')) return;
+    form.hidden = e.target.value !== 'reply';
+    note.hidden = !form.hidden;
+    (form.hidden ? note : form).elements.text.focus();
+  });
+  const put = (value) => { text.value = value; text.dispatchEvent(new Event('input', { bubbles: true })); };
+  const draft = form.querySelector('[data-draft]'), undo = form.querySelector('[data-undo]');
+  let mine = '';
+  draft?.addEventListener('click', async () => {
+    const before = text.value;
+    draft.disabled = text.readOnly = true;
+    draft.lastChild.textContent = ' KI schreibt …';
+    form.querySelector('[data-note]')?.remove();
+    try {
+      const r = await api('POST', `/tickets/${t.id}/reply-draft`, { notes: before });
+      mine = before;
+      put(r.text);
+      undo.hidden = !mine.trim();
+      text.focus();
+    } catch (error) { c.showProblem(form, error); } finally { draft.disabled = text.readOnly = false; draft.lastChild.textContent = ' KI-Entwurf'; }
+  });
+  undo?.addEventListener('click', () => { put(mine); undo.hidden = true; });
+  c.onSubmit(form, async (f) => {
+    const gap = f.text.match(/\[[^\]\n]{1,60}\]/);
+    if (gap && !await window.pk95ui.confirm({ title: 'Platzhalter stehen lassen?', text: `Im Text steht noch „${gap[0]}“.`, button: 'Trotzdem senden', tone: 'blue' })) return;
+    await api('POST', `/tickets/${t.id}/reply`, f);
+    toast('E-Mail verschickt.');
+    reload();
+  });
+}

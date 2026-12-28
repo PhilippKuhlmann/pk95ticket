@@ -17,12 +17,13 @@ const routes = [
   [/^\/customers$/, 'customers', 'Kunden', pages.customers],
   [/^\/services$/, 'services', 'Leistungen', pages.services],
   [/^\/materials$/, 'materials', 'Material', pages.materials],
+  [/^\/ai$/, 'ai', 'KI-Protokoll', pages.aiLog, true],
   [/^\/settings(?:\/([a-z-]+))?$/, 'settings', 'Einstellungen', settings.page],
 ];
 const nav = [
   ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach'],
   ['/billing', 'billing', 'euro', 'Abrechnung', true], 'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen'],
-  ['/materials', 'materials', 'box', 'Material'], 'Verwaltung', ['/settings', 'settings', 'cog', 'Einstellungen'],
+  ['/materials', 'materials', 'box', 'Material'], 'Verwaltung', ['/ai', 'ai', 'sparkles', 'KI-Protokoll', true], ['/settings', 'settings', 'cog', 'Einstellungen'],
 ];
 
 function frame() {

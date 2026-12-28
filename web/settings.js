@@ -58,29 +58,60 @@ async function general(el) {
 }
 
 async function mailbox(el) {
-  const { settings: s, mail_password_set: isSet } = await api('GET', '/settings');
-  el.innerHTML = panel('Support-Postfach', html`<p class="pk-muted pk-form__wide">Neue E-Mails werden abgerufen und werden von selbst zu Tickets. Beim ersten Abruf bleibt alles liegen, was schon im Postfach ist. Gelöscht wird dort nie etwas.</p>
+  const { settings: s, mail_password_set: isSet, smtp_password_set: outSet } = await api('GET', '/settings');
+  el.innerHTML = html`${panel('Support-Postfach', html`<p class="pk-muted pk-form__wide">Neue E-Mails werden abgerufen und werden von selbst zu Tickets. Beim ersten Abruf bleibt alles liegen, was schon im Postfach ist. Gelöscht wird dort nie etwas.</p>
       ${check('mail_on', 'Postfach abrufen', s.mail_on)}${field('Mailserver (IMAP)', input('mail_host', s.mail_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('mail_port', s.mail_port, { type: 'number', min: 1, max: 65535 }))}
       ${field('Benutzername', input('mail_user', s.mail_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('mail_password', 'Passwort', isSet)}
       ${field('Verschlüsselung', select('mail_security', [['tls', 'SSL/TLS (Port 993)'], ['starttls', 'STARTTLS (Port 143)'], ...(s.mail_security === 'none' ? [['none', 'Keine']] : [])], s.mail_security))}${field('Ordner', input('mail_folder', s.mail_folder))}
       ${field('Abrufen alle (Minuten)', input('mail_minutes', s.mail_minutes, { type: 'number', min: 1, max: 1440 }))}${check('mail_mark_seen', 'Abgerufene E-Mails als gelesen markieren', s.mail_mark_seen, 'Sonst bleibt das Postfach ganz unverändert.')}`,
-  html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`);
-  const form = el.querySelector('form'), read = () => { const f = c.values(form); return { ...f, mail_port: Number(f.mail_port), mail_minutes: Number(f.mail_minutes), mail_password: form.elements.mail_password.value }; };
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`)}
+  ${panel('Antworten verschicken', html`<p class="pk-muted pk-form__wide">Damit antwortest du dem Kunden direkt aus dem Ticket. Seine Antwort darauf landet wieder im Ticket. Von selbst verschickt PK95 Ticket nie etwas.</p>
+      ${check('smtp_on', 'Antworten aus dem Ticket erlauben', s.smtp_on)}${field('Mailserver (SMTP)', input('smtp_host', s.smtp_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('smtp_port', s.smtp_port, { type: 'number', min: 1, max: 65535 }))}
+      ${field('Benutzername', input('smtp_user', s.smtp_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('smtp_password', 'Passwort', outSet, 'Meist dasselbe wie beim Postfach.')}
+      ${field('Verschlüsselung', select('smtp_security', [['tls', 'SSL/TLS (Port 465)'], ['starttls', 'STARTTLS (Port 587)'], ...(s.smtp_security === 'none' ? [['none', 'Keine']] : [])], s.smtp_security))}${field('Absenderadresse', input('smtp_from', s.smtp_from, { type: 'email', placeholder: 'support@example.com' }), { help: 'Am besten die des Support-Postfachs, sonst kommen Antworten dort nicht an.' })}
+      ${field('Signatur', area('signature', s.signature, { rows: 4 }), { wide: true, help: 'Steht unter jeder Antwort, mit Grußformel.' })}`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`)}`;
+  const [form, out] = el.querySelectorAll('form'), readOut = () => ({ ...c.values(out), smtp_port: Number(out.elements.smtp_port.value), smtp_password: out.elements.smtp_password.value });
+  out.elements.smtp_security.addEventListener('change', (e) => { out.elements.smtp_port.value = e.target.value === 'tls' ? 465 : 587; });
+  tester(out, '/settings/check-smtp', readOut, () => ({ text: 'Die Anmeldung klappt. Verschickt wurde nichts.' }));
+  c.onSubmit(out, async () => { await save(readOut()); reload(); });
+  const read = () => { const f = c.values(form); return { ...f, mail_port: Number(f.mail_port), mail_minutes: Number(f.mail_minutes), mail_password: form.elements.mail_password.value }; };
   form.elements.mail_security.addEventListener('change', (e) => { form.elements.mail_port.value = e.target.value === 'tls' ? 993 : 143; });
   tester(form, '/settings/check-mail', read, (r) => ({ text: `Die Anmeldung klappt. Im Ordner ${r.messages === 1 ? 'liegt eine E-Mail' : `liegen ${r.messages} E-Mails`}.` }));
   c.onSubmit(form, async () => { await save(read()); reload(); });
 }
 
+const perMillion = (v) => (v / 1e6).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 6, useGrouping: false });
+
 async function ai(el) {
-  const { settings: s, ai_token_set: isSet } = await api('GET', '/settings');
-  el.innerHTML = panel('KI für E-Mails', html`<p class="pk-muted pk-form__wide">Die KI liest jede neue E-Mail und schreibt daraus Titel, Beschreibung, Priorität, Ansprechpartner, Rückrufnummer und Termin. Dafür gehen Absendername, Betreff und Text an die Adresse unten, Anhänge nicht. Die E-Mail selbst steht immer mit am Ticket.</p>
-      ${check('ai_on', 'E-Mails von der KI lesen lassen', s.ai_on, 'Ohne KI wird jede E-Mail unverändert zum Ticket.')}${secret('ai_token', 'Inference-Token', isSet, 'Hetzner Console, dein Projekt, Inference, Create Inference Token')}
-      ${field('Modell', input('ai_model', s.ai_model, { autocapitalize: 'none' }), { help: 'Hetzner empfiehlt für deutsche Texte Aleph-Alpha/Bienenelfe-1.' })}${field('Adresse', input('ai_url', s.ai_url, { type: 'url' }), { wide: true, help: 'Hetzner: https://inference.hetzner.com/v1. Andere Dienste mit OpenAI-Schnittstelle gehen auch.' })}
-      ${check('ai_filter', 'Werbung aussortieren', s.ai_filter, 'Aussortiertes bleibt im Postfach sichtbar und lässt sich dort doch noch zum Ticket machen.')}`,
-  html`<button type="button" class="pk-btn pk-btn--plain" data-test>KI testen</button>`);
-  const form = el.querySelector('form'), read = () => c.values(form);
-  tester(form, '/settings/check-ai', read, (r) => r.error ? { bad: true, text: html`<b>Das Token gilt, aber das Modell antwortet nicht wie erwartet</b>${r.error} Verfügbar sind: ${r.models.join(', ')}` } : { text: html`<b>Die KI antwortet</b>Aus der Testmail wurde: „${r.sample}“. Verfügbar sind: ${r.models.join(', ')}` });
-  c.onSubmit(form, async () => { await save(read()); reload(); });
+  const { settings: s, tasks, ai_token_set: isSet } = await api('GET', '/settings');
+  const known = Object.keys(s.ai_prices).sort(), models = (value) => [...new Set([...known, ...(value ? [value] : [])])].map((m) => [m, m]);
+  const row = (name = '', p) => html`<tr><td><input class="pk-input" name="model" value="${name}" aria-label="Modell" autocapitalize="none"></td>${['input', 'cached', 'output'].map((k, i) => html`<td data-label="${['Eingabe', 'Aus dem Cache', 'Ausgabe'][i]}"><input class="pk-input" name="${k}" value="${p ? perMillion(p[k]) : ''}" inputmode="decimal" aria-label="${['Eingabe', 'Aus dem Cache', 'Ausgabe'][i]}"></td>`)}<td class="pk-table__act"><button type="button" class="pk-iconbtn pk-iconbtn--red" data-remove aria-label="Modell entfernen">${icon('trash')}</button></td></tr>`;
+  el.innerHTML = html`${panel('Zugang', html`${check('ai_on', 'KI verwenden', s.ai_on, 'Der Hauptschalter für alle Funktionen darunter.')}${secret('ai_token', 'Inference-Token', isSet, 'Hetzner Console, dein Projekt, Inference, Create Inference Token')}
+      ${field('Modell', select('ai_model', models(s.ai_model), s.ai_model), { help: 'Gilt für alle Funktionen, die kein eigenes haben. Weitere Modelle trägst du unten bei den Preisen ein.' })}${field('Adresse', input('ai_url', s.ai_url, { type: 'url' }), { wide: true, help: 'Hetzner: https://inference.hetzner.com/v1. Andere Dienste mit OpenAI-Schnittstelle gehen auch.' })}`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>KI testen</button>`)}
+    ${panel('Funktionen', html`${tasks.map((t) => { const v = s.ai_tasks[t.id] || {}; return html`<fieldset class="pk-group pk-form__wide"><legend>${t.name}</legend><div class="pk-form">${check(`on:${t.id}`, 'Eingeschaltet', v.on, t.text)}${field('Modell', select(`model:${t.id}`, [['', `Wie oben (${s.ai_model})`], ...models(v.model)], v.model))}
+      ${t.id === 'mail_ticket' ? check('ai_filter', 'Werbung aussortieren', s.ai_filter, 'Aussortiertes bleibt im Postfach sichtbar und lässt sich dort doch noch zum Ticket machen.') : ''}</div></fieldset>`; })}`)}
+    <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Modelle und Preise</h2><a class="pk-link" href="/ai">Zum KI-Protokoll</a></div><form class="pk-stack"><p class="pk-muted">Euro netto je 1 Million Tokens, daraus rechnet das Protokoll die Kosten. Eingetragen sind die Preise von Hetzner, Stand Dezember 2026. Ändert Hetzner sie, trag sie hier nach. Schon Protokolliertes behält seine Kosten.</p>
+      <div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Modell</th><th>Eingabe</th><th>Aus dem Cache</th><th>Ausgabe</th><th><span class="pk-sr">Entfernen</span></th></tr></thead><tbody>${known.map((m) => row(m, s.ai_prices[m]))}</tbody></table></div>
+      <div class="pk-actions pk-actions--end"><button type="button" class="pk-btn pk-btn--plain" data-add>${icon('plus')} Modell hinzufügen</button><button type="submit" class="pk-btn">Speichern</button></div></form></section>`;
+  const [access, uses, prices] = el.querySelectorAll('form'), read = () => c.values(access), body = prices.querySelector('tbody');
+  tester(access, '/settings/check-ai', read, (r) => r.error ? { bad: true, text: html`<b>Das Token gilt, aber das Modell antwortet nicht wie erwartet</b>${r.error} Verfügbar sind: ${r.models.join(', ')}` } : { text: html`<b>Die KI antwortet</b>Aus der Testmail wurde: „${r.sample}“. Verfügbar sind: ${r.models.join(', ')}` });
+  c.onSubmit(access, async () => { await save(read()); reload(); });
+  c.onSubmit(uses, async (f) => { await save({ ai_filter: f.ai_filter, ai_tasks: Object.fromEntries(tasks.map((t) => [t.id, { on: f[`on:${t.id}`], model: f[`model:${t.id}`] }])) }); reload(); });
+  prices.querySelector('[data-add]').addEventListener('click', () => { body.insertAdjacentHTML('beforeend', row()); body.lastElementChild.querySelector('input').focus(); });
+  body.addEventListener('click', (e) => e.target.closest('[data-remove]')?.closest('tr').remove());
+  c.onSubmit(prices, async () => {
+    const list = {};
+    for (const tr of body.rows) {
+      const v = Object.fromEntries([...tr.querySelectorAll('input')].map((x) => [x.name, x.value.trim()]));
+      if (!v.model && !v.input && !v.output) continue;
+      if (!v.model) throw new c.Problem('In einer Zeile fehlt das Modell.');
+      try { list[v.model] = Object.fromEntries(['input', 'cached', 'output'].map((k) => [k, c.decimal(v[k] || (k === 'cached' ? v.input : ''), 6, k)])); } catch { throw new c.Problem(`Bitte prüfe die Preise von ${v.model}.`); }
+    }
+    await save({ ai_prices: list });
+    reload();
+  });
 }
 
 async function users(el) {

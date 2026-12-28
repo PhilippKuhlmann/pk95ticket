@@ -49,6 +49,9 @@ export const statusBadge = (t) => t.billed ? html`<span class="pk-badge">Abgerec
   : html`<span class="pk-badge ${{ new: 'pk-badge--blue', open: 'pk-badge--yellow', done: 'pk-badge--green' }[t.status] || ''}">${nameIn(statuses, t.status)}</span>`;
 export const priorityBadge = (t) => t.priority === 'urgent' ? html`<span class="pk-badge pk-badge--red">Dringend</span>` : t.priority === 'high' ? html`<span class="pk-badge pk-badge--yellow">Hoch</span>` : '';
 
+/** Billionths of a euro: small sums in cents, so that something is left to read. */
+export const cost = (n) => n >= 1e9 ? euro(n / 1e7) : `${(n / 1e7).toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ct`;
+
 // --- API ---
 
 export class Problem extends Error {
