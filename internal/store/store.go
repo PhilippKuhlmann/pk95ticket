@@ -222,6 +222,11 @@ ALTER TABLE tickets ADD COLUMN respond_warned INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX tickets_plan ON tickets(plan_id);
 CREATE INDEX tickets_contact ON tickets(contact_id);
 CREATE INDEX tickets_respond ON tickets(respond_by) WHERE responded IS NULL;
+`, `
+ALTER TABLE ai_log ADD COLUMN result TEXT NOT NULL DEFAULT '';
+CREATE TABLE ai_texts (
+  call_id INTEGER PRIMARY KEY REFERENCES ai_log(id) ON DELETE CASCADE, rules TEXT NOT NULL, question TEXT NOT NULL,
+  images INTEGER NOT NULL, answer TEXT NOT NULL);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -410,6 +415,7 @@ type Settings struct {
 	AIFilter   bool              `json:"ai_filter"`   // the AI may sort out advertising
 	AIServices bool              `json:"ai_services"` // the AI adds fitting services to a new ticket
 	AIImages   bool              `json:"ai_images"`   // the AI sees screenshots and photos of a mail, if the model can
+	AIKeep     int               `json:"ai_keep"`     // days that questions and answers are kept, 0 = not at all
 	AIInfo     string            `json:"ai_info"`     // what the AI should know for every use, may be empty
 	AITasks    map[string]AITask `json:"ai_tasks"`    // what the AI is used for
 	AIPrices   map[string]Price  `json:"ai_prices"`   // by model
@@ -454,7 +460,7 @@ func DefaultSettings() Settings {
 	return Settings{Interval: 15, Grouping: "entry",
 		SLA: map[string]int{"urgent": 60, "high": 240, "normal": 540, "low": 1080}, SLAWarn: 30, Hours: [7]worktime.Span{day, day, day, day, day}, Holidays: true, DaysOff: []string{}, NotifyLate: true,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
-		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true,
+		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30,
 		SMTPPort: 465, SMTPSecurity: "tls",
 		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}},
 		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}

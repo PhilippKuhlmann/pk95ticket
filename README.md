@@ -25,7 +25,7 @@ SQLite, Oberfläche im PK95-Design.
 - **Kundenportal:** Kunden schreiben Anliegen, sehen den Stand und antworten, mit eigenem Zugang.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
-  Rückfrage bereit. Verschickt wird nur, was du selbst abschickst.
+  Rückfrage bereit; fehlt nichts, steht der Grund im Verlauf. Verschickt wird nur, was du selbst abschickst.
 - **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Probleme mit Postfach
   oder Sicherung.
 - **Stoppuhren:** eine je Ticket, auch mehrere gleichzeitig, mit Pause. Beim Beenden speicherst du die Zeit oder verwirfst
@@ -33,7 +33,8 @@ SQLite, Oberfläche im PK95-Design.
 - **Ähnliche Tickets** zeigen, wie ein Problem früher gelöst wurde; gesucht wird nur auf deinem Server.
 - **PK95 Monitoring:** Störungen werden von selbst zu Tickets, siehe unten.
 - **Anmeldung** mit Passwort oder Passkey, auf Wunsch nur noch mit Passkey. **Sicherung** jede Nacht.
-- **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV.
+- **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV. Frage und Antwort
+  sind dort nachzulesen.
 
 ## Ausprobieren
 
@@ -202,7 +203,8 @@ kostet ein paar Tokens. Steht unter Postfach eine Signatur, entfernt PK95 Ticket
 Das **KI-Protokoll** (nur für Administratoren) zeigt jeden Aufruf. Die Kosten rechnet PK95 Ticket aus den
 Tokens, die Hetzner meldet, und den Preisen in den Einstellungen. Die Preise ruft es nicht selbst ab. Die Rechnung von
 Hetzner fällt etwas höher aus, weil dort jeder Posten auf volle Cent aufgerundet wird und die Mehrwertsteuer dazukommt.
-Fragen und Antworten stehen nicht im Protokoll.
+Mit dem Auge siehst du, was an die KI ging und was sie geantwortet hat, zu einem Ticket auch über **Mehr → KI-Aufrufe
+ansehen**. Das wird 30 Tage aufbewahrt (einstellbar, 0 = gar nicht) und mit dem Ticket gelöscht.
 
 An die KI gehen bei einer E-Mail Absendername, Betreff, Text, Bilder und die Namen deiner Leistungen, bei Entwurf und Rückfrage Titel, Beschreibung, der
 Schriftwechsel, die Bilder der letzten E-Mail und deine Stichworte. Bilder liest nur ein Modell, das sie versteht (bei Hetzner GLM 5.3

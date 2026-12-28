@@ -134,6 +134,7 @@ func (s *Server) routes() {
 	s.handle("POST /api/settings/check-ai", admins, s.checkAI)
 	s.handle("GET /api/ai/log", admins, s.aiLog)
 	s.handle("GET /api/ai/log.csv", admins, s.aiLogCSV)
+	s.handle("GET /api/ai/log/{id}", admins, s.aiText)
 	s.handle("GET /api/users", staff, func(r *request) (any, error) { return s.Store.Users(r.Context()) })
 	s.handle("POST /api/users", admins, s.saveUser)
 	s.handle("PUT /api/users/{id}", admins, s.saveUser)
@@ -1269,6 +1270,7 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	c.add(in.MailMinutes >= 1 && in.MailMinutes <= 1440, "mail_minutes", "Bitte 1 bis 1440 Minuten eingeben.")
 	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
 	checkHours(c, &in.Settings)
+	c.add(in.AIKeep >= 0 && in.AIKeep <= 365, "ai_keep", "Bitte 0 bis 365 Tage eingeben.")
 	in.PortalText = c.limit("portal_text", in.PortalText, 2000)
 	in.AIInfo = c.limit("ai_info", in.AIInfo, maxRules)
 	for id, t := range in.AITasks {

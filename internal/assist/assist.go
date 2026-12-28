@@ -73,8 +73,9 @@ func Cost(prices map[string]store.Price, model string, u ai.Usage) *int64 {
 	return nil
 }
 
-// run asks the model and logs the call, whatever comes of it. read checks the answer.
-func (s *Service) run(ctx context.Context, set store.Settings, token string, job Job, p ai.Prompt, read func(answer string) error) error {
+// run asks the model and logs the call, whatever comes of it. read checks the answer and says in a
+// few words what came of it, if there is something to say.
+func (s *Service) run(ctx context.Context, set store.Settings, token string, job Job, p ai.Prompt, read func(answer string) (string, error)) error {
 	model := set.AIModel
 	if m := set.AITasks[job.Task].Model; m != "" {
 		model = m
@@ -84,12 +85,15 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	}
 	start := time.Now()
 	client := &ai.Client{URL: set.AIURL, Token: token, Model: model}
-	answer, usage, err := client.Chat(ctx, p.WithRules(set.AIInfo, set.AITasks[job.Task].Rules))
+	p = p.WithRules(set.AIInfo, set.AITasks[job.Task].Rules)
+	answer, usage, err := client.Chat(ctx, p)
+	result := ""
 	if err == nil {
-		err = read(answer)
+		result, err = read(answer)
 	}
 	call := store.AICall{Task: job.Task, Model: model, UserID: job.UserID, TicketID: job.TicketID, MailID: job.MailID,
-		Input: usage.Input, Cached: usage.Cached, Output: usage.Output, Duration: time.Since(start).Milliseconds(), Cost: Cost(set.AIPrices, model, usage)}
+		Input: usage.Input, Cached: usage.Cached, Output: usage.Output, Duration: time.Since(start).Milliseconds(), Cost: Cost(set.AIPrices, model, usage), Result: result,
+		Text: &store.AIText{Rules: p.System, Question: p.User, Images: len(p.Images), Answer: answer}}
 	var failed *ai.Error
 	switch {
 	case errors.As(err, &failed):
@@ -134,9 +138,11 @@ func (s *Service) Ticket(ctx context.Context, mailID int64, m ai.Mail) (*ai.Sugg
 }
 
 func (s *Service) ticket(ctx context.Context, set store.Settings, token string, job Job, m ai.Mail) (out *ai.Suggestion, err error) {
-	err = s.run(ctx, set, token, job, ai.TicketPrompt(m), func(answer string) (err error) {
-		out, err = ai.ParseTicket(answer, m)
-		return err
+	err = s.run(ctx, set, token, job, ai.TicketPrompt(m), func(answer string) (_ string, err error) {
+		if out, err = ai.ParseTicket(answer, m); err == nil && !out.IsRequest {
+			return "Als Werbung erkannt", nil
+		}
+		return "", err
 	})
 	return out, err
 }
@@ -152,9 +158,9 @@ func (s *Service) Reply(ctx context.Context, user int64, d *store.Detail, r ai.R
 		return "", err
 	}
 	r.Images = s.pictures(d)
-	err = s.run(ctx, set, token, job, ai.ReplyPrompt(r), func(answer string) (err error) {
+	err = s.run(ctx, set, token, job, ai.ReplyPrompt(r), func(answer string) (_ string, err error) {
 		text, err = ai.ParseReply(answer, r.Signed)
-		return err
+		return "", err
 	})
 	return text, err
 }
@@ -198,27 +204,34 @@ func (s *Service) pictures(d *store.Detail) []ai.Image {
 // worth its tokens.
 func Asks(set store.Settings) bool { return On(set, store.AIAsk) && set.SMTPOn }
 
-// FollowUp checks whether details are missing after a mail, and suggests the question. nil = nothing to ask.
-func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (*store.Suggestion, error) {
+// FollowUp checks whether details are missing after a mail, and suggests the question. nil = nothing to ask,
+// and the note says why.
+func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (out *store.Suggestion, note string, err error) {
 	set, token, err := s.start(ctx, store.AIAsk)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	d, err := s.Store.Detail(ctx, f.TicketID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	var out *store.Suggestion
 	q := Conversation(set, d)
 	q.Images = s.pictures(d)
-	err = s.run(ctx, set, token, Job{Task: store.AIAsk, TicketID: f.TicketID, MailID: f.MailID}, ai.AskPrompt(q), func(answer string) error {
-		missing, text, err := ai.ParseAsk(answer, q.Signed)
-		if err == nil && text != "" {
-			out = &store.Suggestion{To: f.To, Missing: strings.Join(missing, "\n"), Text: text}
+	err = s.run(ctx, set, token, Job{Task: store.AIAsk, TicketID: f.TicketID, MailID: f.MailID}, ai.AskPrompt(q), func(answer string) (string, error) {
+		a, err := ai.ParseAsk(answer, q.Signed)
+		if err != nil {
+			return "", err
 		}
-		return err
+		if a.Text != "" {
+			out = &store.Suggestion{To: f.To, Missing: strings.Join(a.Missing, "\n"), Text: a.Text}
+			return "Rückfrage vorgeschlagen", nil
+		}
+		if note = "Keine Rückfrage nötig"; a.Reason != "" {
+			note += ": " + a.Reason
+		}
+		return note, nil
 	})
-	return out, err
+	return out, note, err
 }
 
 // Polish makes a clean sentence of a technician's keywords.
@@ -233,9 +246,9 @@ func (s *Service) Polish(ctx context.Context, user, ticket int64, title, notes s
 	if err != nil {
 		return "", err
 	}
-	err = s.run(ctx, set, token, job, ai.PolishPrompt(title, notes), func(answer string) (err error) {
+	err = s.run(ctx, set, token, job, ai.PolishPrompt(title, notes), func(answer string) (_ string, err error) {
 		text, err = ai.ParseReply(answer, false)
-		return err
+		return "", err
 	})
 	return text, err
 }
@@ -267,5 +280,6 @@ func (s *Service) demoLog(ctx context.Context, job Job, in, out string) error {
 		return err
 	}
 	u := ai.Usage{Input: 900 + len(in)/4, Output: len(out) / 4}
-	return s.Store.AddAICall(ctx, store.AICall{Task: job.Task, Model: set.AIModel, UserID: job.UserID, TicketID: job.TicketID, Input: u.Input, Output: u.Output, Duration: 1200, Cost: Cost(set.AIPrices, set.AIModel, u)})
+	return s.Store.AddAICall(ctx, store.AICall{Task: job.Task, Model: set.AIModel, UserID: job.UserID, TicketID: job.TicketID, Input: u.Input, Output: u.Output, Duration: 1200, Cost: Cost(set.AIPrices, set.AIModel, u),
+		Text: &store.AIText{Rules: "In der Demo antwortet keine KI.", Question: in, Answer: out}})
 }

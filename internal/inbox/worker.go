@@ -175,10 +175,11 @@ func (w *Worker) FollowUp(ctx context.Context) error {
 	}
 	for _, f := range due {
 		var g *store.Suggestion
+		note := ""
 		if t, err := w.Store.Ticket(ctx, f.TicketID); err != nil {
 			return err
 		} else if assist.Asks(set) && t.Status != store.StatusDone && t.Billed == 0 {
-			g, err = w.AI.FollowUp(ctx, f)
+			g, note, err = w.AI.FollowUp(ctx, f)
 			var failed *ai.Error
 			switch {
 			case ctx.Err() != nil:
@@ -194,7 +195,7 @@ func (w *Worker) FollowUp(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := w.Store.EndFollowUp(ctx, f, g); err != nil {
+		if err := w.Store.EndFollowUp(ctx, f, g, note); err != nil {
 			return err
 		}
 	}

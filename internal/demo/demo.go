@@ -171,7 +171,8 @@ func Seed(ctx context.Context, st *store.Store) error {
 	id(st.MailToTicket(ctx, &m, store.Ticket{Title: "Anfrage: Datensicherung prüfen lassen", Status: "new", Priority: "low", Contact: "Sven Neu", Email: m.FromEmail, Source: "ai",
 		Description: "Interessent sucht jemanden, der die vorhandene Datensicherung prüft.\n- Wunschtermin: im Januar"}, []store.Position{{ServiceID: onsite, Name: "Techniker vor Ort", Unit: "hour", Note: "Vorhandene Datensicherung prüfen", Billable: true}}, nil, "Von der KI aus einer E-Mail angelegt"))
 	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: m.ID, TicketID: 8}, &store.Suggestion{To: "sven@neukunde.example", Missing: "Was gesichert wird und womit\nWie viele Server und Arbeitsplätze\nPassende Tage im Januar",
-		Text: "Guten Tag Herr Neu,\n\nvielen Dank für Ihre Anfrage. Gern sehen wir uns Ihre Datensicherung an. Damit wir uns vorbereiten können, brauchen wir noch ein paar Angaben:\n\n- Welche Daten werden heute gesichert, und mit welchem Programm oder Gerät?\n- Wie viele Server und Arbeitsplätze gibt es bei Ihnen?\n- An welchen Tagen im Januar passt es Ihnen am besten?"}))
+		Text: "Guten Tag Herr Neu,\n\nvielen Dank für Ihre Anfrage. Gern sehen wir uns Ihre Datensicherung an. Damit wir uns vorbereiten können, brauchen wir noch ein paar Angaben:\n\n- Welche Daten werden heute gesichert, und mit welchem Programm oder Gerät?\n- Wie viele Server und Arbeitsplätze gibt es bei Ihnen?\n- An welchen Tagen im Januar passt es Ihnen am besten?"}, ""))
+	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: 1, TicketID: 7}, nil, "Keine Rückfrage nötig: Fehlermeldung, Server und Rückrufnummer stehen in der E-Mail und im Screenshot."))
 	m = raw("Toner Discount <news@toner.example>", "Nur heute: 30 % auf alle Toner", "demo-3", "Jetzt zugreifen! Alle Toner 30 % günstiger.", 5*time.Hour)
 	ok(st.IgnoreMail(ctx, m.ID, "Von der KI als Werbung aussortiert"))
 
@@ -202,7 +203,17 @@ func Seed(ctx context.Context, st *store.Store) error {
 	// the calls behind these mails
 	prices := set.AIPrices
 	for i, u := range []ai.Usage{{Input: 912, Output: 164}, {Input: 868, Cached: 512, Output: 131}, {Input: 840, Cached: 512, Output: 58}} {
-		ok(st.AddAICall(ctx, store.AICall{Task: store.AIMail, Model: set.AIModel, MailID: int64(i + 1), Input: u.Input, Cached: u.Cached, Output: u.Output,
+		mail, err := st.Mail(ctx, int64(i+1))
+		if err != nil {
+			return err
+		}
+		p := ai.TicketPrompt(ai.Mail{From: mail.FromName, Subject: mail.Subject, Text: mail.Text, Received: time.Unix(mail.Received, 0), Services: []string{"Fernwartung", "Techniker vor Ort", "Projektarbeit"}})
+		answer := []string{
+			`{"is_request":true,"title":"Praxisprogramm: Datenbank nicht erreichbar, alle Arbeitsplätze betroffen","description":"Kein Arbeitsplatz der Praxis kommt mehr in das Praxisprogramm.","priority":"urgent","contact":"Petra Klein","phone":"030 5550121","due":"","services":[{"number":1,"note":"Datenbank des Praxisprogramms prüfen"}]}`,
+			`{"is_request":true,"title":"Anfrage: Datensicherung prüfen lassen","description":"Interessent sucht jemanden, der die vorhandene Datensicherung prüft.","priority":"low","contact":"Sven Neu","phone":"","due":"","services":[{"number":2,"note":"Vorhandene Datensicherung prüfen"}]}`,
+			`{"is_request":false,"title":"","description":"","priority":"low","contact":"","phone":"","due":"","services":[]}`}[i]
+		ok(st.AddAICall(ctx, store.AICall{Task: store.AIMail, Model: set.AIModel, MailID: int64(i + 1), Result: []string{"", "", "Als Werbung erkannt"}[i],
+			Text: &store.AIText{Rules: p.System, Question: p.User, Images: []int{1, 0, 0}[i], Answer: answer}, Input: u.Input, Cached: u.Cached, Output: u.Output,
 			Duration: int64(1100 + 250*i), Cost: assist.Cost(prices, set.AIModel, u)}))
 	}
 	return first

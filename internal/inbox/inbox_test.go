@@ -409,10 +409,18 @@ func TestFollowUp(t *testing.T) {
 	}
 
 	// the customer answers and everything is clear
-	x.ai.ask = `{"ask": false, "missing": [], "text": ""}`
+	x.ai.ask = `{"reason": "Das Gerät ist bekannt.", "ask": false, "missing": [], "text": ""}`
 	mail("b", "Der im Empfang.")
 	if ask() != nil {
 		t.Error("nothing to ask")
+	}
+	if d, err := x.st.Detail(x.ctx, id); err != nil || d.Events[0].Author != "KI" || d.Events[0].Text != "Keine Rückfrage nötig: Das Gerät ist bekannt." {
+		t.Errorf("the ticket says that it was checked: %+v, %v", d.Events[0], err)
+	}
+	calls, err := x.st.AICalls(x.ctx, store.AIFilter{To: 1 << 40}, 1)
+	x.ok(err)
+	if text, err := x.st.AIText(x.ctx, calls[0].ID); err != nil || calls[0].Result != "Keine Rückfrage nötig: Das Gerät ist bekannt." || !strings.Contains(text.Question, "Der im Empfang.") || text.Answer != x.ai.ask || !strings.Contains(text.Rules, "nachfragen muss") {
+		t.Errorf("what was asked and answered: %+v, %v", text, err)
 	}
 
 	// somebody answers while the AI still reads

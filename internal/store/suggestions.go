@@ -41,14 +41,17 @@ func (s *Store) PostponeFollowUp(ctx context.Context, f FollowUp, wait time.Dura
 }
 
 // EndFollowUp closes the check of a mail and the older ones of its ticket. g is what came of it, nil
-// for nothing to ask. It is dropped if there is an answer or a newer mail by now, or the ticket is done.
-func (s *Store) EndFollowUp(ctx context.Context, f FollowUp, g *Suggestion) error {
+// for nothing to ask; note then says so in the history. It is dropped if there is an answer or a newer mail by now, or the ticket is done.
+func (s *Store) EndFollowUp(ctx context.Context, f FollowUp, g *Suggestion, note string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE mails SET follow_up = 0 WHERE ticket_id = ? AND id <= ?", f.TicketID, f.MailID); err != nil {
 			return err
 		}
 		if g == nil {
-			return nil
+			if note == "" {
+				return nil
+			}
+			return s.addEvent(ctx, tx, f.TicketID, Event{Kind: "event", Author: "KI", Text: note})
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO suggestions (ticket_id, recipient, missing, text, created)
 			SELECT t.id, ?, ?, ?, ? FROM tickets t WHERE t.id = ? AND t.status <> 'done' AND t.billed IS NULL

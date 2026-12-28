@@ -144,7 +144,7 @@ func (s *Server) aiFilter(r *request) (store.AIFilter, error) {
 	}
 	a, _ := time.ParseInLocation(time.DateOnly, from, time.Local)
 	b, _ := time.ParseInLocation(time.DateOnly, to, time.Local)
-	return store.AIFilter{From: a.Unix(), To: b.AddDate(0, 0, 1).Unix(), Task: r.URL.Query().Get("task")}, nil
+	return store.AIFilter{From: a.Unix(), To: b.AddDate(0, 0, 1).Unix(), Task: r.URL.Query().Get("task"), Ticket: r.number("ticket")}, nil
 }
 
 var checkTask = assist.Task{ID: store.AICheck, Name: "Test in den Einstellungen"}
@@ -160,6 +160,14 @@ func (s *Server) aiLog(r *request) (any, error) {
 	}
 	sums, err := s.Store.AISums(r.Context(), f)
 	return object{"items": calls, "sums": sums, "tasks": append(append([]assist.Task{}, assist.Tasks...), checkTask)}, err
+}
+
+func (s *Server) aiText(r *request) (any, error) {
+	v, err := s.Store.AIText(r.Context(), r.id())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, bad(http.StatusNotFound, "Zu diesem Aufruf sind Frage und Antwort nicht (mehr) gespeichert.")
+	}
+	return v, err
 }
 
 func (s *Server) aiLogCSV(r *request) (any, error) {
@@ -179,14 +187,14 @@ func (s *Server) aiLogCSV(r *request) (any, error) {
 	b.WriteString("\xef\xbb\xbf")
 	w := csv.NewWriter(&b)
 	w.Comma, w.UseCRLF = ';', true
-	_ = w.Write([]string{"Zeit", "Funktion", "Modell", "Benutzer", "Ticket", "E-Mail", "Eingabe-Tokens", "davon aus dem Cache", "Ausgabe-Tokens", "Dauer (ms)", "Kosten netto (EUR)", "Fehler"})
+	_ = w.Write([]string{"Zeit", "Funktion", "Modell", "Benutzer", "Ticket", "E-Mail", "Eingabe-Tokens", "davon aus dem Cache", "Ausgabe-Tokens", "Dauer (ms)", "Kosten netto (EUR)", "Ergebnis", "Fehler"})
 	for _, c := range calls {
 		cost := ""
 		if c.Cost != nil {
 			cost = decimal(*c.Cost, 9)
 		}
 		_ = w.Write([]string{time.Unix(c.Created, 0).Format("02.01.2006 15:04:05"), names[c.Task], cell(c.Model), cell(c.User), c.Number, cell(c.Subject),
-			strconv.Itoa(c.Input), strconv.Itoa(c.Cached), strconv.Itoa(c.Output), strconv.FormatInt(c.Duration, 10), cost, cell(c.Error)})
+			strconv.Itoa(c.Input), strconv.Itoa(c.Cached), strconv.Itoa(c.Output), strconv.FormatInt(c.Duration, 10), cost, cell(c.Result), cell(c.Error)})
 	}
 	w.Flush()
 	r.w.Header().Set("Content-Type", "text/csv; charset=utf-8")

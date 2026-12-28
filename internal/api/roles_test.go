@@ -83,6 +83,7 @@ func TestRights(t *testing.T) {
 		{"GET", "/api/roles", false, false, false, true},
 		{"POST", "/api/roles", false, false, false, true},
 		{"GET", "/api/ai/log?from=2026-01-01&to=2026-01-02", false, false, false, true},
+		{"GET", "/api/ai/log/9", false, false, false, true},
 		{"GET", "/api/backups", false, false, false, true},
 		{"POST", "/api/customers/9/alert-token", false, false, false, true},
 	} {

@@ -148,3 +148,7 @@
 .tk-portal { width: min(100%, 900px); margin: 0 auto; padding: var(--pk-space-4); }
 .tk-theirs { background: var(--pk-blue-soft); }
 @media (max-width: 700px) { .tk-portal .pk-answers__side { padding-left: 0; } }
+
+/* What the AI was asked and answered */
+.tk-said { max-height: 320px; margin-top: 6px; padding: 12px; overflow: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel-2); font-size: var(--pk-text-small); }
+.pk-table small.tk-result { color: var(--pk-ink-2); }

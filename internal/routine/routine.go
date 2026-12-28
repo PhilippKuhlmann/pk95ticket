@@ -1,5 +1,5 @@
-// Package routine does what is due by the clock: tickets of maintenance plans and warnings about
-// response times.
+// Package routine does what is due by the clock: tickets of maintenance plans, warnings about response
+// times, and forgetting what the AI was told.
 package routine
 
 import (
@@ -33,5 +33,8 @@ func Step(ctx context.Context, st *store.Store) {
 	}
 	if err := st.WarnResponses(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("routine: response times", "error", err)
+	}
+	if err := st.DropAITexts(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("routine: texts of the AI", "error", err)
 	}
 }

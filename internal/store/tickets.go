@@ -201,9 +201,9 @@ func (s *Store) insertTicket(ctx context.Context, q querier, t Ticket) (int64, e
 	if t.Status != StatusNew {
 		by, responded = 0, now
 	}
-	return inserted(q.ExecContext(ctx, `INSERT INTO tickets (customer_id, title, description, status, priority, assignee_id, contact, email,
+	return inserted(q.ExecContext(ctx, `INSERT INTO tickets (id, customer_id, title, description, status, priority, assignee_id, contact, email,
 		phone, due, source, created, updated, done, accepted, plan_id, contact_id, hidden, respond_by, responded)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, null(t.CustomerID), t.Title, t.Description, t.Status,
+		VALUES (1 + MAX(COALESCE((SELECT MAX(id) FROM tickets),0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'ticket.last'),0)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, null(t.CustomerID), t.Title, t.Description, t.Status,
 		t.Priority, null(t.AssigneeID), t.Contact, t.Email, t.Phone, t.Due, t.Source, now, now, done, t.Accepted, null(t.PlanID), null(t.ContactID), t.Hidden, null(by), responded))
 }
 
@@ -289,7 +289,8 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 	})
 }
 
-// DeleteTicket removes a ticket with everything on it. A billed one stays.
+// DeleteTicket removes a ticket with everything on it, also what the AI was told about it. A billed
+// one stays. The number is not used again: it stands in mails, and customers know it.
 func (s *Store) DeleteTicket(ctx context.Context, id int64) error {
 	var paths []string
 	err := s.tx(ctx, func(tx *sql.Tx) (err error) {
@@ -297,6 +298,14 @@ func (s *Store) DeleteTicket(ctx context.Context, id int64) error {
 			return err
 		}
 		if paths, err = list(ctx, tx, func(row func(...any) error, p *string) error { return row(p) }, "SELECT path FROM files WHERE ticket_id = ?", id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM ai_texts WHERE call_id IN (SELECT id FROM ai_log WHERE ticket_id = ?
+			OR mail_id IN (SELECT id FROM mails WHERE ticket_id = ?))`, id, id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('ticket.last', ?)
+			ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`, id); err != nil {
 			return err
 		}
 		return changed(tx.ExecContext(ctx, "DELETE FROM tickets WHERE id = ?", id))

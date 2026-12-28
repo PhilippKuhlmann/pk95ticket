@@ -90,8 +90,23 @@ export async function inbox(page) {
 
 // --- log of the AI ---
 
+/** What one call was about: what went to the AI, and what came back. */
+async function aiText(x, name) {
+  const t = await api('GET', `/ai/log/${x.id}`);
+  let answer = t.answer;
+  try { answer = JSON.stringify(JSON.parse(t.answer.slice(t.answer.indexOf('{'), t.answer.lastIndexOf('}') + 1)), null, 2); } catch { /* plain text */ }
+  const box = (title, text) => html`<section class="pk-form__wide"><h3 class="pk-label">${title}</h3><div class="tk-said tk-text">${text}</div></section>`;
+  await dialog({
+    title: name(x.task), wide: true,
+    body: html`<p class="pk-muted pk-form__wide">${when(x.created)} · ${x.model}${x.number ? ` · ${x.number}` : ''}${x.result ? html`<br><b>${x.result}</b>` : ''}${x.error ? html`<br><b class="tk-bad">${x.error}</b>` : ''}</p>
+      ${box(t.images ? `Das ging an die KI, dazu ${t.images === 1 ? 'ein Bild' : `${t.images} Bilder`}` : 'Das ging an die KI', t.question)}
+      ${box('Das hat die KI geantwortet', answer || 'Es kam keine Antwort.')}
+      <details class="pk-more pk-form__wide"><summary>${icon('chevron-down')}Anweisungen, die jedes Mal mitgehen</summary><div class="tk-said tk-text">${t.rules}</div></details>`,
+  });
+}
+
 export async function aiLog(page, { query }) {
-  const [from, to] = period('month'), f = { from: query.get('from') || from, to: query.get('to') || to, task: query.get('task') || '' };
+  const [from, to] = period('month'), f = { from: query.get('from') || from, to: query.get('to') || to, task: query.get('task') || '', ticket: query.get('ticket') || '' };
   const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)), d = await api('GET', '/ai/log?' + params);
   const total = (key) => d.sums.reduce((n, x) => n + x[key], 0), name = (id) => d.tasks.find((t) => t.id === id)?.name || id, count = (n) => n.toLocaleString('de-DE');
   const calls = total('calls'), unknown = total('unknown'), failed = total('failed');
@@ -100,18 +115,20 @@ export async function aiLog(page, { query }) {
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pk-segments" role="group" aria-label="Zeitraum">${[['today', 'Heute'], ['week', 'Woche'], ['month', 'Monat'], ['last', 'Letzter Monat']].map(([v, l]) => html`<button type="button" value="${v}" aria-pressed="${period(v).join() === [f.from, f.to].join()}">${l}</button>`)}</div>
       <form class="pk-filters"><div style="width: 150px"><input class="pk-input" type="date" name="from" value="${f.from}" aria-label="Von"></div><div style="width: 150px"><input class="pk-input" type="date" name="to" value="${f.to}" aria-label="Bis"></div><select class="pk-input" name="task" aria-label="Funktion">${c.options([['', 'Alle Funktionen'], ...d.tasks.map((t) => [t.id, t.name])], f.task)}</select></form></div></section>
     <div class="pk-stats"><section><h2>${day(f.from)} bis ${day(f.to)}</h2><div>${stat('euro', c.cost(total('cost')), 'Kosten', 'netto')}${stat('sparkles', count(calls), calls === 1 ? 'Aufruf' : 'Aufrufe', `${count(total('input') + total('output'))} Tokens`)}${stat('warn', count(failed), 'Fehler', 'ohne Antwort', failed ? 'pk-stat--yellow' : '')}</div></section></div>
+    ${f.ticket ? html`<div class="pk-note"><div>Nur die Aufrufe zu <a class="pk-link" href="/tickets/${f.ticket}">T-${Number(f.ticket) + 1000}</a>.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/ai">Alle zeigen</a></div>` : ''}
     ${unknown ? html`<div class="pk-note pk-note--yellow"><div><b>Bei ${unknown === 1 ? 'einem Aufruf' : `${unknown} Aufrufen`} sind die Kosten unbekannt</b>Entweder fehlt der Preis des Modells in den Einstellungen, oder die Verbindung brach vor der Antwort ab. In der Summe sind sie nicht enthalten.</div></div>` : ''}
     ${d.sums.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Wofür</h2></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Funktion</th><th class="pk-table__num">Aufrufe</th><th class="pk-table__num">Eingabe</th><th class="pk-table__num">Ausgabe</th><th class="pk-table__num">Im Schnitt</th><th class="pk-table__num">Kosten</th></tr></thead><tbody>
       ${d.sums.map((x) => html`<tr><td><b>${name(x.task)}</b><small>${x.model}</small></td><td data-label="Aufrufe" class="pk-table__num">${count(x.calls)}</td><td data-label="Eingabe" class="pk-table__num">${count(x.input)}<small>${x.cached ? `${count(x.cached)} aus dem Cache` : ''}</small></td><td data-label="Ausgabe" class="pk-table__num">${count(x.output)}</td><td data-label="Im Schnitt" class="pk-table__num">${x.calls > x.unknown ? c.cost(x.cost / (x.calls - x.unknown)) : '–'}</td><td data-label="Kosten" class="pk-table__num"><b>${x.calls > x.unknown ? c.cost(x.cost) : 'unbekannt'}</b></td></tr>`)}</tbody></table></div></section>` : ''}
-    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Jeder Aufruf</h2></div>${d.items.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Zeit</th><th>Funktion</th><th>Für</th><th>Wer</th><th class="pk-table__num">Tokens</th><th class="pk-table__num">Dauer</th><th class="pk-table__num">Kosten</th></tr></thead><tbody>
-      ${d.items.map((x) => html`<tr><td class="tk-num">${when(x.created)}</td><td data-label="Funktion"><span>${name(x.task)}<small>${x.model}</small>${x.error ? html`<small class="tk-bad">${x.error}</small>` : ''}</span></td><td data-label="Für"><span>${x.ticket_id ? html`<a class="pk-link" href="/tickets/${x.ticket_id}">${x.number}</a>` : ''}<small>${x.subject}</small>${x.ticket_id || x.subject ? '' : '–'}</span></td><td data-label="Wer">${x.user || 'Automatisch'}</td>
-        <td data-label="Tokens" class="pk-table__num">${count(x.input)} + ${count(x.output)}</td><td data-label="Dauer" class="pk-table__num">${(x.duration / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s</td><td data-label="Kosten" class="pk-table__num">${x.cost === null ? 'unbekannt' : c.cost(x.cost)}</td></tr>`)}</tbody></table></div>
+    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Jeder Aufruf</h2></div>${d.items.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Zeit</th><th>Funktion</th><th>Für</th><th>Wer</th><th class="pk-table__num">Tokens</th><th class="pk-table__num">Dauer</th><th class="pk-table__num">Kosten</th><th><span class="pk-sr">Ansehen</span></th></tr></thead><tbody>
+      ${d.items.map((x) => html`<tr><td class="tk-num">${when(x.created)}</td><td data-label="Funktion"><span>${name(x.task)}<small>${x.model}</small>${x.result ? html`<small class="tk-result">${x.result}</small>` : ''}${x.error ? html`<small class="tk-bad">${x.error}</small>` : ''}</span></td><td data-label="Für"><span>${x.ticket_id ? html`<a class="pk-link" href="/tickets/${x.ticket_id}">${x.number}</a>` : ''}<small>${x.subject}</small>${x.ticket_id || x.subject ? '' : '–'}</span></td><td data-label="Wer">${x.user || 'Automatisch'}</td>
+        <td data-label="Tokens" class="pk-table__num">${count(x.input)} + ${count(x.output)}</td><td data-label="Dauer" class="pk-table__num">${(x.duration / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} s</td><td data-label="Kosten" class="pk-table__num">${x.cost === null ? 'unbekannt' : c.cost(x.cost)}</td><td class="pk-table__act">${x.has_text ? act('text', x.id, 'Frage und Antwort ansehen', 'eye') : ''}</td></tr>`)}</tbody></table></div>
       ${calls > d.items.length ? html`<div class="pk-panel__foot"><span>Die letzten ${d.items.length} von ${count(calls)}. Alle stehen in der CSV-Datei.</span></div>` : ''}` : c.empty('sparkles', 'Keine Aufrufe in diesem Zeitraum', 'Sobald die KI etwas liest oder schreibt, steht es hier.')}</section>
-    <p class="pk-help">Tokens sind Eingabe + Ausgabe. Die Kosten sind aus den Preisen in den Einstellungen berechnet, netto. Hetzner rundet auf der Rechnung je Monat, Modell und Token-Art auf volle Cent auf, sie fällt deshalb etwas höher aus. Was gefragt und geantwortet wurde, steht hier nicht.</p>`;
+    <p class="pk-help">Tokens sind Eingabe + Ausgabe. Die Kosten sind aus den Preisen in den Einstellungen berechnet, netto. Hetzner rundet auf der Rechnung je Monat, Modell und Token-Art auf volle Cent auf, sie fällt deshalb etwas höher aus. Frage und Antwort öffnest du mit dem Auge. Sie werden nach der Zeit gelöscht, die in den Einstellungen steht, und mit ihrem Ticket.</p>`;
+  onAct(page, { text: (id) => aiText(d.items.find((x) => String(x.id) === id), name) });
   const form = page.querySelector('form'), show = (v) => go('/ai?' + new URLSearchParams(Object.entries(v).filter(([, x]) => x)), true);
   form.addEventListener('submit', (e) => e.preventDefault());
-  form.addEventListener('change', () => show(c.values(form)));
-  page.querySelector('.pk-segments').addEventListener('click', (e) => { if (e.target.value) { const [a, b] = period(e.target.value); show({ from: a, to: b, task: f.task }); } });
+  form.addEventListener('change', () => show({ ...c.values(form), ticket: f.ticket }));
+  page.querySelector('.pk-segments').addEventListener('click', (e) => { if (e.target.value) { const [a, b] = period(e.target.value); show({ from: a, to: b, task: f.task, ticket: f.ticket }); } });
 }
 
 // --- customers ---
