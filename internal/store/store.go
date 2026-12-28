@@ -423,9 +423,11 @@ type Settings struct {
 
 // AITask is the setting of one use of the AI.
 type AITask struct {
-	On    bool   `json:"on"`
-	Model string `json:"model"` // "" = the general one
-	Rules string `json:"rules"` // what the owner wants the AI to keep to, may be empty
+	On     bool   `json:"on"`
+	Model  string `json:"model"`   // "" = the general one
+	Rules  string `json:"rules"`   // what the owner wants the AI to keep to, may be empty
+	Base   string `json:"base"`    // instead of the built-in rules, "" = those
+	BaseOf string `json:"base_of"` // the version of the built-in ones when it was written
 }
 
 // Price is what a model costs per million tokens, in millionths of a euro without VAT.

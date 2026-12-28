@@ -18,6 +18,8 @@ Features and rules for users: `README.md` (German, keep current).
 - `internal/outbox` sends only what a person has just sent; no automatic mails to customers.
 - What the AI was asked and answered (`ai_texts`) is customer data: administrators only, gone after `ai_keep` days and with
   its ticket. Ticket numbers are never used twice (`ticket.last`).
+- A prompt is `Rules` (built in, the owner may replace them: `AITask.Base`) and `Fixed` (protection and form of the answer,
+  always last, never editable). Whatever a parser needs belongs into `Fixed`.
 - Cost of the AI: billionths of a euro; prices: millionths of a euro per million tokens; unknown is null, never 0.
 - Rights, not roles, are checked (`store.Right…`, `User.Can`, in the browser `can()`); a role is a set of them, only role 1
   has `admin`. A new route needs a line in `TestRights`. Technicians never decide what is charged: the server ignores

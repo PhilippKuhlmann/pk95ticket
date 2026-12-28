@@ -53,7 +53,9 @@ func effort(model string) string {
 
 // Prompt is one question to a model.
 type Prompt struct {
-	System string
+	Rules  string // built in, the owner may replace them
+	Fixed  string // always goes along
+	System string // the whole, made by With
 	User   string
 	Schema any // the response_format, nil for plain text
 	Images []Image

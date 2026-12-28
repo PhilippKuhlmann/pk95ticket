@@ -7,6 +7,8 @@ package assist
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
@@ -23,18 +25,53 @@ type Task struct {
 	Name string `json:"name"`
 	Text string `json:"text"`
 	Hint string `json:"hint"` // an example of instructions for it
+
+	Rules   string `json:"rules"`   // built in, may be replaced
+	Fixed   string `json:"fixed"`   // may not
+	Version string `json:"version"` // of the built-in rules
+}
+
+func init() {
+	for i := range Tasks {
+		sum := sha256.Sum256([]byte(Tasks[i].Rules))
+		Tasks[i].Version = hex.EncodeToString(sum[:4])
+	}
+}
+
+// KeepRules checks the replaced rules of a task before they are stored: what equals the built-in ones
+// is none, and what is new or was looked at again belongs to the built-in version of today.
+func KeepRules(id string, t, old store.AITask) store.AITask {
+	for _, k := range Tasks {
+		if k.ID != id {
+			continue
+		}
+		t.Base = strings.TrimSpace(strings.ReplaceAll(t.Base, "\r\n", "\n"))
+		switch {
+		case t.Base == "" || t.Base == k.Rules:
+			t.Base, t.BaseOf = "", ""
+		case t.Base != old.Base || t.BaseOf == k.Version:
+			t.BaseOf = k.Version
+		default:
+			t.BaseOf = old.BaseOf
+		}
+	}
+	return t
 }
 
 // Tasks are all uses that can be switched on and off.
 var Tasks = []Task{
-	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff, Text und Bilder, dazu die Namen deiner Leistungen.",
-		"Drucker sind bei uns immer Priorität Normal.\nSchreib den Namen des Programms an den Anfang des Titels."},
-	{store.AIAsk, "Rückfragen vorschlagen", "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf.",
-		"Frag bei Störungen immer nach der TeamViewer-ID.\nHöchstens drei Fragen."},
-	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Bilder seiner letzten E-Mail und deine Stichworte, keine internen Notizen.",
-		"Schreib kurz, höchstens fünf Sätze.\nBiete bei Störungen einen Rückruf an."},
-	{store.AIPolish, "Tätigkeit ausformulieren", "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
-		"Nenne immer den Namen des Programms.\nHöchstens ein Satz."},
+	{ID: store.AIMail, Name: "E-Mail zum Ticket machen", Text: "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff, Text und Bilder, dazu die Namen deiner Leistungen.",
+		Hint:  "Drucker sind bei uns immer Priorität Normal.\nSchreib den Namen des Programms an den Anfang des Titels.",
+		Rules: ai.TicketRules, Fixed: ai.TicketFixed},
+	{ID: store.AIAsk, Name: "Rückfragen vorschlagen", Text: "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf.",
+		Hint:  "Frag bei Störungen immer nach der TeamViewer-ID.\nHöchstens drei Fragen.",
+		Rules: ai.AskRules, Fixed: ai.AskFixed},
+	{ID: store.AIReply, Name: "Antwort entwerfen", Text: "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Bilder seiner letzten E-Mail und deine Stichworte, keine internen Notizen.",
+		Hint:  "Schreib kurz, höchstens fünf Sätze.\nBiete bei Störungen einen Rückruf an.",
+		Rules: ai.ReplyRules, Fixed: ai.ReplyFixed},
+	{ID: store.AIPolish, Name: "Tätigkeit ausformulieren", Text: "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
+		Hint:  "Nenne immer den Namen des Programms.\nHöchstens ein Satz.",
+		Rules: ai.PolishRules, Fixed: ai.PolishFixed},
 }
 
 // ErrOff: this use of the AI is switched off.
@@ -85,7 +122,11 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	}
 	start := time.Now()
 	client := &ai.Client{URL: set.AIURL, Token: token, Model: model}
-	p = p.WithRules(set.AIInfo, set.AITasks[job.Task].Rules)
+	own := set.AITasks[job.Task]
+	if job.Task == store.AICheck { // tests what a mail would get
+		own = set.AITasks[store.AIMail]
+	}
+	p = p.With(own.Base, set.AIInfo, own.Rules)
 	answer, usage, err := client.Chat(ctx, p)
 	result := ""
 	if err == nil {

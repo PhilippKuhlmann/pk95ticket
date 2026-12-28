@@ -97,7 +97,7 @@ func newAI(t *testing.T) *fakeAI {
 			return
 		}
 		content := f.answer
-		if strings.Contains(string(raw), "nachfragen muss") {
+		if strings.Contains(string(raw), "fehlenden Angaben") {
 			content = f.ask
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": content}}},

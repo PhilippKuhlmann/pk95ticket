@@ -207,7 +207,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 		if err != nil {
 			return err
 		}
-		p := ai.TicketPrompt(ai.Mail{From: mail.FromName, Subject: mail.Subject, Text: mail.Text, Received: time.Unix(mail.Received, 0), Services: []string{"Fernwartung", "Techniker vor Ort", "Projektarbeit"}})
+		p := ai.TicketPrompt(ai.Mail{From: mail.FromName, Subject: mail.Subject, Text: mail.Text, Received: time.Unix(mail.Received, 0), Services: []string{"Fernwartung", "Techniker vor Ort", "Projektarbeit"}}).With("", "", "")
 		answer := []string{
 			`{"is_request":true,"title":"Praxisprogramm: Datenbank nicht erreichbar, alle Arbeitsplätze betroffen","description":"Kein Arbeitsplatz der Praxis kommt mehr in das Praxisprogramm.","priority":"urgent","contact":"Petra Klein","phone":"030 5550121","due":"","services":[{"number":1,"note":"Datenbank des Praxisprogramms prüfen"}]}`,
 			`{"is_request":true,"title":"Anfrage: Datensicherung prüfen lassen","description":"Interessent sucht jemanden, der die vorhandene Datensicherung prüft.","priority":"low","contact":"Sven Neu","phone":"","due":"","services":[{"number":2,"note":"Vorhandene Datensicherung prüfen"}]}`,

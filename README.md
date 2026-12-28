@@ -198,7 +198,8 @@ Eine Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
 Alles, wofür die KI benutzt wird, steht unter **Einstellungen → KI → Funktionen**: einzeln abschaltbar und auf Wunsch mit
 eigenem Modell. Zu jeder Funktion kannst du **eigene Anweisungen** schreiben, zum Beispiel „Höchstens fünf Sätze“. Was
 die KI überall wissen soll, etwa Öffnungszeiten, steht unter **Infos für die KI**. Beides geht bei jedem Aufruf mit und
-kostet ein paar Tokens. Steht unter Postfach eine Signatur, entfernt PK95 Ticket Gruß und Signatur aus Entwürfen der KI.
+kostet ein paar Tokens. Auch die **eingebauten Regeln** jeder Funktion kannst du dort ändern und wieder zurücksetzen. Fest
+bleiben nur die Form der Antwort und der Schutz davor, dass jemand der KI in einer E-Mail Befehle gibt. Steht unter Postfach eine Signatur, entfernt PK95 Ticket Gruß und Signatur aus Entwürfen der KI.
 
 Das **KI-Protokoll** (nur für Administratoren) zeigt jeden Aufruf. Die Kosten rechnet PK95 Ticket aus den
 Tokens, die Hetzner meldet, und den Preisen in den Einstellungen. Die Preise ruft es nicht selbst ab. Die Rechnung von

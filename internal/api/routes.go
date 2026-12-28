@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -1225,7 +1226,11 @@ type settingsInput struct {
 	TelegramToken string `json:"telegram_token"`
 }
 
-const maxRules = 4000 // characters of instructions for the AI, sent with every call
+// Characters of instructions for the AI, sent with every call.
+const (
+	maxRules = 4000
+	maxBase  = 8000
+)
 
 func local(host string) bool {
 	ip := net.ParseIP(host)
@@ -1239,6 +1244,7 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	if err != nil {
 		return nil, err
 	}
+	tasks := maps.Clone(old.AITasks) // decoding writes into the map
 	in := settingsInput{Settings: old}
 	in.AIPrices = nil // a list replaces the old one, otherwise nothing could be removed from it
 	if in, err = decodeInto(r, in); err != nil {
@@ -1275,6 +1281,8 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	in.AIInfo = c.limit("ai_info", in.AIInfo, maxRules)
 	for id, t := range in.AITasks {
 		t.Rules = c.limit("rules:"+id, t.Rules, maxRules)
+		t = assist.KeepRules(id, t, tasks[id])
+		t.Base = c.limit("base:"+id, t.Base, maxBase)
 		in.AITasks[id] = t
 	}
 	in.SMTPHost, in.SMTPUser = c.limit("smtp_host", in.SMTPHost, 200), c.limit("smtp_user", in.SMTPUser, 200)

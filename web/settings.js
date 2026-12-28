@@ -113,6 +113,13 @@ async function mailbox(el) {
 
 const perMillion = (v) => (v / 1e6).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 6, useGrouping: false });
 
+/** The built-in rules of a use, to be written anew, and what stays as it is. */
+const rulesOf = (t, v) => html`<details class="pk-more pk-form__wide"><summary>${icon('chevron-down')}<span>Eingebaute Regeln <span class="pk-badge pk-badge--blue" data-changed="${t.id}"${v.base ? '' : html` hidden`}>Geändert</span></span></summary><div class="pk-stack">
+    ${v.base && v.base_of !== t.version ? html`<div class="pk-note pk-note--yellow"><div><b>Die eingebauten Regeln sind inzwischen neuer als deine</b>Vergleiche sie hier. Willst du etwas übernehmen, trag es unten ein.<div class="tk-said tk-text">${t.rules}</div></div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-keep="${t.id}">Meine behalten</button></div>` : ''}
+    ${field('Regeln', area(`base:${t.id}`, v.base || t.rules, { rows: 14, maxlength: 8000 }), { help: 'Ändere hier, wie die KI arbeitet. Für kleine Ergänzungen reichen meist deine Anweisungen oben, sie gehen diesen Regeln vor.' })}
+    <div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-reset="${t.id}">${icon('refresh')} Auf eingebaute Regeln zurücksetzen</button></div>
+    <div><span class="pk-label">Kommt immer dazu und bleibt fest</span><div class="tk-said tk-text">${t.fixed}</div></div></div></details>`;
+
 async function ai(el) {
   const { settings: s, tasks, ai_token_set: isSet } = await api('GET', '/settings');
   const known = Object.keys(s.ai_prices).sort(), models = (value) => [...new Set([...known, ...(value ? [value] : [])])].map((m) => [m, m]);
@@ -123,6 +130,7 @@ async function ai(el) {
     ${panel('Infos für die KI', html`${field('Was die KI über euch wissen soll', area('ai_info', s.ai_info, { rows: 5, maxlength: 4000, placeholder: 'Zum Beispiel:\nWir sind ein IT-Dienstleister für Arztpraxen.\nErreichbar Mo bis Fr 8 bis 17 Uhr, Notfälle unter 030 5550100.\nKunden siezen wir immer.' }), { wide: true, help: 'Gilt für alle Funktionen und geht bei jedem Aufruf mit an die KI. Schreib hier keine Passwörter hinein.' })}`)}
     ${panel('Funktionen', html`${tasks.map((t) => { const v = s.ai_tasks[t.id] || {}; return html`<fieldset class="pk-group pk-form__wide"><legend>${t.name}</legend><div class="pk-form">${check(`on:${t.id}`, 'Eingeschaltet', v.on, t.text)}${field('Modell', select(`model:${t.id}`, [['', `Wie oben (${s.ai_model})`], ...models(v.model)], v.model))}
       ${field('Deine Anweisungen', area(`rules:${t.id}`, v.rules, { rows: 3, maxlength: 4000, placeholder: `Zum Beispiel:\n${t.hint}` }), { wide: true, help: t.id === 'mail_ticket' ? '' : 'Grußformel und Signatur kommen vom System, wenn unter Postfach eine Signatur steht. Dazu brauchst du hier nichts zu schreiben.' })}
+      ${rulesOf(t, v)}
       ${t.id === 'mail_ticket' ? check('ai_filter', 'Werbung aussortieren', s.ai_filter, 'Aussortiertes bleibt im Postfach sichtbar und lässt sich dort doch noch zum Ticket machen.') : ''}${t.id === 'mail_ticket' ? check('ai_services', 'Passende Leistungen gleich anlegen', s.ai_services, 'Aus deinem Katalog, nur solche nach Zeit. Du trägst dann nur noch die Zeit ein.') : ''}</div></fieldset>`; })}`)}
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Modelle und Preise</h2><a class="pk-link" href="/ai">Zum KI-Protokoll</a></div><form class="pk-stack"><p class="pk-muted">Euro netto je 1 Million Tokens, daraus rechnet das Protokoll die Kosten. Eingetragen sind die Preise von Hetzner, Stand Dezember 2026. Ändert Hetzner sie, trag sie hier nach. Schon Protokolliertes behält seine Kosten.</p>
       <div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Modell</th><th>Eingabe</th><th>Aus dem Cache</th><th>Ausgabe</th><th><span class="pk-sr">Entfernen</span></th></tr></thead><tbody>${known.map((m) => row(m, s.ai_prices[m]))}</tbody></table></div>
@@ -131,7 +139,18 @@ async function ai(el) {
   tester(access, '/settings/check-ai', read, (r) => r.error ? { bad: true, text: html`<b>Das Token gilt, aber das Modell antwortet nicht wie erwartet</b>${r.error} Verfügbar sind: ${r.models.join(', ')}` } : { text: html`<b>Die KI antwortet</b>Aus der Testmail wurde: „${r.sample}“. Verfügbar sind: ${r.models.join(', ')}` });
   c.onSubmit(access, async () => { await save(read()); reload(); });
   c.onSubmit(info, (f) => save(f));
-  c.onSubmit(uses, async (f) => { await save({ ai_filter: f.ai_filter, ai_services: f.ai_services, ai_tasks: Object.fromEntries(tasks.map((t) => [t.id, { on: f[`on:${t.id}`], model: f[`model:${t.id}`], rules: f[`rules:${t.id}`] }])) }); reload(); });
+  c.onSubmit(uses, async (f) => { await save({ ai_filter: f.ai_filter, ai_services: f.ai_services, ai_tasks: Object.fromEntries(tasks.map((t) => [t.id, { on: f[`on:${t.id}`], model: f[`model:${t.id}`], rules: f[`rules:${t.id}`], base: f[`base:${t.id}`], base_of: kept.has(t.id) ? t.version : '' }])) }); reload(); });
+  const kept = new Set();
+  uses.addEventListener('input', (e) => { const id = e.target.name?.startsWith('base:') && e.target.name.slice(5); if (id) mark(id); });
+  const mark = (id) => { uses.querySelector(`[data-changed="${id}"]`).hidden = uses.elements[`base:${id}`].value.trim() === tasks.find((t) => t.id === id).rules; };
+  uses.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-reset], [data-keep]');
+    if (!b) return;
+    const id = b.dataset.reset || b.dataset.keep;
+    if (b.dataset.keep) kept.add(id); else { const el = uses.elements[`base:${id}`]; el.value = tasks.find((t) => t.id === id).rules; el.dispatchEvent(new Event('input', { bubbles: true })); }
+    b.closest('.pk-note')?.remove();
+    toast(b.dataset.keep ? 'Deine Regeln bleiben. Jetzt noch speichern.' : 'Die eingebauten Regeln stehen wieder da. Jetzt noch speichern.');
+  });
   prices.querySelector('[data-add]').addEventListener('click', () => { body.insertAdjacentHTML('beforeend', row()); body.lastElementChild.querySelector('input').focus(); });
   body.addEventListener('click', (e) => e.target.closest('[data-remove]')?.closest('tr').remove());
   c.onSubmit(prices, async () => {
