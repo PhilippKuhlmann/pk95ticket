@@ -194,8 +194,8 @@ func (s *Server) setup(r *request) (any, error) {
 	if !s.brake.take("setup") {
 		return nil, bad(http.StatusTooManyRequests, "Zu viele Versuche. Bitte warte 15 Minuten.")
 	}
-	want, err := os.ReadFile(s.codeFile())
-	if err != nil || len(want) < 16 || subtle.ConstantTimeCompare(want, []byte(strings.TrimSpace(in.Code))) != 1 {
+	want := s.setupCode()
+	if want == "" || subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(in.Code))) != 1 {
 		return nil, &problem{Status: http.StatusUnprocessableEntity, Text: "Bitte prüfe die Eingaben.", Fields: checks{"code": "Der Code stimmt nicht. Er steht im Protokoll des Servers."}}
 	}
 	s.brake.reset("setup")

@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -191,6 +193,51 @@ func TestAccess(t *testing.T) {
 	admin.do("PUT", "/api/users/2", object{"login": "tech", "name": "Technik", "role": "technician", "active": false}, 200)
 	tech.do("GET", "/api/tickets", nil, 401)
 	admin.do("PUT", "/api/users/1", object{"login": "admin", "name": "Chef", "role": "technician", "active": true}, 409)
+}
+
+func TestSetup(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := s.PrepareSetup(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "setup-code")
+	if raw, _ := os.ReadFile(file); string(raw) != code+"\n" {
+		t.Errorf("the file has to end with a line break: %q", raw)
+	}
+	if again, _ := s.PrepareSetup(0); again != code {
+		t.Errorf("a restart keeps the code, got %q", again)
+	}
+	// a file of 0.1.0 has no line break and stays valid
+	if err := os.WriteFile(file, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.PrepareSetup(0); again != code {
+		t.Errorf("an old file keeps its code, got %q", again)
+	}
+
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &client{t, srv.URL, &http.Client{Jar: jar}, st}
+	in := object{"code": code + "x", "name": "Chef", "login": "chef", "password": "password-1"}
+	c.do("POST", "/api/setup", in, 422)
+	in["code"] = " " + code + "\n"
+	c.do("POST", "/api/setup", in, 200)
+	c.do("GET", "/api/settings", nil, 200)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Error("the code is used up after the setup")
+	}
+	c.do("POST", "/api/setup", in, 422)
 }
 
 func TestGuessingIsSlowedDown(t *testing.T) {

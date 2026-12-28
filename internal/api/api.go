@@ -356,17 +356,28 @@ func (r *request) token() string {
 // codeFile holds the code for setting up the first administrator.
 func (s *Server) codeFile() string { return filepath.Join(s.DataDir, "setup-code") }
 
-// PrepareSetup writes a setup code if there is no user yet, and returns it.
+// setupCode reads the stored code, "" if there is none.
+func (s *Server) setupCode() string {
+	b, err := os.ReadFile(s.codeFile())
+	code := strings.TrimSpace(string(b))
+	if err != nil || len(code) < 16 {
+		return ""
+	}
+	return code
+}
+
+// PrepareSetup writes a setup code if there is no user yet, and returns it. The file ends with a
+// line break: without one, zsh shows a % behind the code, which then gets copied along.
 func (s *Server) PrepareSetup(users int) (string, error) {
 	if users > 0 {
 		_ = os.Remove(s.codeFile())
 		return "", nil
 	}
-	if b, err := os.ReadFile(s.codeFile()); err == nil && len(b) >= 16 {
-		return string(b), nil
+	if code := s.setupCode(); code != "" {
+		return code, nil
 	}
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	code := hex.EncodeToString(b)
-	return code, os.WriteFile(s.codeFile(), []byte(code), 0o600)
+	return code, os.WriteFile(s.codeFile(), []byte(code+"\n"), 0o600)
 }
