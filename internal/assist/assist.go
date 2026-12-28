@@ -25,7 +25,8 @@ type Task struct {
 
 // Tasks are all uses that can be switched on and off.
 var Tasks = []Task{
-	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff und Text."},
+	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff und Text, dazu die Namen deiner Leistungen."},
+	{store.AIAsk, "Rückfragen vorschlagen", "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf."},
 	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden und deine Stichworte, keine internen Notizen."},
 }
 
@@ -145,6 +146,43 @@ func (s *Service) Reply(ctx context.Context, user, ticket int64, r ai.Reply) (te
 		return err
 	})
 	return text, err
+}
+
+// Conversation is what the AI gets to see of a ticket: the matter and the mails with the customer, no
+// notes, times or prices.
+func Conversation(set store.Settings, d *store.Detail) ai.Reply {
+	r := ai.Reply{Company: set.Company, Contact: d.Contact, Title: d.Title, Description: d.Description, Status: store.StatusNames[d.Status]}
+	for i := len(d.Events) - 1; i >= 0; i-- { // stored newest first
+		if e := d.Events[i]; e.Kind == "mail" || e.Kind == "reply" {
+			r.Thread = append(r.Thread, ai.Message{Own: e.Kind == "reply", When: time.Unix(e.Created, 0), Text: e.Text})
+		}
+	}
+	return r
+}
+
+// Asks reports whether tickets are checked for missing details: a question nobody can send is not
+// worth its tokens.
+func Asks(set store.Settings) bool { return On(set, store.AIAsk) && set.SMTPOn }
+
+// FollowUp checks whether details are missing after a mail, and suggests the question. nil = nothing to ask.
+func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (*store.Suggestion, error) {
+	set, token, err := s.start(ctx, store.AIAsk)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.Store.Detail(ctx, f.TicketID)
+	if err != nil {
+		return nil, err
+	}
+	var out *store.Suggestion
+	err = s.run(ctx, set, token, Job{Task: store.AIAsk, TicketID: f.TicketID, MailID: f.MailID}, ai.AskPrompt(Conversation(set, d)), func(answer string) error {
+		missing, text, err := ai.ParseAsk(answer)
+		if err == nil && text != "" {
+			out = &store.Suggestion{To: f.To, Missing: strings.Join(missing, "\n"), Text: text}
+		}
+		return err
+	})
+	return out, err
 }
 
 // Check tests settings that need not be stored yet, with a sample mail.

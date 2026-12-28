@@ -16,6 +16,7 @@ import (
 
 	"pk95ticket/internal/ai"
 	"pk95ticket/internal/assist"
+	"pk95ticket/internal/billing"
 	"pk95ticket/internal/store"
 )
 
@@ -76,6 +77,9 @@ func (w *Worker) step(ctx context.Context) {
 	}
 	if err == nil {
 		err = w.Process(ctx)
+	}
+	if err == nil {
+		err = w.FollowUp(ctx)
 	}
 	if err != nil && ctx.Err() == nil {
 		slog.Error("inbox", "error", err)
@@ -147,6 +151,47 @@ func (w *Worker) Process(ctx context.Context) error {
 	return nil
 }
 
+// FollowUp lets the AI check the latest mails for missing details. It is an extra: if it fails for
+// good, the ticket simply has no suggestion.
+func (w *Worker) FollowUp(ctx context.Context) error {
+	w.processing.Lock()
+	defer w.processing.Unlock()
+	due, err := w.Store.FollowUps(ctx)
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	set, err := w.Store.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range due {
+		var g *store.Suggestion
+		if t, err := w.Store.Ticket(ctx, f.TicketID); err != nil {
+			return err
+		} else if assist.Asks(set) && t.Status != store.StatusDone && t.Billed == 0 {
+			g, err = w.AI.FollowUp(ctx, f)
+			var failed *ai.Error
+			switch {
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case errors.As(err, &failed):
+				if failed.Retry && f.Attempt <= len(waits) {
+					if err := w.Store.PostponeFollowUp(ctx, f, max(waits[f.Attempt-1], failed.After)); err != nil {
+						return err
+					}
+					continue
+				}
+			case err != nil && !errors.Is(err, assist.ErrOff):
+				return err
+			}
+		}
+		if err := w.Store.EndFollowUp(ctx, f, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // MakeTicket turns a mail into a ticket because somebody asked for it, also a sorted out one. It
 // does not wait for the AI: the store lets only the first of the two make a ticket of the mail.
 func (w *Worker) MakeTicket(ctx context.Context, id int64) (int64, error) {
@@ -188,7 +233,7 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 		return err
 	}
 	if ticket != 0 {
-		return w.finish(w.Store.MailToTicket(ctx, m, store.Ticket{ID: ticket}, files, "Zum Ticket hinzugefügt"))
+		return w.finish(w.Store.MailToTicket(ctx, m, store.Ticket{ID: ticket}, nil, files, "Zum Ticket hinzugefügt"))
 	}
 
 	t := store.Ticket{CustomerID: customer, Title: m.Subject, Description: m.Text, Status: store.StatusNew, Priority: "normal",
@@ -197,8 +242,23 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 		t.Title = "E-Mail ohne Betreff"
 	}
 	info := "Aus E-Mail angelegt, ohne KI"
+	var services []store.Position
 	if assist.On(set, store.AIMail) {
-		s, err := w.AI.Ticket(ctx, m.ID, ai.Mail{From: m.FromName, Subject: m.Subject, Text: m.Text, Received: time.Unix(m.Received, 0)})
+		q := ai.Mail{From: m.FromName, Subject: m.Subject, Text: m.Text, Received: time.Unix(m.Received, 0)}
+		var catalog []store.Service // only those by time: a call-out that never happened must not be handed over
+		if set.AIServices {
+			all, err := w.Store.Services(ctx)
+			if err != nil {
+				return err
+			}
+			for _, v := range all {
+				if v.Unit == billing.Hour && !v.Archived {
+					catalog = append(catalog, v)
+					q.Services = append(q.Services, v.Name)
+				}
+			}
+		}
+		s, err := w.AI.Ticket(ctx, m.ID, q)
 		var failed *ai.Error
 		switch {
 		case errors.As(err, &failed):
@@ -219,6 +279,10 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 			info = "Von der KI aus einer E-Mail angelegt"
 			t.Source = "ai"
 			t.Priority, t.Due, t.Phone = s.Priority, s.Due, s.Phone
+			for _, x := range s.Services {
+				v := catalog[x.Index]
+				services = append(services, store.Position{ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Interval: v.Interval, Note: x.Note, Billable: true})
+			}
 			if s.Title != "" {
 				t.Title = s.Title
 			}
@@ -232,7 +296,7 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 	} else if byHand {
 		info = "Von Hand aus einer E-Mail angelegt"
 	}
-	return w.finish(w.Store.MailToTicket(ctx, m, t, files, info))
+	return w.finish(w.Store.MailToTicket(ctx, m, t, services, files, info))
 }
 
 func (w *Worker) finish(id int64, err error) error {

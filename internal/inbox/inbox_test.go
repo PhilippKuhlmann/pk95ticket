@@ -63,6 +63,7 @@ type fakeAI struct {
 	*httptest.Server
 	status  int
 	answer  string
+	ask     string // the answer to "are details missing?"
 	before  func()
 	asked   []map[string]any
 	headers []http.Header
@@ -86,7 +87,11 @@ func newAI(t *testing.T) *fakeAI {
 			http.Error(w, "error", f.status)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": f.answer}}},
+		content := f.answer
+		if strings.Contains(string(raw), "nachfragen muss") {
+			content = f.ask
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": content}}},
 			"usage": map[string]any{"prompt_tokens": 1000, "completion_tokens": 200, "prompt_tokens_details": map[string]any{"cached_tokens": 400}}})
 	}))
 	t.Cleanup(f.Close)
@@ -329,6 +334,113 @@ func TestByHandWhileTheAIReads(t *testing.T) {
 	x.ok(err)
 	if len(d.Files) != 1 {
 		t.Errorf("files: %+v", d.Files)
+	}
+}
+
+func TestAIAddsServices(t *testing.T) {
+	x := newWorld(t)
+	for _, v := range []store.Service{{Name: "Alt", Unit: "hour", Archived: true}, {Name: "Anfahrt", Unit: "flat"}, {Name: "Fernwartung", Unit: "hour", Interval: 5}, {Name: "Vor Ort", Unit: "hour"}} {
+		_, err := x.st.SaveService(x.ctx, v)
+		x.ok(err)
+	}
+	// the model may only choose from the list, each service once
+	x.ai.answer = suggestion(map[string]any{"services": []any{map[string]any{"number": 1, "note": "Papierstau\nbeheben"}, map[string]any{"number": 1, "note": "noch mal"}, map[string]any{"number": 7, "note": "?"}, map[string]any{"number": 0, "note": "?"}}})
+	x.box.deliver(t, first)
+	x.run()
+	d, err := x.st.Detail(x.ctx, x.tickets()[0].ID)
+	x.ok(err)
+	if len(d.Positions) != 1 || d.Positions[0].Name != "Fernwartung" || d.Positions[0].Interval != 5 || d.Positions[0].Note != "Papierstau beheben" || d.Status != "new" {
+		t.Errorf("services: %+v", d.Positions)
+	}
+	if len(d.Bill.Lines) != 0 {
+		t.Error("a planned service without times is not handed over")
+	}
+	if sent := fmt.Sprint(x.ai.asked[0]["messages"]); !strings.Contains(sent, "2. Vor Ort") || strings.Contains(sent, "Alt") || strings.Contains(sent, "Anfahrt") {
+		t.Errorf("the list for the model: %s", sent)
+	}
+}
+
+func TestFollowUp(t *testing.T) {
+	x := newWorld(t)
+	set, err := x.st.Settings(x.ctx)
+	x.ok(err)
+	ask := func() *store.Suggestion {
+		t.Helper()
+		x.ok(x.w.FollowUp(x.ctx))
+		d, err := x.st.Detail(x.ctx, x.tickets()[0].ID)
+		x.ok(err)
+		return d.Suggestion
+	}
+	const question = `{"ask": true, "missing": ["Modell des Druckers"], "text": "Guten Tag,\n\nwelcher Drucker ist es?"}`
+	x.ai.answer, x.ai.ask = suggestion(nil), question
+	x.box.deliver(t, first)
+	x.run()
+	if ask() != nil || len(x.ai.asked) != 1 {
+		t.Error("as long as nobody can send it, a question is not worth its tokens")
+	}
+
+	set.SMTPOn = true
+	x.ok(x.st.SaveSettings(x.ctx, set))
+	mail := func(id, text string) {
+		x.box.deliver(t, "From: erika@muster.example\nSubject: AW\nMessage-ID: <"+id+"@muster.example>\nReferences: <first@muster.example>\n\n"+text+"\n")
+		x.run()
+	}
+	mail("a", "Er blinkt.")
+	g := ask()
+	if g == nil || g.To != "erika@muster.example" || g.Missing != "Modell des Druckers" || g.Text != "Guten Tag,\n\nwelcher Drucker ist es?" {
+		t.Fatalf("suggestion: %+v", g)
+	}
+	if n := len(x.ai.asked); ask() == nil || len(x.ai.asked) != n {
+		t.Error("each mail is checked once")
+	}
+	id := x.tickets()[0].ID
+	x.ok(x.st.AddSent(x.ctx, id, "own@example.com", "Max", "Welcher Drucker?"))
+	if ask() != nil {
+		t.Error("with an answer sent the suggestion is over")
+	}
+
+	// the customer answers and everything is clear
+	x.ai.ask = `{"ask": false, "missing": [], "text": ""}`
+	mail("b", "Der im Empfang.")
+	if ask() != nil {
+		t.Error("nothing to ask")
+	}
+
+	// somebody answers while the AI still reads
+	x.ai.ask = question
+	mail("c", "Noch etwas.")
+	x.ai.before = func() { x.ok(x.st.AddSent(x.ctx, id, "own2@example.com", "Max", "Ja?")) }
+	if ask() != nil {
+		t.Error("the answer of a person counts more")
+	}
+	x.ai.before = nil
+
+	// a failing AI is tried again and then given up; the ticket stays as it is
+	saved := waits
+	waits = []time.Duration{0, 0, 0}
+	defer func() { waits = saved }()
+	mail("d", "Hallo?")
+	x.ai.status = 503
+	before := len(x.ai.asked)
+	for range 6 {
+		if ask() != nil {
+			t.Error("no suggestion without the AI")
+		}
+	}
+	if n := len(x.ai.asked) - before; n != 4 {
+		t.Errorf("attempts: %d", n)
+	}
+	x.ai.status = 200
+	mail("e", "Und?")
+	if ask() == nil {
+		t.Fatal("a new mail is checked again")
+	}
+	tk, err := x.st.Ticket(x.ctx, id)
+	x.ok(err)
+	tk.Status = store.StatusDone
+	x.ok(x.st.UpdateTicket(x.ctx, *tk, "Max"))
+	if ask() != nil {
+		t.Error("a done ticket has nothing to ask")
 	}
 }
 

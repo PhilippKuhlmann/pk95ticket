@@ -116,12 +116,8 @@ func (s *Server) replyDraft(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := ai.Reply{Company: set.Company, Author: r.user.Name, Contact: d.Contact, Title: d.Title, Description: d.Description, Status: store.StatusNames[d.Status], Notes: in.Notes}
-	for i := len(d.Events) - 1; i >= 0; i-- { // stored newest first
-		if e := d.Events[i]; e.Kind == "mail" || e.Kind == "reply" {
-			q.Thread = append(q.Thread, ai.Message{Own: e.Kind == "reply", When: time.Unix(e.Created, 0), Text: e.Text})
-		}
-	}
+	q := assist.Conversation(set, d)
+	q.Author, q.Notes = r.user.Name, in.Notes
 	text, err := s.AI.Reply(r.Context(), r.user.ID, d.ID, q)
 	var failed *ai.Error
 	switch {

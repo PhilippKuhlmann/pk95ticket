@@ -5,7 +5,8 @@ Features and rules for users: `README.md` (German, keep current).
 
 - Tests: `make test`; static checks: `make check`. Demo: `.claude/launch.json` → `ticket-demo` (port 8097).
 - Code is English (identifiers, comments, routes, JSON keys, logs); only user-facing texts are German.
-- `internal/billing` is pure arithmetic: cents, thousandths, minutes. Interval: customer > service > general.
+- No money in this app, by decision of the owner: another system writes the invoices. Only what the AI costs is shown.
+- `internal/billing` is pure arithmetic: minutes and thousandths. Interval: customer > service > general.
 - `internal/store`: one connection; inside `tx` use only the `*sql.Tx`. Change the schema by appending to `migrations`.
   Everything that changes a ticket goes through `edit`, which refuses billed tickets.
 - `internal/inbox`: a mail is stored together with the mailbox cursor, then processed. It always ends as a ticket,
@@ -13,7 +14,7 @@ Features and rules for users: `README.md` (German, keep current).
   comes from the sender's address, never from the model.
 - `internal/assist` is the only way to the AI: it checks whether a use is on, picks the model and logs every call with
   its cost, also failed ones. A new use = constant in `store`, entry in `assist.Tasks`, prompt and parser in
-  `ai/tasks.go`, method in `assist`. Internal notes, prices and times never go to the AI.
+  `ai/tasks.go`, method in `assist`. Internal notes and times never go to the AI.
 - `internal/outbox` sends only what a person has just sent; no automatic mails to customers.
 - Cost of the AI: billionths of a euro; prices: millionths of a euro per million tokens; unknown is null, never 0.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.

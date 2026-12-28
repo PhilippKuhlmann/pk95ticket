@@ -33,7 +33,9 @@
   .tk-when > :first-child { grid-column: 1 / -1; }
 }
 
-/* The sum of a bill */
+.tk-fill { margin-top: 8px; }
+
+/* What a ticket hands over */
 .tk-sum { width: 100%; border-collapse: collapse; }
 .tk-sum td { padding: 6px 0; border-top: 1px solid var(--pk-line-soft); vertical-align: top; }
 .tk-sum tr:first-child td { border-top: 0; }
@@ -45,6 +47,8 @@
 .tk-write { margin-top: var(--pk-space-3); }
 .tk-write[hidden] { display: none; }
 .pk-table small.tk-bad { color: var(--pk-red-text); }
+
+[data-write] { scroll-margin-top: 80px; }
 
 /* Choosing an article */
 .tk-results { max-height: 260px; margin: 0; padding: 0; overflow-y: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); list-style: none; }

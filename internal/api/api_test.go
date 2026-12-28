@@ -98,42 +98,43 @@ func signature() string {
 func TestOrder(t *testing.T) {
 	admin, tech := newServer(t)
 	customer := tech.id("POST", "/api/customers", object{"name": "Muster GmbH", "interval": 0, "mail_match": "muster.example; chef@example.org"})
-	remote := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour", "price": 9000})
-	trip := admin.id("POST", "/api/services", object{"name": "Anfahrt", "unit": "flat", "price": 3500})
-	cable := tech.id("POST", "/api/materials", object{"number": "K1", "name": "Kabel", "unit": "m", "price": 119})
+	remote := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
+	trip := admin.id("POST", "/api/services", object{"name": "Anfahrt", "unit": "flat"})
+	cable := tech.id("POST", "/api/materials", object{"number": "K1", "name": "Kabel", "unit": "m"})
 	ticket := tech.id("POST", "/api/tickets", object{"title": "Drucker", "customer_id": customer})
 	path := fmt.Sprintf("/api/tickets/%d", ticket)
+	admin.do("PUT", fmt.Sprintf("/api/services/%d", trip), object{"name": "Anfahrt Stadt", "unit": "flat"}, 200)
+	tech.do("PUT", fmt.Sprintf("/api/materials/%d", cable), object{"number": "K1", "name": "Kabel", "unit": "m"}, 200)
+	if v, _ := admin.st.Service(context.Background(), trip); v.Name != "Anfahrt Stadt" || v.Unit != "flat" {
+		t.Errorf("changed service: %+v", v)
+	}
 
 	// the service comes along with the first time
-	tech.do("POST", path+"/times", object{"service_id": remote, "day": "2026-12-01", "start": "09:00", "end": "09:07", "billable": true}, 200)
+	tech.do("POST", path+"/times", object{"service_id": remote, "day": "2026-12-01", "start": "09:00", "end": "09:07", "billable": true, "note": "Papierstau"}, 200)
 	d := tech.do("GET", path, nil, 200)
 	position := d["positions"].([]any)[0].(map[string]any)["id"]
 	if d["status"] != "open" {
 		t.Errorf("the first time starts the ticket, status %v", d["status"])
 	}
 	tech.do("POST", path+"/times", object{"position_id": position, "day": "2026-12-01", "start": "23:55", "end": "00:05", "billable": true}, 200)
-	tech.do("POST", path+"/positions", object{"service_id": trip, "price": 3500, "quantity": 1000, "billable": true}, 200)
-	tech.do("POST", path+"/materials", object{"material_id": cable, "price": 119, "quantity": 2500, "billable": true}, 200)
+	tech.do("POST", path+"/positions", object{"service_id": trip, "quantity": 1000, "billable": true}, 200)
+	tech.do("POST", path+"/materials", object{"material_id": cable, "quantity": 2500, "billable": true}, 200)
 	tech.do("POST", path+"/times", object{"position_id": position, "day": "2026-12-01", "start": "08:00", "end": "08:00"}, 422)
 	tech.do("POST", path+"/times", object{"service_id": trip, "day": "2026-12-01", "start": "08:00", "end": "09:00"}, 422)
 
-	net := func() float64 { return tech.do("GET", path, nil, 200)["bill"].(map[string]any)["net"].(float64) }
-	const rest = 3500 + 298
-	if got := net(); got != 30*150+rest { // 7 and 10 minutes, each on its own in 15
-		t.Errorf("net %v", got)
+	billed := func() float64 { return tech.do("GET", path, nil, 200)["bill"].(map[string]any)["billed"].(float64) }
+	if got := billed(); got != 30 { // 7 and 10 minutes, each on its own in 15
+		t.Errorf("billed %v", got)
 	}
 	admin.do("PUT", "/api/settings", object{"interval": 5, "grouping": "day"}, 200)
-	if got := net(); got != 20*150+rest { // 17 together in 5
-		t.Errorf("net after new general rules %v", got)
+	if got := billed(); got != 20 { // 17 together in 5
+		t.Errorf("billed after new general rules %v", got)
 	}
 	tech.do("PUT", fmt.Sprintf("/api/customers/%d", customer), object{"name": "Muster GmbH", "interval": 60}, 200)
-	if got := net(); got != 60*150+rest { // the customer's own interval wins
-		t.Errorf("net with the customer's interval %v", got)
+	if got := billed(); got != 60 { // the customer's own interval wins
+		t.Errorf("billed with the customer's interval %v", got)
 	}
 
-	if r := tech.do("GET", path+"/report", nil, 200); r["bill"].(map[string]any)["net"].(float64) != 0 || r["prices"] != false {
-		t.Error("a report without prices must not contain any")
-	}
 	tech.do("POST", path+"/reports", object{"signer": "Erika", "signature": "data:image/png;base64,AAAA"}, 422)
 	report := tech.id("POST", path+"/reports", object{"signer": "Erika", "signature": signature()})
 
@@ -142,14 +143,14 @@ func TestOrder(t *testing.T) {
 	admin.do("POST", "/api/billing", object{"ids": []int64{ticket}}, 200)
 	admin.do("POST", "/api/billing", object{"ids": []int64{ticket}}, 409)
 
-	// from now on nothing changes: neither the ticket nor its amounts, nor the signed report
+	// from now on nothing changes: neither the ticket nor its times, nor the signed report
 	tech.do("POST", path+"/times", object{"position_id": position, "day": "2026-12-01", "start": "10:00", "end": "11:00"}, 409)
 	tech.do("PUT", path, object{"title": "Anders", "status": "open", "priority": "normal"}, 409)
 	admin.do("DELETE", path, nil, 409)
-	admin.do("PUT", "/api/settings", object{"interval": 1, "vat": 0}, 200)
+	admin.do("PUT", "/api/settings", object{"interval": 1}, 200)
 	tech.do("PUT", fmt.Sprintf("/api/customers/%d", customer), object{"name": "Muster AG"}, 200)
-	if got := net(); got != 60*150+rest {
-		t.Errorf("a billed ticket keeps its amount, got %v", got)
+	if got := billed(); got != 60 {
+		t.Errorf("a ticket that was handed over keeps its times, got %v", got)
 	}
 	if r := tech.do("GET", fmt.Sprintf("/api/reports/%d", report), nil, 200); r["data"].(map[string]any)["customer"].(map[string]any)["name"] != "Muster GmbH" {
 		t.Error("the signed report changed")
@@ -160,7 +161,14 @@ func TestOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	csv, _ := io.ReadAll(res.Body)
-	if !strings.Contains(string(csv), "Fernwartung;1,0000;Std.;90,00;90,00;19,00") || !strings.Contains(string(csv), "K1;Kabel;2,500;m;1,19;2,98;19,00") {
+	res, err = tech.http.Get(tech.url + "/api/times.csv?from=2026-12-01&to=2026-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single, _ := io.ReadAll(res.Body); !strings.Contains(string(single), "01.12.2026;09:00;09:07;7;0,1167;Technik;") || !strings.Contains(string(single), ";23:55;00:05;10;") {
+		t.Errorf("single times: %s", single)
+	}
+	if !strings.Contains(string(csv), ";Zeit;;Fernwartung;Papierstau;17;60;1,0000;Std.") || !strings.Contains(string(csv), ";Material;K1;Kabel;;;;2,500;m") {
 		t.Errorf("csv: %s", csv)
 	}
 	admin.do("DELETE", fmt.Sprintf("/api/billing/%d", ticket), nil, 200)
@@ -175,7 +183,7 @@ func TestAccess(t *testing.T) {
 	tech.do("POST", "/api/users", object{"login": "x", "name": "x", "role": "admin", "password": "password-12"}, 403)
 	tech.do("POST", "/api/services", object{"name": "x", "unit": "hour"}, 403)
 
-	service := admin.id("POST", "/api/services", object{"name": "Arbeit", "unit": "hour", "price": 1})
+	service := admin.id("POST", "/api/services", object{"name": "Arbeit", "unit": "hour"})
 	ticket := admin.id("POST", "/api/tickets", object{"title": "x"})
 	entry := admin.id("POST", fmt.Sprintf("/api/tickets/%d/times", ticket), object{"service_id": service, "day": "2026-12-01", "start": "08:00", "end": "09:00"})
 	tech.do("DELETE", fmt.Sprintf("/api/times/%d", entry), nil, 403)
@@ -294,19 +302,19 @@ func (c *client) upload(path, name, content string, want int) map[string]any {
 
 func TestImport(t *testing.T) {
 	admin, _ := newServer(t)
-	// as Excel writes it on Windows
-	r := admin.upload("/api/materials/import", "a.csv", "Artikelnummer;Bezeichnung;Einheit;Preis\r\nA1;Ger\xe4t;Stk.;1.234,50 \x80\r\nA2;Kabel;m;0,99\r\n", 200)
+	// as Excel writes it on Windows; prices of a supplier's list are left out
+	r := admin.upload("/api/materials/import", "a.csv", "Artikelnummer;Bezeichnung;Einheit;Preis\r\nA1;Ger\xe4t;Stk.;1.234,50 \x80\r\nA2;Kabel;m;\r\n", 200)
 	if r["added"] != 2.0 || r["updated"] != 0.0 {
 		t.Errorf("import: %v", r)
 	}
-	if r = admin.upload("/api/materials/import", "a.csv", "number,name,price\nA1,Gerät neu,99.90\n", 200); r["updated"] != 1.0 {
+	if r = admin.upload("/api/materials/import", "a.csv", "number,name\nA1,Gerät neu\n", 200); r["updated"] != 1.0 {
 		t.Errorf("second import: %v", r)
 	}
 	list, _, _ := admin.st.Materials(context.Background(), "gerät", false, 10)
-	if len(list) != 1 || list[0].Price != 9990 {
+	if len(list) != 1 || list[0].Name != "Gerät neu" || list[0].Unit != "Stk." {
 		t.Errorf("articles: %+v", list)
 	}
-	admin.upload("/api/materials/import", "a.csv", "Bezeichnung;Preis\nGut;1\nSchlecht;viel\n", 422)
+	admin.upload("/api/materials/import", "a.csv", "Bezeichnung;Einheit\nGut;m\n;Stk.\n", 422)
 	if _, total, _ := admin.st.Materials(context.Background(), "", true, 10); total != 2 {
 		t.Errorf("a faulty file must change nothing, now %d articles", total)
 	}
@@ -322,18 +330,5 @@ func TestFilesAreHarmless(t *testing.T) {
 	}
 	if h := res.Header; h.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
 		t.Errorf("headers: %v", h)
-	}
-}
-
-func TestParsePrice(t *testing.T) {
-	for in, want := range map[string]int64{"12": 1200, "12,5": 1250, "12.50": 1250, "1.234,56 €": 123456, "1,234.56": 123456, "1.234": 123400, "0,995": 100, "0": 0} {
-		if got, ok := parsePrice(in); !ok || got != want {
-			t.Errorf("parsePrice(%q) = %d, %v, want %d", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"", "abc", "-1", "NaN", "Inf", "1e99"} {
-		if _, ok := parsePrice(in); ok {
-			t.Errorf("parsePrice(%q) should fail", in)
-		}
 	}
 }

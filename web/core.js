@@ -19,12 +19,12 @@ export const icon = (name) => own[name]
 // --- formats ---
 
 const euros = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
-export const euro = (cents) => euros.format(cents / 100);
+/** Only what the AI costs is money here. */
+const euro = (cents) => euros.format(cents / 100);
 export const amount = (thousandths) => (thousandths / 1000).toLocaleString('de-DE', { maximumFractionDigits: 3 });
 export const plainAmount = (thousandths) => (thousandths / 1000).toLocaleString('de-DE', { maximumFractionDigits: 3, useGrouping: false });
 /** Minutes as "1:20 Std." */
 export const hours = (minutes) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')} Std.`;
-export const plainPrice = (cents) => (cents / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, useGrouping: false });
 const two = (n) => String(n).padStart(2, '0');
 export const isoDay = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 export const day = (iso) => iso ? iso.split('-').reverse().join('.') : '';
@@ -45,7 +45,7 @@ export const groupings = [['entry', 'Jede Zeit einzeln'], ['day', 'Je Leistung u
 export const statuses = [['new', 'Neu'], ['open', 'In Arbeit'], ['waiting', 'Wartet'], ['done', 'Erledigt']];
 export const priorities = [['low', 'Niedrig'], ['normal', 'Normal'], ['high', 'Hoch'], ['urgent', 'Dringend']];
 export const nameIn = (list, value) => (list.find(([v]) => v === value) || ['', ''])[1];
-export const statusBadge = (t) => t.billed ? html`<span class="pk-badge">Abgerechnet</span>`
+export const statusBadge = (t) => t.billed ? html`<span class="pk-badge">Übergeben</span>`
   : html`<span class="pk-badge ${{ new: 'pk-badge--blue', open: 'pk-badge--yellow', done: 'pk-badge--green' }[t.status] || ''}">${nameIn(statuses, t.status)}</span>`;
 export const priorityBadge = (t) => t.priority === 'urgent' ? html`<span class="pk-badge pk-badge--red">Dringend</span>` : t.priority === 'high' ? html`<span class="pk-badge pk-badge--yellow">Hoch</span>` : '';
 

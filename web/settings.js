@@ -39,10 +39,9 @@ function tester(form, path, read, answer) {
 
 async function general(el) {
   const { settings: s } = await api('GET', '/settings');
-  el.innerHTML = html`${panel('Abrechnung', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
+  el.innerHTML = html`${panel('Berechnete Zeit', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet, bevor die Zeiten ans Abrechnungssystem gehen. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
       ${field('Zusammenfassen', select('grouping', c.groupings, s.grouping), { help: 'Was zusammengezählt wird, bevor aufgerundet wird.' })}
-      <div class="pk-note pk-form__wide" data-example></div>${field('Mehrwertsteuer (%)', input('vat', (s.vat / 100).toLocaleString('de-DE'), { inputmode: 'decimal', required: true }), { required: true })}
-      ${check('prices_on_reports', 'Preise auf dem Arbeitsbericht zeigen', s.prices_on_reports, 'Sonst stehen dort nur Zeiten und Mengen.')}`)}
+      <div class="pk-note pk-form__wide" data-example></div>`)}
     ${panel('Deine Firma', html`${field('Name', input('company', s.company), { wide: true })}${field('Anschrift', area('company_address', s.company_address, { rows: 3 }))}${field('Kontakt', area('company_contact', s.company_contact, { rows: 3 }), { help: 'Steht mit Name und Anschrift auf dem Arbeitsbericht.' })}`)}`;
   const [bill, company] = el.querySelectorAll('form'), box = el.querySelector('[data-example]');
   // the same four times under every rule, so the choice explains itself
@@ -53,12 +52,14 @@ async function general(el) {
   };
   example();
   bill.addEventListener('change', example);
-  c.onSubmit(bill, (f) => save({ ...f, interval: Number(f.interval), vat: c.decimal(f.vat, 2, 'vat') }));
+  c.onSubmit(bill, (f) => save({ ...f, interval: Number(f.interval) }));
   c.onSubmit(company, (f) => save(f));
 }
 
 async function mailbox(el) {
   const { settings: s, mail_password_set: isSet, smtp_password_set: outSet } = await api('GET', '/settings');
+  // most mailboxes send through the server they are read from
+  if (!s.smtp_host && s.mail_host) Object.assign(s, { smtp_host: s.mail_host, smtp_user: s.mail_user, smtp_from: s.mail_user.includes('@') ? s.mail_user : '' });
   el.innerHTML = html`${panel('Support-Postfach', html`<p class="pk-muted pk-form__wide">Neue E-Mails werden abgerufen und werden von selbst zu Tickets. Beim ersten Abruf bleibt alles liegen, was schon im Postfach ist. Gelöscht wird dort nie etwas.</p>
       ${check('mail_on', 'Postfach abrufen', s.mail_on)}${field('Mailserver (IMAP)', input('mail_host', s.mail_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('mail_port', s.mail_port, { type: 'number', min: 1, max: 65535 }))}
       ${field('Benutzername', input('mail_user', s.mail_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('mail_password', 'Passwort', isSet)}
@@ -67,7 +68,7 @@ async function mailbox(el) {
   html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`)}
   ${panel('Antworten verschicken', html`<p class="pk-muted pk-form__wide">Damit antwortest du dem Kunden direkt aus dem Ticket. Seine Antwort darauf landet wieder im Ticket. Von selbst verschickt PK95 Ticket nie etwas.</p>
       ${check('smtp_on', 'Antworten aus dem Ticket erlauben', s.smtp_on)}${field('Mailserver (SMTP)', input('smtp_host', s.smtp_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('smtp_port', s.smtp_port, { type: 'number', min: 1, max: 65535 }))}
-      ${field('Benutzername', input('smtp_user', s.smtp_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('smtp_password', 'Passwort', outSet, 'Meist dasselbe wie beim Postfach.')}
+      ${field('Benutzername', input('smtp_user', s.smtp_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('smtp_password', 'Passwort', outSet, 'Leer lassen, wenn Server und Benutzername dieselben sind wie beim Postfach oben.')}
       ${field('Verschlüsselung', select('smtp_security', [['tls', 'SSL/TLS (Port 465)'], ['starttls', 'STARTTLS (Port 587)'], ...(s.smtp_security === 'none' ? [['none', 'Keine']] : [])], s.smtp_security))}${field('Absenderadresse', input('smtp_from', s.smtp_from, { type: 'email', placeholder: 'support@example.com' }), { help: 'Am besten die des Support-Postfachs, sonst kommen Antworten dort nicht an.' })}
       ${field('Signatur', area('signature', s.signature, { rows: 4 }), { wide: true, help: 'Steht unter jeder Antwort, mit Grußformel.' })}`,
   html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`)}`;
@@ -91,14 +92,14 @@ async function ai(el) {
       ${field('Modell', select('ai_model', models(s.ai_model), s.ai_model), { help: 'Gilt für alle Funktionen, die kein eigenes haben. Weitere Modelle trägst du unten bei den Preisen ein.' })}${field('Adresse', input('ai_url', s.ai_url, { type: 'url' }), { wide: true, help: 'Hetzner: https://inference.hetzner.com/v1. Andere Dienste mit OpenAI-Schnittstelle gehen auch.' })}`,
   html`<button type="button" class="pk-btn pk-btn--plain" data-test>KI testen</button>`)}
     ${panel('Funktionen', html`${tasks.map((t) => { const v = s.ai_tasks[t.id] || {}; return html`<fieldset class="pk-group pk-form__wide"><legend>${t.name}</legend><div class="pk-form">${check(`on:${t.id}`, 'Eingeschaltet', v.on, t.text)}${field('Modell', select(`model:${t.id}`, [['', `Wie oben (${s.ai_model})`], ...models(v.model)], v.model))}
-      ${t.id === 'mail_ticket' ? check('ai_filter', 'Werbung aussortieren', s.ai_filter, 'Aussortiertes bleibt im Postfach sichtbar und lässt sich dort doch noch zum Ticket machen.') : ''}</div></fieldset>`; })}`)}
+      ${t.id === 'mail_ticket' ? check('ai_filter', 'Werbung aussortieren', s.ai_filter, 'Aussortiertes bleibt im Postfach sichtbar und lässt sich dort doch noch zum Ticket machen.') : ''}${t.id === 'mail_ticket' ? check('ai_services', 'Passende Leistungen gleich anlegen', s.ai_services, 'Aus deinem Katalog, nur solche nach Zeit. Du trägst dann nur noch die Zeit ein.') : ''}</div></fieldset>`; })}`)}
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Modelle und Preise</h2><a class="pk-link" href="/ai">Zum KI-Protokoll</a></div><form class="pk-stack"><p class="pk-muted">Euro netto je 1 Million Tokens, daraus rechnet das Protokoll die Kosten. Eingetragen sind die Preise von Hetzner, Stand Dezember 2026. Ändert Hetzner sie, trag sie hier nach. Schon Protokolliertes behält seine Kosten.</p>
       <div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Modell</th><th>Eingabe</th><th>Aus dem Cache</th><th>Ausgabe</th><th><span class="pk-sr">Entfernen</span></th></tr></thead><tbody>${known.map((m) => row(m, s.ai_prices[m]))}</tbody></table></div>
       <div class="pk-actions pk-actions--end"><button type="button" class="pk-btn pk-btn--plain" data-add>${icon('plus')} Modell hinzufügen</button><button type="submit" class="pk-btn">Speichern</button></div></form></section>`;
   const [access, uses, prices] = el.querySelectorAll('form'), read = () => c.values(access), body = prices.querySelector('tbody');
   tester(access, '/settings/check-ai', read, (r) => r.error ? { bad: true, text: html`<b>Das Token gilt, aber das Modell antwortet nicht wie erwartet</b>${r.error} Verfügbar sind: ${r.models.join(', ')}` } : { text: html`<b>Die KI antwortet</b>Aus der Testmail wurde: „${r.sample}“. Verfügbar sind: ${r.models.join(', ')}` });
   c.onSubmit(access, async () => { await save(read()); reload(); });
-  c.onSubmit(uses, async (f) => { await save({ ai_filter: f.ai_filter, ai_tasks: Object.fromEntries(tasks.map((t) => [t.id, { on: f[`on:${t.id}`], model: f[`model:${t.id}`] }])) }); reload(); });
+  c.onSubmit(uses, async (f) => { await save({ ai_filter: f.ai_filter, ai_services: f.ai_services, ai_tasks: Object.fromEntries(tasks.map((t) => [t.id, { on: f[`on:${t.id}`], model: f[`model:${t.id}`] }])) }); reload(); });
   prices.querySelector('[data-add]').addEventListener('click', () => { body.insertAdjacentHTML('beforeend', row()); body.lastElementChild.querySelector('input').focus(); });
   body.addEventListener('click', (e) => e.target.closest('[data-remove]')?.closest('tr').remove());
   c.onSubmit(prices, async () => {

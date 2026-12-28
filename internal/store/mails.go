@@ -163,8 +163,8 @@ func (s *Store) ThreadTicket(ctx context.Context, m *Mail, numbers []int64, cust
 // ErrMailDone: the mail already became a ticket.
 var ErrMailDone = errors.New("mail is already a ticket")
 
-// MailToTicket makes a ticket of a mail (t.ID 0) or adds the mail to the ticket t.ID, in one step.
-func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, uploads []Upload, info string) (id int64, err error) {
+// MailToTicket makes a ticket of a mail (t.ID 0), with the given services, or adds the mail to the ticket t.ID, in one step.
+func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, services []Position, uploads []Upload, info string) (id int64, err error) {
 	files, err := s.writeFiles(uploads)
 	if err == nil {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
@@ -181,6 +181,12 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, uploads []U
 				}
 				if err := s.addEvent(ctx, tx, id, Event{Kind: "event", Author: "PK95 Ticket", Text: info}); err != nil {
 					return err
+				}
+				for _, p := range services { // without times: whoever does the work fills them in
+					p.TicketID = id
+					if _, err := savePosition(ctx, tx, p); err != nil {
+						return err
+					}
 				}
 			} else if err := unlocked(ctx, tx, id); err != nil {
 				return err
@@ -206,7 +212,10 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, uploads []U
 			if err := s.insertFiles(ctx, tx, id, files); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, "UPDATE mails SET state = ?, ticket_id = ?, info = ? WHERE id = ?", MailTicket, id, info, m.ID)
+			_, err := tx.ExecContext(ctx, "UPDATE mails SET state = ?, ticket_id = ?, info = ?, follow_up = 1, next_try = 0 WHERE id = ?", MailTicket, id, info, m.ID)
+			if err == nil { // a question to the mail before this one is out of date
+				_, err = tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ?", id)
+			}
 			return err
 		})
 	}
@@ -228,6 +237,9 @@ func (s *Store) Thread(ctx context.Context, ticket int64) ([]string, error) {
 func (s *Store) AddSent(ctx context.Context, ticket int64, messageID, author, text string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO sent (message_id, ticket_id, created) VALUES (?,?,?)", messageID, ticket, s.now().Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ?", ticket); err != nil {
 			return err
 		}
 		return s.addEvent(ctx, tx, ticket, Event{Kind: "reply", Author: author, Text: text})

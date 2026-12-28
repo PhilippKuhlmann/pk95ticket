@@ -1,7 +1,7 @@
 # PK95 Ticket
 
 Ticketsystem für IT-Dienstleister, im Büro und auf dem Handy beim Kunden: vom Anruf oder der E-Mail über Zeiten,
-Leistungen und Material bis zum unterschriebenen Arbeitsbericht und zur Abrechnung. Ein einziges Go-Programm mit
+Leistungen und Material bis zum unterschriebenen Arbeitsbericht und zur Übergabe an dein Abrechnungssystem. Ein einziges Go-Programm mit
 SQLite, Oberfläche im PK95-Design.
 
 ## Funktionen
@@ -13,11 +13,11 @@ SQLite, Oberfläche im PK95-Design.
 - **Material** aus der eigenen Datenbank (CSV-Import) oder frei eingetragen.
 - **Arbeitsbericht** mit Unterschrift auf dem Handy oder Tablet, zum Drucken oder als PDF. Der unterschriebene Stand
   bleibt, wie er war.
-- **Abrechnung:** erledigte Tickets sammeln, als CSV herunterladen und als abgerechnet markieren. Danach stehen die
-  Beträge fest. Rechnungen schreibt PK95 Ticket nicht.
+- **Übergabe:** erledigte Tickets sammeln, als CSV herunterladen und als übergeben markieren. Danach ändern sie sich
+  nicht mehr. PK95 Ticket kennt nur Zeiten und Mengen, kein Geld: Preise und Rechnungen macht dein anderes System.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
-- **Antworten** an den Kunden direkt aus dem Ticket, auf Wunsch mit einem Entwurf der KI. Verschickt wird nur, was du
-  selbst abschickst.
+- **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
+  Rückfrage bereit. Verschickt wird nur, was du selbst abschickst.
 - **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV.
 
 ## Ausprobieren
@@ -53,7 +53,7 @@ Davor gehört ein Reverse-Proxy mit HTTPS, zum Beispiel PK95 Proxy.
 **Sichern:** den ganzen Datenordner, am besten bei angehaltenem Container. `secret.key` gehört dazu, ohne sie lassen
 sich Postfach-Passwort und KI-Token nicht mehr lesen.
 
-## So wird abgerechnet
+## So wird die Zeit berechnet
 
 Unter **Einstellungen → Allgemein** stehen Takt und Zusammenfassung für alle. Aufgerundet wird immer auf den vollen Takt.
 
@@ -70,7 +70,10 @@ zweite Fernwartung mit 12 Minuten. Gearbeitet sind 33 Minuten.
 | Je Leistung im Ticket | 30 + 15 = 45 Minuten |
 | Gleiche Leistungen im ganzen Ticket | 45 Minuten |
 
-Preis und Takt einer Leistung übernimmt das Ticket beim Hinzufügen; spätere Änderungen am Katalog lassen es in Ruhe.
+Den Takt einer Leistung übernimmt das Ticket beim Hinzufügen; spätere Änderungen am Katalog lassen es in Ruhe.
+
+**Zwei CSV-Dateien** gibt es für das andere System: unter **Übergabe** je Ticket und Leistung die gerundete Zeit, dazu
+Pauschalen und Material, unter **Zeiten** jede einzelne Zeit ungerundet mit Datum, Uhrzeit und Techniker.
 
 ## Postfach und KI einrichten
 
@@ -88,6 +91,8 @@ Was mit einer E-Mail passiert:
   Ebenso mit der Ticketnummer im Betreff, wenn der Absender zum Ticket oder zum Kunden gehört.
 - Sonst schreibt die KI Titel, Beschreibung, Priorität, Ansprechpartner, Rückrufnummer und Termin. Die E-Mail selbst
   und ihre Anhänge stehen immer mit am Ticket.
+- Dazu legt sie passende Leistungen aus deinem Katalog an, nur solche nach Zeit. Du trägst dann nur noch die Zeit ein.
+  Eine Leistung ohne Zeit wird nicht übergeben.
 - Werbung sortiert die KI aus (abschaltbar). Aussortiertes bleibt unter „Postfach“ sichtbar.
 - Antwortet die KI nicht, folgen drei weitere Versuche in rund 20 Minuten. Danach wird die E-Mail ohne KI zum Ticket.
 
@@ -96,8 +101,13 @@ Was mit einer E-Mail passiert:
 Unter **Einstellungen → Postfach → Antworten verschicken** den SMTP-Server eintragen. Danach lässt sich im Ticket unter
 „Verlauf“ zwischen interner Notiz und Antwort an den Kunden wechseln. „KI-Entwurf“ macht aus Stichworten einen Text;
 ohne Stichworte bestätigt er das Anliegen und fragt nach, was fehlt. Was die KI nicht weiß, steht als Platzhalter wie
-[Termin] im Entwurf, und vor dem Senden fragt PK95 Ticket danach. Antwortet der Kunde, landet das wieder im Ticket. Eine
-Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
+[Termin] im Entwurf, und vor dem Senden fragt PK95 Ticket danach. Antwortet der Kunde, landet das wieder im Ticket.
+
+Nach jeder E-Mail eines Kunden prüft die KI außerdem, ob Angaben fehlen. Wenn ja, steht im Ticket eine fertige Rückfrage:
+abschicken, ändern oder verwerfen. In der Ticketliste erkennst du sie an „Rückfrage bereit“. Der Vorschlag verschwindet,
+sobald jemand antwortet, der Kunde wieder schreibt oder das Ticket erledigt ist.
+
+Eine Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
 
 ## Die KI und ihre Kosten
 
@@ -107,8 +117,8 @@ Tokens, die Hetzner meldet, und den Preisen in den Einstellungen. Die Preise ruf
 Hetzner fällt etwas höher aus, weil dort jeder Posten auf volle Cent aufgerundet wird und die Mehrwertsteuer dazukommt.
 Fragen und Antworten stehen nicht im Protokoll.
 
-An die KI gehen bei einer E-Mail Absendername, Betreff und Text, bei einem Entwurf Titel, Beschreibung, der
-Schriftwechsel und deine Stichworte. Nie dorthin gehen Anhänge, interne Notizen, Preise oder die Kundenliste. Hetzner verarbeitet laut
+An die KI gehen bei einer E-Mail Absendername, Betreff, Text und die Namen deiner Leistungen, bei Entwurf und Rückfrage Titel, Beschreibung, der
+Schriftwechsel und deine Stichworte. Nie dorthin gehen Anhänge, interne Notizen, Zeiten oder die Kundenliste. Hetzner verarbeitet laut
 [eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und
 speichert Anfragen und Antworten nicht. Den Vertrag zur Auftragsverarbeitung schließt du im Hetzner-Konto ab.
 

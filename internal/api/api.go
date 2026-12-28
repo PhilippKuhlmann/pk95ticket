@@ -187,7 +187,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		p = &problem{Status: http.StatusNotFound, Text: "Das gibt es nicht (mehr)."}
 	case errors.Is(err, store.ErrLocked):
-		p = &problem{Status: http.StatusConflict, Text: "Das Ticket ist schon abgerechnet und lässt sich nicht mehr ändern."}
+		p = &problem{Status: http.StatusConflict, Text: "Das Ticket ist schon übergeben und lässt sich nicht mehr ändern."}
 	default:
 		slog.Error("request failed", "error", err)
 		p = &problem{Status: http.StatusInternalServerError, Text: "Das hat nicht geklappt. Näheres steht im Protokoll des Servers."}

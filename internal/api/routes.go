@@ -49,6 +49,7 @@ func (s *Server) routes() {
 	s.handle("POST /api/tickets/{id}/notes", staff, s.addNote)
 	s.handle("POST /api/tickets/{id}/reply", staff, s.reply)
 	s.handle("POST /api/tickets/{id}/reply-draft", staff, s.replyDraft)
+	s.handle("DELETE /api/tickets/{id}/suggestion", staff, func(r *request) (any, error) { return done(s.Store.DropSuggestion(r.Context(), r.id())) })
 	s.handle("POST /api/tickets/{id}/positions", staff, s.addPosition)
 	s.handle("PUT /api/positions/{id}", staff, s.changePosition)
 	s.handle("DELETE /api/positions/{id}", staff, s.deletePosition)
@@ -66,6 +67,7 @@ func (s *Server) routes() {
 	s.handle("GET /api/reports/{id}", staff, func(r *request) (any, error) { return s.Store.Report(r.Context(), r.id()) })
 
 	s.handle("GET /api/times", staff, s.times)
+	s.handle("GET /api/times.csv", staff, s.timesCSV)
 	s.handle("GET /api/billing", admins, s.billing)
 	s.handle("GET /api/billing.csv", admins, s.billingCSV)
 	s.handle("POST /api/billing", admins, s.bill)
@@ -143,13 +145,9 @@ func (c checks) err() error {
 }
 
 const (
-	maxPrice    = 100_000_000 // a million euros, in cents
 	maxQuantity = 100_000_000 // 100,000 pieces
 )
 
-func (c checks) price(v int64) {
-	c.add(v >= 0 && v <= maxPrice, "price", "Bitte einen Preis ab 0 eingeben.")
-}
 func (c checks) quantity(v int64) {
 	c.add(v > 0 && v <= maxQuantity, "quantity", "Bitte eine Menge über 0 eingeben.")
 }
@@ -176,7 +174,7 @@ func (s *Server) session(r *request) (any, error) {
 	}
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
-	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "vat": set.VAT, "mail_on": set.MailOn,
+	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
 		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "signature": set.Signature}
 	return out, err
 }
@@ -421,7 +419,6 @@ func checkPosition(c checks, p *store.Position) {
 	p.Name = c.require("name", p.Name, 200, "Bitte einen Namen eingeben.")
 	p.Note = c.limit("note", p.Note, 5000)
 	c.add(p.Unit == billing.Hour || p.Unit == billing.Flat, "unit", "Bitte die Art wählen.")
-	c.price(p.Price)
 	c.add(p.Interval == 0 || billing.ValidInterval(p.Interval), "interval", "Diesen Takt gibt es nicht.")
 	if p.Unit == billing.Flat {
 		c.quantity(p.Quantity)
@@ -436,7 +433,7 @@ func (s *Server) fromCatalog(ctx context.Context, ticket, service int64) (store.
 	if err != nil {
 		return store.Position{}, err
 	}
-	return store.Position{TicketID: ticket, ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Price: v.Price, Interval: v.Interval, Billable: true}, nil
+	return store.Position{TicketID: ticket, ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Interval: v.Interval, Billable: true}, nil
 }
 
 func (s *Server) addPosition(r *request) (any, error) {
@@ -449,7 +446,7 @@ func (s *Server) addPosition(r *request) (any, error) {
 		if p, err = s.fromCatalog(r.Context(), r.id(), in.ServiceID); err != nil {
 			return nil, err
 		}
-		p.Price, p.Quantity, p.Note, p.Billable = in.Price, in.Quantity, in.Note, in.Billable
+		p.Quantity, p.Note, p.Billable = in.Quantity, in.Note, in.Billable
 	}
 	p.ID, p.TicketID = 0, r.id()
 	c := checks{}
@@ -469,7 +466,7 @@ func (s *Server) changePosition(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Name, p.Price, p.Interval, p.Quantity, p.Note, p.Billable = in.Name, in.Price, in.Interval, in.Quantity, in.Note, in.Billable
+	p.Name, p.Interval, p.Quantity, p.Note, p.Billable = in.Name, in.Interval, in.Quantity, in.Note, in.Billable
 	c := checks{}
 	checkPosition(c, p)
 	if err := c.err(); err != nil {
@@ -537,7 +534,7 @@ func (s *Server) readTime(r *request, ticket int64) (store.Time, store.Position,
 	} else if in.ServiceID != 0 {
 		p, _ = s.fromCatalog(r.Context(), ticket, in.ServiceID)
 	}
-	c.add(p.TicketID == ticket && p.Unit == billing.Hour, "position_id", "Bitte eine Leistung wählen, die nach Zeit abgerechnet wird.")
+	c.add(p.TicketID == ticket && p.Unit == billing.Hour, "position_id", "Bitte eine Leistung wählen, die nach Zeit geht.")
 	return x, p, c.err()
 }
 
@@ -586,7 +583,6 @@ func checkMaterial(c checks, m *store.TicketMaterial) {
 	m.Name = c.require("name", m.Name, 300, "Bitte einen Namen eingeben.")
 	m.Unit = c.require("unit", m.Unit, 20, "Bitte eine Einheit eingeben.")
 	m.Note = c.limit("note", m.Note, 2000)
-	c.price(m.Price)
 	c.quantity(m.Quantity)
 }
 
@@ -620,7 +616,7 @@ func (s *Server) changeMaterial(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.Name, m.Unit, m.Price, m.Quantity, m.Note, m.Billable = in.Name, in.Unit, in.Price, in.Quantity, in.Note, in.Billable
+	m.Name, m.Unit, m.Quantity, m.Note, m.Billable = in.Name, in.Unit, in.Quantity, in.Note, in.Billable
 	c := checks{}
 	checkMaterial(c, m)
 	if err := c.err(); err != nil {
@@ -711,12 +707,11 @@ func (s *Server) deleteFile(r *request) (any, error) {
 
 // --- work report ---
 
-// report is the content of a work report. Without prices it does not contain any.
+// report is the content of a work report.
 type report struct {
 	Company        string                 `json:"company"`
 	CompanyAddress string                 `json:"company_address"`
 	CompanyContact string                 `json:"company_contact"`
-	Prices         bool                   `json:"prices"`
 	Number         string                 `json:"number"`
 	Title          string                 `json:"title"`
 	Description    string                 `json:"description"`
@@ -729,24 +724,12 @@ type report struct {
 
 func (s *Server) buildReport(set store.Settings, customer *store.Customer) func(d *store.Detail) (any, error) {
 	return func(d *store.Detail) (any, error) {
-		out := report{Company: set.Company, CompanyAddress: set.CompanyAddress, CompanyContact: set.CompanyContact, Prices: set.PricesOnReports,
+		out := report{Company: set.Company, CompanyAddress: set.CompanyAddress, CompanyContact: set.CompanyContact,
 			Number: d.Number, Title: d.Title, Description: d.Description, Contact: d.Contact, Positions: d.Positions, Materials: d.Materials, Bill: d.Bill}
 		if customer != nil && customer.ID == d.CustomerID {
 			c := *customer
 			c.Note, c.MailMatch = "", "" // internal
 			out.Customer = &c
-		}
-		if !out.Prices {
-			for i := range out.Positions {
-				out.Positions[i].Price = 0
-			}
-			for i := range out.Materials {
-				out.Materials[i].Price = 0
-			}
-			for i := range out.Bill.Lines {
-				out.Bill.Lines[i].Price, out.Bill.Lines[i].Amount = 0, 0
-			}
-			out.Bill.Net, out.Bill.VAT, out.Bill.Gross = 0, 0, 0
 		}
 		return out, nil
 	}
@@ -865,7 +848,7 @@ func (s *Server) bill(r *request) (any, error) {
 	}
 	err = s.Store.Bill(r.Context(), in.IDs, r.user.Name)
 	if errors.Is(err, store.ErrLocked) {
-		return nil, bad(http.StatusConflict, "Ein Ticket ist nicht erledigt oder schon abgerechnet. Lade die Seite neu.")
+		return nil, bad(http.StatusConflict, "Ein Ticket ist nicht erledigt oder schon übergeben. Lade die Seite neu.")
 	}
 	return done(err)
 }
@@ -883,6 +866,65 @@ func decimal(v int64, digits int) string {
 	return s[:len(s)-digits] + "," + s[len(s)-digits:]
 }
 
+func (s *Server) customerNumbers(r *request) (map[int64]string, error) {
+	customers, err := s.Store.Customers(r.Context())
+	out := map[int64]string{}
+	for _, c := range customers {
+		out[c.ID] = c.Number
+	}
+	return out, err
+}
+
+// workOf joins what was done under a service, each text once.
+func workOf(d *store.Detail, service string) string {
+	var out []string
+	for _, p := range d.Positions {
+		if p.Name != service || !p.Billable {
+			continue
+		}
+		for _, x := range p.Times {
+			if note := strings.Join(strings.Fields(x.Note), " "); note != "" && x.Billable && !slices.Contains(out, note) {
+				out = append(out, note)
+			}
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// timesCSV are the single times as they were recorded, for systems that round on their own.
+func (s *Server) timesCSV(r *request) (any, error) {
+	from, to, err := s.period(r)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.Store.Times(r.Context(), from, to, r.number("user"), r.number("customer"))
+	if err != nil {
+		return nil, err
+	}
+	numbers, err := s.customerNumbers(r)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	b.WriteString("\xef\xbb\xbf")
+	w := csv.NewWriter(&b)
+	w.Comma, w.UseCRLF = ';', true
+	_ = w.Write([]string{"Datum", "Von", "Bis", "Minuten", "Stunden", "Techniker", "Kundennummer", "Kunde", "Ticket", "Titel", "Leistung", "Tätigkeit", "Berechnen"})
+	yes := map[bool]string{true: "Ja", false: "Nein"}
+	for i := len(list) - 1; i >= 0; i-- { // oldest first
+		x := list[i]
+		day, _ := time.Parse(time.DateOnly, x.Day)
+		start, _ := time.Parse("15:04", x.Start)
+		_ = w.Write([]string{day.Format("02.01.2006"), x.Start, start.Add(time.Duration(x.Minutes) * time.Minute).Format("15:04"), strconv.Itoa(x.Minutes), decimal((int64(x.Minutes)*10000+30)/60, 4),
+			cell(x.User), cell(numbers[x.CustomerID]), cell(x.Customer), x.Number, cell(x.Ticket), cell(x.Service), cell(strings.Join(strings.Fields(x.Note), " ")), yes[x.Charged]})
+	}
+	w.Flush()
+	r.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	r.w.Header().Set("Content-Disposition", `attachment; filename="zeiten-`+from+`.csv"`)
+	_, _ = r.w.Write(b.Bytes())
+	return nil, w.Error()
+}
+
 func (s *Server) billingCSV(r *request) (any, error) {
 	list, err := s.billingTickets(r)
 	if err != nil {
@@ -892,20 +934,26 @@ func (s *Server) billingCSV(r *request) (any, error) {
 	b.WriteString("\xef\xbb\xbf") // tells Excel that this is UTF-8
 	w := csv.NewWriter(&b)
 	w.Comma, w.UseCRLF = ';', true
-	_ = w.Write([]string{"Kunde", "Ticket", "Titel", "Erledigt", "Artikelnummer", "Bezeichnung", "Menge", "Einheit", "Einzelpreis", "Netto", "MwSt. %"})
+	numbers, err := s.customerNumbers(r)
+	if err != nil {
+		return nil, err
+	}
+	_ = w.Write([]string{"Kundennummer", "Kunde", "Ticket", "Titel", "Erledigt", "Art", "Artikelnummer", "Bezeichnung", "Tätigkeit", "Gearbeitet (Min.)", "Zu berechnen (Min.)", "Menge", "Einheit"})
+	kinds := map[string]string{billing.Hour: "Zeit", billing.Flat: "Pauschale", "material": "Material"}
 	for _, d := range list {
 		for _, l := range d.Bill.Lines {
-			quantity, unit := decimal(l.Quantity, 3), l.Unit
-			if l.Kind == billing.Hour {
-				quantity = decimal((int64(l.Billed)*10000+30)/60, 4)
+			worked, billed, quantity, work := "", "", decimal(l.Quantity, 3), ""
+			if l.Kind == billing.Hour { // the quantity in hours, as invoices want it
+				worked, billed, quantity = strconv.Itoa(l.Worked), strconv.Itoa(l.Billed), decimal((int64(l.Billed)*10000+30)/60, 4)
+				work = workOf(d, l.Name)
 			}
-			_ = w.Write([]string{cell(d.Customer), d.Number, cell(d.Title), time.Unix(d.Done, 0).Format("02.01.2006"), cell(l.Number), cell(l.Name),
-				quantity, cell(unit), decimal(l.Price, 2), decimal(l.Amount, 2), decimal(int64(d.Bill.VATRate), 2)})
+			_ = w.Write([]string{cell(numbers[d.CustomerID]), cell(d.Customer), d.Number, cell(d.Title), time.Unix(d.Done, 0).Format("02.01.2006"), kinds[l.Kind], cell(l.Number), cell(l.Name),
+				cell(work), worked, billed, quantity, cell(l.Unit)})
 		}
 	}
 	w.Flush()
 	r.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	r.w.Header().Set("Content-Disposition", `attachment; filename="abrechnung-`+time.Now().Format(time.DateOnly)+`.csv"`)
+	r.w.Header().Set("Content-Disposition", `attachment; filename="uebergabe-`+time.Now().Format(time.DateOnly)+`.csv"`)
 	_, _ = r.w.Write(b.Bytes())
 	return nil, w.Error()
 }
@@ -951,7 +999,6 @@ func (s *Server) saveService(r *request) (any, error) {
 	v.Name = c.require("name", v.Name, 200, "Bitte einen Namen eingeben.")
 	c.add(v.Unit == billing.Hour || v.Unit == billing.Flat, "unit", "Bitte die Art wählen.")
 	c.add(v.Interval == 0 || billing.ValidInterval(v.Interval), "interval", "Diesen Takt gibt es nicht.")
-	c.price(v.Price)
 	if err := c.err(); err != nil {
 		return nil, err
 	}
@@ -970,7 +1017,6 @@ func checkArticle(c checks, v *store.Material) {
 		v.Unit = "Stk."
 	}
 	v.Unit = c.limit("unit", v.Unit, 20)
-	c.price(v.Price)
 }
 
 func (s *Server) saveMaterial(r *request) (any, error) {
@@ -991,25 +1037,7 @@ func (s *Server) saveMaterial(r *request) (any, error) {
 	return created(id, err)
 }
 
-// parsePrice reads "1.234,56", "1234.56" and "12,5" as cents.
-func parsePrice(s string) (int64, bool) {
-	s = strings.NewReplacer("€", "", "EUR", "", " ", "", "\u00a0", "", "'", "").Replace(s)
-	if i := strings.LastIndexAny(s, ",."); i >= 0 {
-		whole, frac := s[:i], s[i+1:]
-		// a dot before exactly three digits separates thousands, unless there already is a comma
-		if s[i] == '.' && len(frac) == 3 && !strings.Contains(whole, ",") {
-			whole, frac = whole+frac, ""
-		}
-		s = strings.NewReplacer(",", "", ".", "").Replace(whole) + "." + frac
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || !(v >= 0 && v <= maxPrice/100) {
-		return 0, false
-	}
-	return int64(v*100 + 0.5), true
-}
-
-// importMaterials reads a CSV file with the columns number, name, unit and price in any order.
+// importMaterials reads a CSV file with the columns number, name and unit in any order; others are left out.
 func (s *Server) importMaterials(r *request) (any, error) {
 	list, err := uploads(r)
 	if err != nil {
@@ -1036,8 +1064,7 @@ func (s *Server) importMaterials(r *request) (any, error) {
 	columns := map[string]int{}
 	names := map[string]string{"artikelnummer": "number", "artikelnr": "number", "artikelnr.": "number", "artnr": "number", "nummer": "number", "nr.": "number", "nr": "number", "number": "number", "sku": "number",
 		"name": "name", "bezeichnung": "name", "artikel": "name", "artikelbezeichnung": "name", "beschreibung": "name",
-		"einheit": "unit", "me": "unit", "unit": "unit",
-		"preis": "price", "vk": "price", "verkaufspreis": "price", "nettopreis": "price", "netto": "price", "einzelpreis": "price", "price": "price"}
+		"einheit": "unit", "me": "unit", "unit": "unit"}
 	for i, h := range rows[0] {
 		if key := names[strings.ToLower(strings.TrimSpace(h))]; key != "" {
 			if _, taken := columns[key]; !taken {
@@ -1046,9 +1073,8 @@ func (s *Server) importMaterials(r *request) (any, error) {
 		}
 	}
 	_, hasName := columns["name"]
-	_, hasPrice := columns["price"]
-	if !hasName || !hasPrice {
-		return nil, bad(http.StatusUnprocessableEntity, "In der Kopfzeile fehlen „Bezeichnung“ oder „Preis“.")
+	if !hasName {
+		return nil, bad(http.StatusUnprocessableEntity, "In der Kopfzeile fehlt die Spalte „Bezeichnung“.")
 	}
 	var items []store.Material
 	for n, row := range rows[1:] {
@@ -1061,10 +1087,8 @@ func (s *Server) importMaterials(r *request) (any, error) {
 		if strings.Join(row, "") == "" {
 			continue
 		}
-		price, ok := parsePrice(get("price"))
-		v := store.Material{Number: get("number"), Name: get("name"), Unit: get("unit"), Price: price}
+		v := store.Material{Number: get("number"), Name: get("name"), Unit: get("unit")}
 		c := checks{}
-		c.add(ok, "price", "Der Preis „"+get("price")+"“ ist keine Zahl.")
 		checkArticle(c, &v)
 		for _, text := range c {
 			return nil, bad(http.StatusUnprocessableEntity, fmt.Sprintf("Zeile %d: %s Es wurde nichts übernommen.", n+2, text))
@@ -1090,7 +1114,9 @@ func (s *Server) mails(r *request) (any, error) {
 }
 
 func (s *Server) mailToTicket(r *request) (any, error) {
-	return created(s.Inbox.MakeTicket(r.Context(), r.id()))
+	id, err := s.Inbox.MakeTicket(r.Context(), r.id())
+	s.Inbox.Wake()
+	return created(id, err)
 }
 
 func (s *Server) fetchMails(r *request) (any, error) {
@@ -1164,6 +1190,7 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	if in.AIPrices == nil {
 		in.AIPrices = old.AIPrices
 	}
+	newMail, newSMTP := in.MailPassword != "", in.SMTPPassword != ""
 	c := checks{}
 	for name, p := range in.AIPrices {
 		if name == "" || len(name) > 200 || min(p.Input, p.Cached, p.Output) < 0 || max(p.Input, p.Cached, p.Output) > 1_000_000_000 {
@@ -1179,7 +1206,6 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	in.CompanyContact = c.limit("company_contact", in.CompanyContact, 500)
 	c.add(billing.ValidInterval(in.Interval), "interval", "Diesen Takt gibt es nicht.")
 	c.add(billing.ValidGrouping(billing.Grouping(in.Grouping)), "grouping", "Diese Zusammenfassung gibt es nicht.")
-	c.add(in.VAT >= 0 && in.VAT <= 10000, "vat", "Bitte einen Satz von 0 bis 100 eingeben.")
 
 	in.MailHost, in.MailUser, in.MailFolder = c.limit("mail_host", in.MailHost, 200), c.limit("mail_user", in.MailUser, 200), c.limit("mail_folder", in.MailFolder, 200)
 	c.add(!strings.ContainsAny(in.MailHost, "/: ") || net.ParseIP(in.MailHost) != nil, "mail_host", "Nur der Name des Servers, zum Beispiel mail.example.com")
@@ -1204,6 +1230,10 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 		if in.SMTPPassword, err = s.Store.Secret(r.Context(), store.SMTPPassword); err != nil {
 			return nil, err
 		}
+	}
+	// the same account on the same server needs its password only once
+	if !newSMTP && (newMail || in.SMTPPassword == "") && in.SMTPHost != "" && in.SMTPHost == in.MailHost && in.SMTPUser == in.MailUser {
+		in.SMTPPassword = in.MailPassword
 	}
 	if in.AIToken = strings.TrimSpace(in.AIToken); in.AIToken == "" && old.AIURL == in.AIURL {
 		if in.AIToken, err = s.Store.Secret(r.Context(), store.AIToken); err != nil {

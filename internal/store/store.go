@@ -114,6 +114,17 @@ CREATE TABLE ai_log (
 CREATE INDEX ai_log_created ON ai_log(created);
 CREATE INDEX ai_log_ticket ON ai_log(ticket_id);
 CREATE INDEX ai_log_mail ON ai_log(mail_id);
+`, `
+ALTER TABLE mails ADD COLUMN follow_up INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX mails_follow_up ON mails(ticket_id) WHERE follow_up > 0;
+CREATE TABLE suggestions (
+  ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE, recipient TEXT NOT NULL,
+  missing TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
+`, `
+ALTER TABLE services DROP COLUMN price;
+ALTER TABLE materials DROP COLUMN price;
+ALTER TABLE positions DROP COLUMN price;
+ALTER TABLE ticket_materials DROP COLUMN price;
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -249,10 +260,8 @@ type Settings struct {
 	CompanyAddress string `json:"company_address"`
 	CompanyContact string `json:"company_contact"`
 
-	Interval        int    `json:"interval"`
-	Grouping        string `json:"grouping"`
-	VAT             int    `json:"vat"` // hundredths of a percent
-	PricesOnReports bool   `json:"prices_on_reports"`
+	Interval int    `json:"interval"`
+	Grouping string `json:"grouping"`
 
 	MailOn       bool   `json:"mail_on"`
 	MailHost     string `json:"mail_host"`
@@ -271,12 +280,13 @@ type Settings struct {
 	SMTPFrom     string `json:"smtp_from"`
 	Signature    string `json:"signature"`
 
-	AIOn     bool              `json:"ai_on"`
-	AIURL    string            `json:"ai_url"`
-	AIModel  string            `json:"ai_model"`
-	AIFilter bool              `json:"ai_filter"` // the AI may sort out advertising
-	AITasks  map[string]AITask `json:"ai_tasks"`  // what the AI is used for
-	AIPrices map[string]Price  `json:"ai_prices"` // by model
+	AIOn       bool              `json:"ai_on"`
+	AIURL      string            `json:"ai_url"`
+	AIModel    string            `json:"ai_model"`
+	AIFilter   bool              `json:"ai_filter"`   // the AI may sort out advertising
+	AIServices bool              `json:"ai_services"` // the AI adds fitting services to a new ticket
+	AITasks    map[string]AITask `json:"ai_tasks"`    // what the AI is used for
+	AIPrices   map[string]Price  `json:"ai_prices"`   // by model
 }
 
 // AITask is the setting of one use of the AI.
@@ -296,6 +306,7 @@ type Price struct {
 const (
 	AIMail  = "mail_ticket"
 	AIReply = "reply_draft"
+	AIAsk   = "follow_up"
 	AICheck = "check"
 )
 
@@ -311,11 +322,11 @@ func hetznerPrices() map[string]Price {
 
 // DefaultSettings are the settings of a new installation.
 func DefaultSettings() Settings {
-	return Settings{Interval: 15, Grouping: "entry", VAT: 1900,
+	return Settings{Interval: 15, Grouping: "entry",
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
-		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true,
+		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true,
 		SMTPPort: 465, SMTPSecurity: "tls",
-		AITasks: map[string]AITask{AIMail: {On: true}, AIReply: {On: true}}}
+		AITasks: map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}}}
 }
 
 // Settings reads the settings.

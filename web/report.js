@@ -1,7 +1,7 @@
 // The work report: preview, signature and the signed copy.
 import * as c from './core.js';
 import { go } from './tickets.js';
-const { html, icon, api, field, input, day, hours, amount, euro } = c;
+const { html, icon, api, field, input, day, hours, amount } = c;
 
 function paper(r, signed) {
   const times = r.positions.flatMap((p) => p.times.map((x) => ({ ...x, service: p.name, charged: x.billable && p.billable }))).sort((a, b) => (a.day + a.start).localeCompare(b.day + b.start));
@@ -14,8 +14,7 @@ function paper(r, signed) {
     ${times.length ? html`<h2>Arbeitszeiten</h2><table class="tk-times-table"><thead><tr><th>Datum</th><th>Zeit</th><th>Techniker</th><th>Arbeit</th><th class="tk-right">Dauer</th></tr></thead><tbody>${times.map((x) => html`<tr><td class="tk-num">${day(x.day)}</td><td class="tk-num">${x.start}–${c.endOf(x.start, x.minutes)}</td><td>${x.user}</td><td>${x.service}${x.note ? html`<br>${x.note}` : ''}${x.charged ? '' : html`<br>(nicht berechnet)`}</td><td class="tk-right">${hours(x.minutes)}</td></tr>`)}</tbody></table>` : ''}
     ${r.materials.length || flat.length ? html`<h2>Material und Pauschalen</h2><table><thead><tr><th>Bezeichnung</th><th class="tk-right">Menge</th></tr></thead><tbody>${flat.map((p) => html`<tr><td>${p.name}${p.note ? html`<br>${p.note}` : ''}</td><td class="tk-right">${amount(p.quantity)}</td></tr>`)}
       ${r.materials.map((m) => html`<tr><td>${m.number ? m.number + ' ' : ''}${m.name}${m.note ? html`<br>${m.note}` : ''}</td><td class="tk-right">${amount(m.quantity)} ${m.unit}</td></tr>`)}</tbody></table>` : ''}
-    ${r.bill.lines.length ? html`<h2>Berechnet</h2><table><tbody>${r.bill.lines.map((l) => html`<tr><td>${l.name}</td><td class="tk-right">${l.kind === 'hour' ? hours(l.billed) : `${amount(l.quantity)} ${l.unit}`}</td>${r.prices ? html`<td class="tk-right">${euro(l.amount)}</td>` : ''}</tr>`)}
-      ${r.prices ? html`<tr><td>Netto</td><td></td><td class="tk-right">${euro(r.bill.net)}</td></tr><tr><td>${(r.bill.vat_rate / 100).toLocaleString('de-DE')} % MwSt.</td><td></td><td class="tk-right">${euro(r.bill.vat)}</td></tr><tr><td><b>Gesamt</b></td><td></td><td class="tk-right"><b>${euro(r.bill.gross)}</b></td></tr>` : ''}</tbody></table>` : ''}
+    ${r.bill.lines.length ? html`<h2>Berechnet</h2><table><tbody>${r.bill.lines.map((l) => html`<tr><td>${l.name}</td><td class="tk-right">${l.kind === 'hour' ? hours(l.billed) : `${amount(l.quantity)} ${l.unit}`}</td></tr>`)}</tbody></table>` : ''}
     ${signed ? html`<div class="tk-signature"><img src="data:image/png;base64,${signed.signature}" alt="Unterschrift"><p>${signed.signer}, ${c.when(signed.created)}</p></div>` : ''}</article>`;
 }
 const print = html`<button type="button" class="pk-btn pk-btn--plain" data-print>${icon('download')} Drucken oder als PDF</button>`;

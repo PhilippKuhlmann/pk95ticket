@@ -50,30 +50,30 @@ func Seed(ctx context.Context, st *store.Store) error {
 	bau := id(st.SaveCustomer(ctx, store.Customer{Name: "Bauer Bau KG", Number: "K-1003", Contact: "Jonas Bauer", Email: "jonas@bauer-bau.example", Phone: "030 5550130",
 		Street: "Ziegelhof 7", Zip: "12349", City: "Musterstadt", MailMatch: "bauer-bau.example"}))
 
-	remote := id(st.SaveService(ctx, store.Service{Name: "Fernwartung", Unit: "hour", Price: 9000}))
-	onsite := id(st.SaveService(ctx, store.Service{Name: "Techniker vor Ort", Unit: "hour", Price: 11000}))
-	id(st.SaveService(ctx, store.Service{Name: "Projektarbeit", Unit: "hour", Price: 12000, Interval: 60}))
-	trip := id(st.SaveService(ctx, store.Service{Name: "Anfahrt Stadtgebiet", Unit: "flat", Price: 3500}))
+	remote := id(st.SaveService(ctx, store.Service{Name: "Fernwartung", Unit: "hour"}))
+	onsite := id(st.SaveService(ctx, store.Service{Name: "Techniker vor Ort", Unit: "hour"}))
+	id(st.SaveService(ctx, store.Service{Name: "Projektarbeit", Unit: "hour", Interval: 60}))
+	trip := id(st.SaveService(ctx, store.Service{Name: "Anfahrt Stadtgebiet", Unit: "flat"}))
 
 	articles := map[string]int64{}
 	for _, m := range []store.Material{
-		{Number: "NW-1001", Name: "Patchkabel Cat6a 2 m", Unit: "Stk.", Price: 690},
-		{Number: "NW-1002", Name: "Patchkabel Cat6a 5 m", Unit: "Stk.", Price: 990},
-		{Number: "NW-2001", Name: "Switch 8-Port PoE", Unit: "Stk.", Price: 14900},
-		{Number: "NW-2010", Name: "WLAN Access Point Wi-Fi 6", Unit: "Stk.", Price: 17900},
-		{Number: "NW-3000", Name: "Verlegekabel Cat7", Unit: "m", Price: 145},
-		{Number: "PC-1001", Name: "SSD 1 TB NVMe", Unit: "Stk.", Price: 9900},
-		{Number: "PC-1002", Name: "Arbeitsspeicher 16 GB DDR5", Unit: "Stk.", Price: 7900},
-		{Number: "PC-2001", Name: "Dockingstation USB-C", Unit: "Stk.", Price: 18900},
-		{Number: "DR-1001", Name: "Toner schwarz", Unit: "Stk.", Price: 8900},
+		{Number: "NW-1001", Name: "Patchkabel Cat6a 2 m", Unit: "Stk."},
+		{Number: "NW-1002", Name: "Patchkabel Cat6a 5 m", Unit: "Stk."},
+		{Number: "NW-2001", Name: "Switch 8-Port PoE", Unit: "Stk."},
+		{Number: "NW-2010", Name: "WLAN Access Point Wi-Fi 6", Unit: "Stk."},
+		{Number: "NW-3000", Name: "Verlegekabel Cat7", Unit: "m"},
+		{Number: "PC-1001", Name: "SSD 1 TB NVMe", Unit: "Stk."},
+		{Number: "PC-1002", Name: "Arbeitsspeicher 16 GB DDR5", Unit: "Stk."},
+		{Number: "PC-2001", Name: "Dockingstation USB-C", Unit: "Stk."},
+		{Number: "DR-1001", Name: "Toner schwarz", Unit: "Stk."},
 	} {
 		articles[m.Number] = id(st.SaveMaterial(ctx, m))
 	}
 
 	now := time.Now()
 	day := func(back int) string { return now.AddDate(0, 0, -back).Format(time.DateOnly) }
-	service := func(ticket, service int64, name string, price int64) store.Position {
-		return store.Position{TicketID: ticket, ServiceID: service, Name: name, Unit: "hour", Price: price, Billable: true}
+	service := func(ticket, service int64, name string) store.Position {
+		return store.Position{TicketID: ticket, ServiceID: service, Name: name, Unit: "hour", Billable: true}
 	}
 	record := func(p store.Position, user int64, back int, start string, minutes int, note string) {
 		id(st.SaveTime(ctx, store.Time{UserID: user, Day: day(back), Start: start, Minutes: minutes, Note: note, Billable: true}, p, "Max Beispiel"))
@@ -82,24 +82,24 @@ func Seed(ctx context.Context, st *store.Store) error {
 	t := id(st.AddTicket(ctx, store.Ticket{CustomerID: muster, Title: "WLAN im Lager bricht ab", Status: "open", Priority: "high", AssigneeID: max, Contact: "Erika Muster",
 		Email: "erika@muster.example", Phone: "030 5550110", Due: day(-1), Source: "app",
 		Description: "Die Handscanner im Lager verlieren mehrmals am Tag die Verbindung.\n- Betroffen: Halle 2, Regale 10 bis 20\n- Seit dem Umbau der Regale"}, "Max Beispiel"))
-	p := service(t, onsite, "Techniker vor Ort", 11000)
+	p := service(t, onsite, "Techniker vor Ort")
 	p.ID = id(st.SavePosition(ctx, p))
 	record(p, max, 1, "09:10", 70, "Ausleuchtung gemessen, Funkloch zwischen Regal 12 und 18")
 	record(p, max, 1, "10:45", 25, "Montageort mit Frau Muster abgestimmt")
 	record(p, max, 0, "08:30", 55, "Access Point montiert und eingebunden")
-	id(st.SavePosition(ctx, store.Position{TicketID: t, ServiceID: trip, Name: "Anfahrt Stadtgebiet", Unit: "flat", Price: 3500, Quantity: 2000, Billable: true}))
-	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["NW-2010"], Number: "NW-2010", Name: "WLAN Access Point Wi-Fi 6", Unit: "Stk.", Price: 17900, Quantity: 1000, Note: "Halle 2, Säule 15", Billable: true}))
-	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["NW-3000"], Number: "NW-3000", Name: "Verlegekabel Cat7", Unit: "m", Price: 145, Quantity: 32500, Billable: true}))
+	id(st.SavePosition(ctx, store.Position{TicketID: t, ServiceID: trip, Name: "Anfahrt Stadtgebiet", Unit: "flat", Quantity: 2000, Billable: true}))
+	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["NW-2010"], Number: "NW-2010", Name: "WLAN Access Point Wi-Fi 6", Unit: "Stk.", Quantity: 1000, Note: "Halle 2, Säule 15", Billable: true}))
+	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["NW-3000"], Number: "NW-3000", Name: "Verlegekabel Cat7", Unit: "m", Quantity: 32500, Billable: true}))
 	ok(st.AddNote(ctx, t, "Max Beispiel", "Kabelweg über die Deckentrasse ist mit dem Hausmeister geklärt."))
 
 	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: praxis, Title: "Neuer Arbeitsplatz am Empfang", Status: "waiting", Priority: "normal", AssigneeID: anna, Contact: "Petra Klein",
 		Email: "empfang@praxis-sommer.example", Due: day(-6), Source: "app", Description: "Zweiter Arbeitsplatz am Empfang mit Zugriff auf das Praxisprogramm.\n- Netzwerkdose ist vorhanden"}, "Anna Techniker"))
-	record(service(t, remote, "Fernwartung", 9000), anna, 2, "14:05", 18, "Benutzer angelegt, Lizenz bestellt")
+	record(service(t, remote, "Fernwartung"), anna, 2, "14:05", 18, "Benutzer angelegt, Lizenz bestellt")
 
 	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: bau, Title: "SSD im Notebook der Bauleitung getauscht", Status: "open", Priority: "normal", AssigneeID: anna, Contact: "Jonas Bauer",
 		Email: "jonas@bauer-bau.example", Source: "app", Description: "Notebook startet sehr langsam, SMART-Werte der SSD sind auffällig."}, "Anna Techniker"))
-	record(service(t, onsite, "Techniker vor Ort", 11000), anna, 3, "13:00", 95, "Daten übernommen, SSD getauscht, getestet")
-	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["PC-1001"], Number: "PC-1001", Name: "SSD 1 TB NVMe", Unit: "Stk.", Price: 9900, Quantity: 1000, Billable: true}))
+	record(service(t, onsite, "Techniker vor Ort"), anna, 3, "13:00", 95, "Daten übernommen, SSD getauscht, getestet")
+	id(st.SaveTicketMaterial(ctx, store.TicketMaterial{TicketID: t, MaterialID: articles["PC-1001"], Number: "PC-1001", Name: "SSD 1 TB NVMe", Unit: "Stk.", Quantity: 1000, Billable: true}))
 	if d, err := st.Ticket(ctx, t); err != nil {
 		ok(err)
 	} else {
@@ -124,11 +124,13 @@ func Seed(ctx context.Context, st *store.Store) error {
 		"Guten Morgen,\n\nseit heute früh kommen wir alle nicht mehr ins Praxisprogramm. Es kommt die Meldung \"Datenbank nicht erreichbar\". Das Wartezimmer ist voll!\n\nBitte dringend zurückrufen: 030 5550121\n\nPetra Klein\nPraxis Dr. Sommer", 40*time.Minute)
 	id(st.MailToTicket(ctx, &m, store.Ticket{CustomerID: praxis, Title: "Praxisprogramm: Datenbank nicht erreichbar, alle Arbeitsplätze betroffen", Status: "new", Priority: "urgent",
 		Contact: "Petra Klein", Phone: "030 5550121", Email: m.FromEmail, Source: "ai",
-		Description: "Kein Arbeitsplatz der Praxis kommt mehr in das Praxisprogramm.\n- Fehlermeldung: „Datenbank nicht erreichbar“\n- Seit heute früh\n- Wartezimmer ist voll, Rückruf dringend erbeten"}, nil, "Von der KI aus einer E-Mail angelegt"))
+		Description: "Kein Arbeitsplatz der Praxis kommt mehr in das Praxisprogramm.\n- Fehlermeldung: „Datenbank nicht erreichbar“\n- Seit heute früh\n- Wartezimmer ist voll, Rückruf dringend erbeten"}, []store.Position{{ServiceID: remote, Name: "Fernwartung", Unit: "hour", Note: "Datenbank des Praxisprogramms prüfen", Billable: true}}, nil, "Von der KI aus einer E-Mail angelegt"))
 	m = raw("Sven Neu <sven@neukunde.example>", "Frage Backup", "demo-2",
 		"Hallo,\n\nwir sind auf der Suche nach jemandem, der sich unsere Datensicherung ansieht. Haben Sie im Januar Zeit?\n\nGruß\nSven Neu", 3*time.Hour)
 	id(st.MailToTicket(ctx, &m, store.Ticket{Title: "Anfrage: Datensicherung prüfen lassen", Status: "new", Priority: "low", Contact: "Sven Neu", Email: m.FromEmail, Source: "ai",
-		Description: "Interessent sucht jemanden, der die vorhandene Datensicherung prüft.\n- Wunschtermin: im Januar"}, nil, "Von der KI aus einer E-Mail angelegt"))
+		Description: "Interessent sucht jemanden, der die vorhandene Datensicherung prüft.\n- Wunschtermin: im Januar"}, []store.Position{{ServiceID: onsite, Name: "Techniker vor Ort", Unit: "hour", Note: "Vorhandene Datensicherung prüfen", Billable: true}}, nil, "Von der KI aus einer E-Mail angelegt"))
+	ok(st.EndFollowUp(ctx, store.FollowUp{MailID: m.ID, TicketID: 5}, &store.Suggestion{To: "sven@neukunde.example", Missing: "Was gesichert wird und womit\nWie viele Server und Arbeitsplätze\nPassende Tage im Januar",
+		Text: "Guten Tag Herr Neu,\n\nvielen Dank für Ihre Anfrage. Gern sehen wir uns Ihre Datensicherung an. Damit wir uns vorbereiten können, brauchen wir noch ein paar Angaben:\n\n- Welche Daten werden heute gesichert, und mit welchem Programm oder Gerät?\n- Wie viele Server und Arbeitsplätze gibt es bei Ihnen?\n- An welchen Tagen im Januar passt es Ihnen am besten?"}))
 	m = raw("Toner Discount <news@toner.example>", "Nur heute: 30 % auf alle Toner", "demo-3", "Jetzt zugreifen! Alle Toner 30 % günstiger.", 5*time.Hour)
 	ok(st.IgnoreMail(ctx, m.ID, "Von der KI als Werbung aussortiert"))
 

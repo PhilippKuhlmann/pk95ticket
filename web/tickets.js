@@ -1,6 +1,6 @@
 // Overview, list of tickets and the ticket itself with services, times and material.
 import * as c from './core.js';
-const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops, euro, hours, amount, day, when } = c;
+const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
 
 export const go = (path, replace) => document.dispatchEvent(new CustomEvent('tk-go', { detail: { path, replace } }));
 export const reload = () => document.dispatchEvent(new Event('tk-reload'));
@@ -11,7 +11,7 @@ const dueText = (t) => t.due ? html`<span class="${overdue(t) ? 'pk-badge pk-bad
 export function ticketTable(list, columns = true) {
   return html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Ticket</th><th>Status</th>${columns ? html`<th>Kunde</th><th>Zuständig</th>` : ''}<th>Fällig</th><th class="pk-table__num">Zeit</th></tr></thead><tbody>
     ${list.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}${columns ? '' : ` · ${t.customer || 'ohne Kunde'}`}</small></td>
-      <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}</span></td>
+      <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${t.suggested ? html`<span class="pk-badge pk-badge--blue">Rückfrage bereit</span>` : ''}</span></td>
       ${columns ? html`<td data-label="Kunde">${t.customer || html`<span class="pk-badge pk-badge--yellow">Nicht zugeordnet</span>`}</td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td>` : ''}
       <td data-label="Fällig">${dueText(t)}</td><td data-label="Zeit" class="pk-table__num">${t.minutes ? hours(t.minutes) : '–'}</td></tr>`)}</tbody></table></div>`;
 }
@@ -23,9 +23,10 @@ export async function overview(page) {
     <div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain" data-time>${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button></div></div>
     ${d.mail_error ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Das Postfach lässt sich nicht abrufen</b>${d.mail_error}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="${isAdmin() ? '/settings/mailbox' : '/inbox'}">Ansehen</a></div>` : ''}
     ${n.mails_bad ? html`<div class="pk-note pk-note--yellow"><div><b>${n.mails_bad === 1 ? 'Eine E-Mail wartet' : `${n.mails_bad} E-Mails warten`} auf die KI</b>Klappt es weiter nicht, wird daraus ein Ticket ohne KI.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/inbox">Ansehen</a></div>` : ''}
+    ${n.suggested ? html`<div class="pk-note"><div><b>${n.suggested === 1 ? 'Eine Rückfrage liegt' : `${n.suggested} Rückfragen liegen`} bereit</b>Die KI meint, dass Angaben fehlen, und hat die E-Mail schon geschrieben. Du musst sie nur noch abschicken.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets?state=suggested">Ansehen</a></div>` : ''}
     <div class="pk-stats"><section><h2>Offene Tickets</h2><div>${stat('/tickets?state=new', 'mail', '', n.new, 'Neu', 'unbearbeitet')}${stat('/tickets', 'play', '', n.open, 'In Arbeit', 'begonnen')}
       ${stat('/tickets?state=waiting', 'clock', '', n.waiting, 'Wartet', 'auf Kunde oder Ware')}${stat('/tickets?state=overdue', 'warn', 'red', n.overdue, 'Überfällig', 'Termin vorbei')}</div></section>
-      <section><h2>Danach</h2><div>${stat('/tickets?assignee=-1', 'user', 'yellow', n.unassigned, 'Ohne Zuständigen', 'offen')}${stat(isAdmin() ? '/billing' : '/tickets?state=done', 'euro', 'green', n.done, 'Abrechenbar', 'erledigt')}</div></section></div>
+      <section><h2>Danach</h2><div>${stat('/tickets?assignee=-1', 'user', 'yellow', n.unassigned, 'Ohne Zuständigen', 'offen')}${stat(isAdmin() ? '/billing' : '/tickets?state=done', 'upload', 'green', n.done, 'Zu übergeben', 'erledigt')}</div></section></div>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Meine Tickets</h2><a class="pk-link" href="/tickets?assignee=${state.user.id}">Alle ${n.mine}</a></div>
       ${d.mine.length ? ticketTable(d.mine, false) : c.empty('check', 'Dir ist nichts zugewiesen', 'Neue Tickets stehen darunter.')}</section>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Noch ohne Zuständigen</h2><a class="pk-link" href="/tickets?assignee=-1">Alle ${n.unassigned}</a></div>
@@ -34,7 +35,7 @@ export async function overview(page) {
   page.querySelector('[data-time]').addEventListener('click', () => recordTime({}).then((ok) => ok && reload()).catch(oops));
 }
 
-const states = [['open', 'Offen'], ['new', 'Neu'], ['waiting', 'Wartet'], ['overdue', 'Überfällig'], ['done', 'Erledigt'], ['billed', 'Abgerechnet'], ['all', 'Alle']];
+const states = [['open', 'Offen'], ['new', 'Neu'], ['waiting', 'Wartet'], ['overdue', 'Überfällig'], ['suggested', 'Rückfrage bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
 
 export async function list(page, { query }) {
   const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);
@@ -91,7 +92,12 @@ export async function editTicket(t) {
   });
 }
 
-const rule = () => `Abgerechnet wird im Takt „${c.nameIn(c.intervals, state.settings.interval)}“, zusammengefasst: ${c.nameIn(c.groupings, state.settings.grouping)}. Kunde und Leistung können davon abweichen.`;
+const rule = () => `Berechnet wird im Takt „${c.nameIn(c.intervals, state.settings.interval)}“, zusammengefasst: ${c.nameIn(c.groupings, state.settings.grouping)}. Kunde und Leistung können davon abweichen.`;
+
+/** The service a new time most likely belongs to: the first without any, else the latest. */
+const nextService = (d) => { const mine = d.positions.filter((p) => p.unit === 'hour'); return mine.find((p) => !p.times.length) || mine.at(-1); };
+/** What is planned for a service, as the text of its first time. */
+const planned = (p) => p && !p.times.length ? p.note : '';
 
 /** The form of a time. ticket: a detail, or nothing to choose one first; time: an existing one. */
 export async function recordTime({ ticket, time, position }) {
@@ -101,10 +107,10 @@ export async function recordTime({ ticket, time, position }) {
   const serviceList = (d) => {
     const mine = d.positions.filter((p) => p.unit === 'hour'), known = new Set(mine.map((p) => p.service_id));
     const others = services.filter((s) => s.unit === 'hour' && !s.archived && !known.has(s.id));
-    const chosen = time ? `p${time.position_id}` : position ? `p${position.id}` : mine.length ? `p${mine.at(-1).id}` : '';
+    const next = nextService(d), chosen = time ? `p${time.position_id}` : position ? `p${position.id}` : next ? `p${next.id}` : '';
     return html`${chosen ? '' : html`<option value="">Bitte wählen</option>`}
       ${mine.length ? html`<optgroup label="In diesem Ticket">${c.options(mine.map((p) => [`p${p.id}`, p.name, p.note.slice(0, 40)]), chosen)}</optgroup>` : ''}
-      ${others.length ? html`<optgroup label="Neu aus dem Katalog">${c.options(others.map((s) => [`s${s.id}`, s.name, euro(s.price)]))}</optgroup>` : ''}`;
+      ${others.length ? html`<optgroup label="Neu aus dem Katalog">${c.options(others.map((s) => [`s${s.id}`, s.name]))}</optgroup>` : ''}`;
   };
   return dialog({
     title: time ? 'Zeit bearbeiten' : 'Zeit eintragen', button: time ? 'Speichern' : 'Eintragen',
@@ -112,15 +118,15 @@ export async function recordTime({ ticket, time, position }) {
       ${field('Leistung', (id) => html`<select class="pk-input" id="${id}" name="position_id" required${ticket ? '' : ' disabled'}>${ticket ? serviceList(ticket) : html`<option value="">Zuerst das Ticket wählen</option>`}</select>`, { required: true, wide: true })}
       <div class="pk-form__wide tk-when">${field('Datum', input('day', time?.day || c.isoDay(now), { type: 'date', required: true }), { required: true })}
       ${field('Von', input('start', start, { type: 'time', required: true }), { required: true })}${field('Bis', input('end', end, { type: 'time', required: true }), { required: true })}</div>
-      ${field('Was wurde gemacht?', area('note', time?.note, { rows: 3 }), { wide: true })}
+      ${field('Was wurde gemacht?', area('note', time ? time.note : planned(position || (ticket && nextService(ticket))), { rows: 3 }), { wide: true })}
       ${isAdmin() ? field('Techniker', select('user_id', users.filter((u) => u.active || u.id === time?.user_id).map((u) => [u.id, u.name]), time?.user_id || state.user.id), { wide: true }) : ''}
-      ${check('billable', 'Berechnen', time ? time.billable : true, 'Ohne Häkchen steht die Zeit auf dem Arbeitsbericht, kostet aber nichts.')}
+      ${check('billable', 'Berechnen', time ? time.billable : true, 'Ohne Häkchen steht die Zeit auf dem Arbeitsbericht, wird aber nicht übergeben.')}
       <p class="pk-help pk-form__wide" data-rule>${rule()}</p>`,
     ready: (el) => {
       const form = el.querySelector('form'), hint = el.querySelector('[data-rule]');
       form.elements.ticket?.addEventListener('change', async () => {
         const s = form.elements.position_id;
-        try { s.innerHTML = serviceList(await api('GET', `/tickets/${form.elements.ticket.value}`)); s.disabled = false; } catch (e) { oops(e); }
+        try { const d = await api('GET', `/tickets/${form.elements.ticket.value}`); s.innerHTML = serviceList(d); s.disabled = false; if (!form.elements.note.value) form.elements.note.value = planned(nextService(d)); } catch (e) { oops(e); }
       });
       form.addEventListener('change', () => {
         const [a, b] = ['start', 'end'].map((k) => form.elements[k].value.split(':').map(Number));
@@ -144,8 +150,7 @@ async function editPosition(ticket, p) {
   return dialog({
     title: p ? 'Leistung bearbeiten' : 'Leistung hinzufügen', button: p ? 'Speichern' : 'Hinzufügen',
     body: html`${p ? field('Name', input('name', p.name, { required: true }), { required: true, wide: true })
-      : field('Leistung', select('service_id', [['', 'Bitte wählen'], ...services.map((s) => [s.id, s.name, `${euro(s.price)}${s.unit === 'hour' ? ' je Std.' : ' pauschal'}`])], '', { required: true }), { required: true, wide: true })}
-      ${field('Preis (€)', input('price', p ? c.plainPrice(p.price) : '', { inputmode: 'decimal', required: true }), { required: true, help: p?.unit === 'hour' ? 'Je Stunde, netto' : 'Netto' })}
+      : field('Leistung', select('service_id', [['', 'Bitte wählen'], ...services.map((s) => [s.id, s.name, s.unit === 'hour' ? 'nach Zeit' : 'pauschal'])], '', { required: true }), { required: true, wide: true })}
       <div data-flat style="${flat(p?.unit === 'flat')}">${field('Anzahl', input('quantity', p?.unit === 'flat' ? c.plainAmount(p.quantity) : '1', { inputmode: 'decimal' }))}</div>
       ${p?.unit === 'hour' ? field('Takt', select('interval', [['0', 'Allgemeiner Takt'], ...c.intervals], p.interval)) : ''}
       ${field('Notiz', area('note', p?.note, { rows: 2 }), { wide: true })}${check('billable', 'Berechnen', p ? p.billable : true)}`,
@@ -154,12 +159,11 @@ async function editPosition(ticket, p) {
       form.elements.service_id?.addEventListener('change', () => {
         const s = services.find((x) => String(x.id) === form.elements.service_id.value);
         if (!s) return;
-        form.elements.price.value = c.plainPrice(s.price);
         el.querySelector('[data-flat]').style.display = s.unit === 'flat' ? '' : 'none';
       });
     },
     save: async (f) => {
-      const body = { ...p, ...f, price: c.decimal(f.price, 2, 'price'), quantity: c.decimal(f.quantity || '1', 3, 'quantity'), interval: Number(f.interval || 0), service_id: Number(f.service_id || p?.service_id || 0) };
+      const body = { ...p, ...f, quantity: c.decimal(f.quantity || '1', 3, 'quantity'), interval: Number(f.interval || 0), service_id: Number(f.service_id || p?.service_id || 0) };
       delete body.times;
       if (p) await api('PUT', `/positions/${p.id}`, body); else await api('POST', `/tickets/${ticket.id}/positions`, body);
       toast(p ? 'Gespeichert.' : 'Leistung hinzugefügt.');
@@ -175,7 +179,7 @@ async function editMaterial(ticket, m) {
       <span class="pk-help">Nicht dabei? Trage die Bezeichnung einfach selbst ein.</span></div>`}
       ${field('Bezeichnung', input('name', m?.name, { required: true }), { required: true, wide: true })}
       <div class="pk-form__wide pk-grid" style="--pk-min: 80px">${field('Menge', input('quantity', m ? c.plainAmount(m.quantity) : '1', { inputmode: 'decimal', required: true }), { required: true })}
-      ${field('Einheit', input('unit', m?.unit || 'Stk.', { required: true }), { required: true })}${field('Preis (€)', input('price', m ? c.plainPrice(m.price) : '', { inputmode: 'decimal', required: true }), { required: true })}</div>
+      ${field('Einheit', input('unit', m?.unit || 'Stk.', { required: true }), { required: true })}</div>
       ${field('Notiz', input('note', m?.note, { placeholder: 'Zum Beispiel die Seriennummer' }), { wide: true })}${check('billable', 'Berechnen', m ? m.billable : true)}`,
     ready: (el) => {
       if (m) return;
@@ -185,7 +189,7 @@ async function editMaterial(ticket, m) {
         const mine = ++run, d = await api('GET', '/materials?q=' + encodeURIComponent(search.value));
         if (mine !== run) return;
         found = d.items.slice(0, 30);
-        results.innerHTML = found.length ? html`${found.map((a) => html`<li><button type="button" data-id="${a.id}" aria-pressed="${chosen?.id === a.id}"><span>${a.name}<small>${a.number}</small></span><span class="tk-num">${euro(a.price)}</span></button></li>`)}` : html`<li><p>Kein Artikel gefunden.</p></li>`;
+        results.innerHTML = found.length ? html`${found.map((a) => html`<li><button type="button" data-id="${a.id}" aria-pressed="${chosen?.id === a.id}"><span>${a.name}<small>${a.number}</small></span><span class="tk-num">${a.unit}</span></button></li>`)}` : html`<li><p>Kein Artikel gefunden.</p></li>`;
       };
       search.addEventListener('input', c.later(() => draw().catch(oops), 200));
       results.addEventListener('click', (e) => {
@@ -193,8 +197,6 @@ async function editMaterial(ticket, m) {
         if (!b) return;
         chosen = found.find((a) => String(a.id) === b.dataset.id);
         for (const k of ['name', 'unit']) { form.elements[k].value = chosen[k]; form.elements[k].dispatchEvent(new Event('input', { bubbles: true })); }
-        form.elements.price.value = c.plainPrice(chosen.price);
-        form.elements.price.dispatchEvent(new Event('input', { bubbles: true }));
         results.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
         form.elements.quantity.focus();
         form.elements.quantity.select();
@@ -203,7 +205,7 @@ async function editMaterial(ticket, m) {
       draw().catch(oops);
     },
     save: async (f) => {
-      const body = { ...f, price: c.decimal(f.price, 2, 'price'), quantity: c.decimal(f.quantity, 3, 'quantity') };
+      const body = { ...f, quantity: c.decimal(f.quantity, 3, 'quantity') };
       if (m) await api('PUT', `/ticket-materials/${m.id}`, body);
       // a changed name is an entry of its own, no longer the article
       else await api('POST', `/tickets/${ticket.id}/materials`, { ...body, material_id: chosen && chosen.name === f.name && chosen.unit === f.unit ? chosen.id : 0 });
@@ -212,10 +214,10 @@ async function editMaterial(ticket, m) {
   });
 }
 
-export function billTable(bill, prices = true) {
-  return html`<table class="tk-sum"><tbody>${bill.lines.map((l) => html`<tr><td>${l.name}<small>${l.kind === 'hour'
-    ? `${hours(l.worked)} gearbeitet, ${l.interval > 1 ? `im ${l.interval}-Minuten-Takt ` : ''}${hours(l.billed)} berechnet` : `${amount(l.quantity)} ${l.kind === 'flat' ? '×' : l.unit + ' ×'} ${euro(l.price)}`}</small></td><td>${prices ? euro(l.amount) : ''}</td></tr>`)}
-    <tr class="tk-total"><td>Netto</td><td>${euro(bill.net)}</td></tr><tr><td>${(bill.vat_rate / 100).toLocaleString('de-DE')} % MwSt.</td><td>${euro(bill.vat)}</td></tr><tr class="tk-total"><td>Gesamt</td><td>${euro(bill.gross)}</td></tr></tbody></table>`;
+/** What a ticket hands over: rounded times and quantities. */
+export function billTable(bill) {
+  return html`<table class="tk-sum"><tbody>${bill.lines.map((l) => html`<tr><td>${l.name}${l.kind === 'hour' ? html`<small>${hours(l.worked)} gearbeitet${l.interval > 1 ? `, im ${l.interval}-Minuten-Takt` : ''}</small>` : l.number ? html`<small>${l.number}</small>` : ''}</td><td>${l.kind === 'hour' ? hours(l.billed) : `${amount(l.quantity)} ${l.kind === 'flat' ? '×' : l.unit}`}</td></tr>`)}
+    <tr class="tk-total"><td>Zeit gesamt</td><td>${hours(bill.billed)}</td></tr></tbody></table>`;
 }
 
 export async function detail(page, { params, title }) {
@@ -230,27 +232,30 @@ export async function detail(page, { params, title }) {
     <div class="pk-actions">${locked ? '' : html`<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
       <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
-        ${locked ? (isAdmin() ? html`<button type="button" data-act="unbill">${icon('refresh')} Abrechnung zurücknehmen</button>` : html`<p>Abgerechnet, nichts mehr zu ändern.</p>`)
+        ${locked ? (isAdmin() ? html`<button type="button" data-act="unbill">${icon('refresh')} Übergabe zurücknehmen</button>` : html`<p>Übergeben, nichts mehr zu ändern.</p>`)
     : html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button><button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>${isAdmin() ? html`<hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
   ${!t.customer_id && !locked ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">Zuordnen</button></div>` : ''}
   <div class="tk-ticket"><div class="pk-stack">
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Beschreibung</h2></div><p class="tk-text">${t.description || html`<span class="pk-muted">Keine Beschreibung.</span>`}</p></section>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Leistungen und Zeiten</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="service">Leistung hinzufügen</button>`}</div>
-      ${t.positions.length ? t.positions.map((p) => html`<div class="tk-service"><div class="tk-service__head"><div><b>${p.name}</b> ${p.billable ? '' : free}<small>${p.unit === 'hour' ? `${hours(p.times.reduce((n, x) => n + x.minutes, 0))} · ${euro(p.price)} je Std.` : `${amount(p.quantity)} × ${euro(p.price)}`}${p.note ? ` · ${p.note}` : ''}</small></div>
-        ${locked ? '' : html`<div class="pk-actions">${p.unit === 'hour' ? act('time', p.id, 'Zeit eintragen', 'plus') : ''}${act('edit-service', p.id, 'Leistung bearbeiten', 'pencil')}${p.times.length ? '' : act('delete-service', p.id, 'Leistung löschen', 'trash', true)}</div>`}</div>
-        ${p.times.length ? html`<ul class="tk-times">${p.times.map((x) => html`<li><span class="tk-num">${day(x.day).slice(0, 6)} ${x.start}–${c.endOf(x.start, x.minutes)}</span><b class="tk-num">${hours(x.minutes)}</b><span>${x.note} <small>${x.user}</small> ${x.billable ? '' : free}</span>
+      ${t.positions.length ? t.positions.map((p) => html`<div class="tk-service"><div class="tk-service__head"><div><b>${p.name}</b> ${p.billable ? '' : free}<small>${p.unit === 'hour' ? `${hours(p.times.reduce((n, x) => n + x.minutes, 0))}` : `${amount(p.quantity)} ×`}${p.note ? ` · ${p.note}` : ''}</small></div>
+        ${locked ? '' : html`<div class="pk-actions">${p.unit === 'hour' && p.times.length ? act('time', p.id, 'Zeit eintragen', 'plus') : ''}${act('edit-service', p.id, 'Leistung bearbeiten', 'pencil')}${p.times.length ? '' : act('delete-service', p.id, 'Leistung löschen', 'trash', true)}</div>`}</div>
+        ${p.unit === 'hour' && !p.times.length && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small tk-fill" data-act="time" data-id="${p.id}">${icon('clock')} Zeit eintragen</button>` : ''}${p.times.length ? html`<ul class="tk-times">${p.times.map((x) => html`<li><span class="tk-num">${day(x.day).slice(0, 6)} ${x.start}–${c.endOf(x.start, x.minutes)}</span><b class="tk-num">${hours(x.minutes)}</b><span>${x.note} <small>${x.user}</small> ${x.billable ? '' : free}</span>
           <span class="pk-actions">${locked || !(isAdmin() || x.user_id === state.user.id) ? '' : html`${act('edit-time', x.id, 'Zeit bearbeiten', 'pencil')}${act('delete-time', x.id, 'Zeit löschen', 'trash', true)}`}</span></li>`)}</ul>` : ''}</div>`) : c.empty('clock', 'Noch nichts erfasst', 'Mit der ersten Zeit wählst du auch die Leistung.')}</section>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Material</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="material">Material hinzufügen</button>`}</div>
-      ${t.materials.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Artikel</th><th class="pk-table__num">Menge</th><th class="pk-table__num">Einzelpreis</th><th class="pk-table__num">Summe</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-        ${t.materials.map((m) => html`<tr><td>${m.name} ${m.billable ? '' : free}<small>${[m.number, m.note].filter(Boolean).join(' · ')}</small></td><td data-label="Menge" class="pk-table__num">${amount(m.quantity)} ${m.unit}</td><td data-label="Einzelpreis" class="pk-table__num">${euro(m.price)}</td><td data-label="Summe" class="pk-table__num">${euro(m.billable ? Math.round(m.quantity * m.price / 1000) : 0)}</td>
+      ${t.materials.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Artikel</th><th class="pk-table__num">Menge</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
+        ${t.materials.map((m) => html`<tr><td>${m.name} ${m.billable ? '' : free}<small>${[m.number, m.note].filter(Boolean).join(' · ')}</small></td><td data-label="Menge" class="pk-table__num">${amount(m.quantity)} ${m.unit}</td>
           <td class="pk-table__act">${locked ? '' : html`${act('edit-material', m.id, 'Material bearbeiten', 'pencil')}${act('delete-material', m.id, 'Material löschen', 'trash', true)}`}</td></tr>`)}</tbody></table></div>` : c.empty('box', 'Kein Material', 'Aus der Materialdatenbank oder frei eingetragen.')}</section>
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Verlauf</h2></div>
-      ${state.settings.smtp_on ? html`<div class="pk-segments" role="group" aria-label="Was möchtest du schreiben?" data-write><button type="button" value="note" aria-pressed="true">Interne Notiz</button><button type="button" value="reply" aria-pressed="false">Antwort an den Kunden</button></div>` : ''}
-      <form class="pk-stack tk-write" data-note-form>${field('Notiz', area('text', '', { rows: 2, required: true, placeholder: 'Was sollen die Kollegen wissen?' }))}<div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn pk-btn--plain">Notiz speichern</button></div></form>
-      ${state.settings.smtp_on ? html`<form class="pk-stack tk-write" data-reply-form hidden><div class="pk-form">${field('An', input('to', t.email || customer?.email, { type: 'email', required: true }), { required: true })}${field('Betreff', input('subject', `[${t.number}] ${t.title}`, { required: true, maxlength: 300 }), { required: true })}</div>
-        ${field('Text', area('text', '', { rows: 6, required: true, placeholder: state.settings.ai_reply ? 'Schreib selbst, oder nur Stichworte und lass die KI daraus einen Text machen.' : '' }), { required: true, help: state.settings.signature ? 'Die Signatur kommt beim Senden von selbst dazu.' : '' })}
-        <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>` : ''}
-      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-badge pk-badge--blue">E-Mail</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
+      <div class="pk-segments" role="group" aria-label="Was möchtest du schreiben?" data-write><button type="button" value="note" aria-pressed="${!t.suggestion}">Interne Notiz</button><button type="button" value="reply" aria-pressed="${!!t.suggestion}">Antwort an den Kunden</button></div>
+      <form class="pk-stack tk-write" data-note-form${t.suggestion ? html` hidden` : ''}>${field('Notiz', area('text', '', { rows: 2, required: true, placeholder: 'Was sollen die Kollegen wissen?' }))}<div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn pk-btn--plain">Notiz speichern</button></div></form>
+      ${state.settings.smtp_on ? html`<form class="pk-stack tk-write" data-reply-form${t.suggestion ? '' : html` hidden`}>
+        ${t.suggestion ? html`<div class="pk-note" data-suggestion><div><b>Die KI schlägt eine Rückfrage vor</b>${t.suggestion.missing ? html`Es fehlt noch:<ul class="pk-bullets">${t.suggestion.missing.split('\n').map((m) => html`<li>${m}</li>`)}</ul>` : 'Es fehlen noch Angaben.'}</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-drop>Verwerfen</button></div>` : ''}
+        <div class="pk-form">${field('An', input('to', t.suggestion?.to || t.email || customer?.email, { type: 'email', required: true }), { required: true })}${field('Betreff', input('subject', `[${t.number}] ${t.title}`, { required: true, maxlength: 300 }), { required: true })}</div>
+        ${field('Text', area('text', t.suggestion?.text, { rows: 6, required: true, placeholder: state.settings.ai_reply ? 'Schreib selbst, oder nur Stichworte und lass die KI daraus einen Text machen.' : '' }), { required: true, help: state.settings.signature ? 'Die Signatur kommt beim Senden von selbst dazu.' : '' })}
+        <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>`
+      : html`<div class="tk-write" data-reply-form hidden><div class="pk-note pk-note--yellow"><div><b>Antworten ist noch nicht eingerichtet</b>${isAdmin() ? 'Dafür braucht PK95 Ticket den Server, über den es E-Mails verschickt.' : 'Ein Administrator kann es unter Einstellungen, Postfach einschalten.'}</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/mailbox">Einrichten</a>` : ''}</div></div>`}
+      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button></span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
@@ -258,7 +263,7 @@ export async function detail(page, { params, title }) {
       <dl class="pk-kv">${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
-    <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Abrechnung</h2></div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
+    <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Berechnete Zeit</h2></div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Dateien und Berichte</h2></div>
       ${t.reports.map((r) => html`<a class="pk-link" href="/reports/${r.id}">Arbeitsbericht, ${r.signer}, ${when(r.created)}</a>`)}
       ${t.files.map((f) => html`<div class="tk-service__head"><div><a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${fileLine(f)}</small></div>${locked ? '' : act('delete-file', f.id, 'Datei löschen', 'trash', true)}</div>`)}
@@ -274,7 +279,7 @@ export async function detail(page, { params, title }) {
     material: () => editMaterial(t), 'edit-material': (id) => editMaterial(t, material(id)), 'delete-material': (id) => remove(`${material(id).name} löschen?`, `/ticket-materials/${id}`)(),
     'delete-file': (id) => remove('Datei löschen?', `/files/${id}`)(), edit: async () => { await editTicket(t); },
     delete: async () => { if (await remove(`${t.number} löschen?`, `/tickets/${t.id}`, 'Zeiten, Material, Dateien und unterschriebene Berichte des Tickets werden mit gelöscht. Das lässt sich nicht rückgängig machen.')()) go('/tickets'); },
-    unbill: async () => { if (await window.pk95ui.confirm({ title: 'Abrechnung zurücknehmen?', text: 'Das Ticket ist dann wieder erledigt und lässt sich ändern. Die Beträge werden neu berechnet.', button: 'Zurücknehmen', tone: 'blue' })) { await api('DELETE', `/billing/${t.id}`); return true; } },
+    unbill: async () => { if (await window.pk95ui.confirm({ title: 'Übergabe zurücknehmen?', text: 'Das Ticket ist dann wieder erledigt und lässt sich ändern. Steht es schon im anderen System, musst du es dort selbst berichtigen.', button: 'Zurücknehmen', tone: 'blue' })) { await api('DELETE', `/billing/${t.id}`); return true; } },
   };
   page.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
@@ -288,7 +293,7 @@ export async function detail(page, { params, title }) {
     reload();
   });
   c.onSubmit(page.querySelector('[data-note-form]'), async (f) => { await api('POST', `/tickets/${t.id}/notes`, f); reload(); });
-  if (state.settings.smtp_on) writeReply(page, t);
+  writeReply(page, t);
   page.querySelector('[data-files]').addEventListener('change', async (e) => {
     const body = new FormData();
     for (const f of e.target.files || []) body.append('file', f);
@@ -298,15 +303,28 @@ export async function detail(page, { params, title }) {
 }
 const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}`;
 
-/** The form for an answer: written by hand, or drafted by the AI from keywords. Only a click sends it. */
+/** The address in "Name <address>". */
+const sender = (author) => author.match(/<([^<>]+)>$/)?.[1] || author;
+
+/** The form for an answer: written by hand, drafted by the AI, or its question to send. Only a click sends it. */
 function writeReply(page, t) {
-  const form = page.querySelector('[data-reply-form]'), note = page.querySelector('[data-note-form]'), text = form.elements.text;
-  page.querySelector('[data-write]').addEventListener('click', (e) => {
-    if (!e.target.matches('button')) return;
-    form.hidden = e.target.value !== 'reply';
-    note.hidden = !form.hidden;
-    (form.hidden ? note : form).elements.text.focus();
+  const form = page.querySelector('[data-reply-form]'), note = page.querySelector('[data-note-form]'), text = form.elements?.text;
+  const show = (reply) => {
+    form.hidden = !reply;
+    note.hidden = reply;
+    page.querySelectorAll('[data-write] button').forEach((b) => b.setAttribute('aria-pressed', String((b.value === 'reply') === reply)));
+    (reply ? text : note.elements.text)?.focus();
+  };
+  page.querySelector('[data-write]').addEventListener('click', (e) => { if (e.target.matches('button')) show(e.target.value === 'reply'); });
+  page.addEventListener('click', (e) => {
+    const to = e.target.closest('[data-answer]')?.dataset.answer;
+    if (!to) return;
+    show(true);
+    if (text) form.elements.to.value = to;
+    page.querySelector('[data-write]').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
+  if (!text) return; // sending is not set up
+  form.querySelector('[data-drop]')?.addEventListener('click', async () => { try { await api('DELETE', `/tickets/${t.id}/suggestion`); reload(); } catch (error) { oops(error); } });
   const put = (value) => { text.value = value; text.dispatchEvent(new Event('input', { bubbles: true })); };
   const draft = form.querySelector('[data-draft]'), undo = form.querySelector('[data-undo]');
   let mine = '';

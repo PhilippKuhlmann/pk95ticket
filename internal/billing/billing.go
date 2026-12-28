@@ -1,5 +1,6 @@
-// Package billing turns the recorded times and materials of a ticket into the lines that are
-// charged. It is pure arithmetic: money in cents, quantities in thousandths, time in minutes.
+// Package billing turns the recorded times and materials of a ticket into the lines that are handed
+// over to the system that writes the invoices. It is pure arithmetic: time in minutes, quantities in
+// thousandths. There is no money anywhere: prices are the business of that other system.
 package billing
 
 import "sort"
@@ -11,7 +12,7 @@ const (
 	PerEntry   Grouping = "entry"   // every time on its own
 	PerDay     Grouping = "day"     // all times of one service on the same day
 	PerService Grouping = "service" // all times of one service in the ticket
-	PerTicket  Grouping = "ticket"  // all times in the ticket with the same service and price
+	PerTicket  Grouping = "ticket"  // all times in the ticket with the same service
 )
 
 // ValidGrouping reports whether g is one of the four.
@@ -34,8 +35,8 @@ func ValidInterval(minutes int) bool {
 
 // Units of a service.
 const (
-	Hour = "hour" // charged by time
-	Flat = "flat" // charged by quantity, for example a call-out fee
+	Hour = "hour" // by time
+	Flat = "flat" // by quantity, for example a call-out
 )
 
 // Rules are the billing rules that apply to a ticket. An interval of 0 is "not set": the
@@ -44,7 +45,6 @@ type Rules struct {
 	Interval         int      // general
 	CustomerInterval int      // 0 = none of its own
 	Grouping         Grouping // already resolved: the customer's or the general one
-	VAT              int      // in hundredths of a percent: 1900 = 19 %
 }
 
 func (r Rules) interval(service int) int {
@@ -71,7 +71,6 @@ type Service struct {
 	ServiceID int64 // of the catalog, 0 = entered by hand
 	Name      string
 	Unit      string
-	Price     int64 // cents per hour or per piece
 	Interval  int   // 0 = general
 	Quantity  int64 // thousandths, only Flat
 	Billable  bool
@@ -83,12 +82,11 @@ type Material struct {
 	Number   string
 	Name     string
 	Unit     string
-	Price    int64
 	Quantity int64
 	Billable bool
 }
 
-// Line is one charged line.
+// Line is one line to hand over.
 type Line struct {
 	Kind     string `json:"kind"` // hour, flat or material
 	Number   string `json:"number,omitempty"`
@@ -98,19 +96,13 @@ type Line struct {
 	Billed   int    `json:"billed"` // minutes, only hour
 	Interval int    `json:"interval,omitempty"`
 	Quantity int64  `json:"quantity"` // thousandths, not hour
-	Price    int64  `json:"price"`
-	Amount   int64  `json:"amount"`
 }
 
-// Result is the bill of a ticket.
+// Result is what a ticket hands over.
 type Result struct {
 	Lines    []Line   `json:"lines"`
 	Worked   int      `json:"worked"` // all recorded minutes, also those not charged
 	Billed   int      `json:"billed"`
-	Net      int64    `json:"net"`
-	VAT      int64    `json:"vat"`
-	Gross    int64    `json:"gross"`
-	VATRate  int      `json:"vat_rate"`
 	Grouping Grouping `json:"grouping"`
 }
 
@@ -125,18 +117,15 @@ func RoundUp(minutes, interval int) int {
 	return (minutes + interval - 1) / interval * interval
 }
 
-// divRound divides two non-negative numbers, rounding half up.
-func divRound(a, b int64) int64 { return (a + b/2) / b }
-
 // Compute bills a ticket.
 func Compute(rules Rules, services []Service, materials []Material) Result {
-	res := Result{Lines: []Line{}, VATRate: rules.VAT, Grouping: rules.Grouping}
+	res := Result{Lines: []Line{}, Grouping: rules.Grouping}
 
 	// The services billed by time, joined first where the whole ticket is added up.
 	type key struct {
-		id              int64
-		name            string
-		price, interval int64
+		id       int64
+		name     string
+		interval int
 	}
 	type group struct {
 		line  Line
@@ -150,12 +139,12 @@ func Compute(rules Rules, services []Service, materials []Material) Result {
 		}
 		interval := rules.interval(s.Interval)
 		var g *group
-		k := key{s.ServiceID, s.Name, s.Price, int64(interval)}
+		k := key{s.ServiceID, s.Name, interval}
 		if rules.Grouping == PerTicket {
 			g = joined[k]
 		}
 		if g == nil {
-			g = &group{line: Line{Kind: Hour, Name: s.Name, Unit: "Std.", Interval: interval, Price: s.Price}}
+			g = &group{line: Line{Kind: Hour, Name: s.Name, Unit: "Std.", Interval: interval}}
 			joined[k] = g
 			groups = append(groups, g)
 		}
@@ -189,29 +178,21 @@ func Compute(rules Rules, services []Service, materials []Material) Result {
 		default:
 			g.line.Billed = RoundUp(g.line.Worked, g.line.Interval)
 		}
-		g.line.Amount = divRound(int64(g.line.Billed)*g.line.Price, 60)
 		res.Billed += g.line.Billed
 		res.Lines = append(res.Lines, g.line)
 	}
 
 	for _, s := range services {
 		if s.Unit == Flat && s.Billable && s.Quantity > 0 {
-			res.Lines = append(res.Lines, Line{Kind: Flat, Name: s.Name, Unit: "pauschal", Quantity: s.Quantity,
-				Price: s.Price, Amount: divRound(s.Quantity*s.Price, 1000)})
+			res.Lines = append(res.Lines, Line{Kind: Flat, Name: s.Name, Unit: "pauschal", Quantity: s.Quantity})
 		}
 	}
 	for _, m := range materials {
 		if m.Billable && m.Quantity > 0 {
-			res.Lines = append(res.Lines, Line{Kind: "material", Number: m.Number, Name: m.Name, Unit: m.Unit,
-				Quantity: m.Quantity, Price: m.Price, Amount: divRound(m.Quantity*m.Price, 1000)})
+			res.Lines = append(res.Lines, Line{Kind: "material", Number: m.Number, Name: m.Name, Unit: m.Unit, Quantity: m.Quantity})
 		}
 	}
 	order := map[string]int{Hour: 0, Flat: 1, "material": 2}
 	sort.SliceStable(res.Lines, func(i, j int) bool { return order[res.Lines[i].Kind] < order[res.Lines[j].Kind] })
-	for _, l := range res.Lines {
-		res.Net += l.Amount
-	}
-	res.VAT = divRound(res.Net*int64(rules.VAT), 10000)
-	res.Gross = res.Net + res.VAT
 	return res
 }

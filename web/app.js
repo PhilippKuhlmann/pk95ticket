@@ -13,7 +13,7 @@ const routes = [
   [/^\/reports\/(\d+)$/, 'tickets', 'Arbeitsbericht', report.signed],
   [/^\/times$/, 'times', 'Zeiten', pages.times],
   [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox],
-  [/^\/billing$/, 'billing', 'Abrechnung', pages.billing, true],
+  [/^\/billing$/, 'billing', 'Übergabe', pages.billing, true],
   [/^\/customers$/, 'customers', 'Kunden', pages.customers],
   [/^\/services$/, 'services', 'Leistungen', pages.services],
   [/^\/materials$/, 'materials', 'Material', pages.materials],
@@ -22,7 +22,7 @@ const routes = [
 ];
 const nav = [
   ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach'],
-  ['/billing', 'billing', 'euro', 'Abrechnung', true], 'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen'],
+  ['/billing', 'billing', 'upload', 'Übergabe', true], 'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen'],
   ['/materials', 'materials', 'box', 'Material'], 'Verwaltung', ['/ai', 'ai', 'sparkles', 'KI-Protokoll', true], ['/settings', 'settings', 'cog', 'Einstellungen'],
 ];
 

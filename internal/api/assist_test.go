@@ -209,7 +209,26 @@ func TestDraftAndLog(t *testing.T) {
 
 	// a removed model does not come back, the tasks stay
 	set, _ := admin.st.Settings(context.Background())
-	if len(set.AIPrices) != 0 || !set.AITasks["mail_ticket"].On || len(set.AITasks) != 2 {
+	if len(set.AIPrices) != 0 || !set.AITasks["mail_ticket"].On || len(set.AITasks) != 3 {
 		t.Errorf("settings: %+v %+v", set.AIPrices, set.AITasks)
+	}
+}
+
+// The mailbox and sending usually are one account: its password is asked for once, and still never
+// goes to another server.
+func TestOnePasswordForBothServers(t *testing.T) {
+	admin, _ := newServer(t)
+	secret := func() string { v, _ := admin.st.Secret(context.Background(), store.SMTPPassword); return v }
+	admin.do("PUT", "/api/settings", object{"mail_on": true, "mail_host": "mail.example.com", "mail_user": "support", "mail_password": "geheim-1"}, 200)
+	out := object{"smtp_on": true, "smtp_host": "other.example.net", "smtp_user": "support", "smtp_from": "support@example.com"}
+	admin.do("PUT", "/api/settings", out, 422)
+	out["smtp_host"] = "mail.example.com"
+	admin.do("PUT", "/api/settings", out, 200)
+	if secret() != "geheim-1" {
+		t.Errorf("password for sending: %q", secret())
+	}
+	admin.do("PUT", "/api/settings", object{"mail_password": "geheim-2"}, 200)
+	if secret() != "geheim-2" {
+		t.Error("a new password of the account counts for both")
 	}
 }
