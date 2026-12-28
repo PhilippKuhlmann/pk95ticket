@@ -314,6 +314,43 @@ func (s *Store) Position(ctx context.Context, id int64) (*Position, error) {
 	return one(ctx, s.db, scanPosition, positionSelect+"WHERE id = ?", id)
 }
 
+// AddPosition adds a service to a ticket together with its first times, all or nothing.
+func (s *Store) AddPosition(ctx context.Context, p Position, times []Time, author string) (id int64, err error) {
+	err = s.edit(ctx, p.TicketID, func(tx *sql.Tx) error {
+		if id, err = savePosition(ctx, tx, p); err != nil {
+			return err
+		}
+		for _, x := range times {
+			x.PositionID = id
+			if _, err := insertTime(ctx, tx, x); err != nil {
+				return err
+			}
+		}
+		if len(times) == 0 {
+			return nil
+		}
+		return s.begin(ctx, tx, p.TicketID, author)
+	})
+	return id, err
+}
+
+func insertTime(ctx context.Context, q querier, x Time) (int64, error) {
+	return inserted(q.ExecContext(ctx, "INSERT INTO times (position_id, user_id, day, start, minutes, note, billable) VALUES (?,?,?,?,?,?,?)",
+		x.PositionID, x.UserID, x.Day, x.Start, x.Minutes, x.Note, x.Billable))
+}
+
+// begin puts a new ticket in progress: that is what it is from its first time on.
+func (s *Store) begin(ctx context.Context, tx *sql.Tx, ticket int64, author string) error {
+	res, err := tx.ExecContext(ctx, "UPDATE tickets SET status = 'open' WHERE id = ? AND status = 'new'", ticket)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	return s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: "Status: " + StatusNames[StatusOpen]})
+}
+
 // SavePosition adds (ID 0) or changes a service of a ticket.
 func (s *Store) SavePosition(ctx context.Context, p Position) (id int64, err error) {
 	err = s.edit(ctx, p.TicketID, func(tx *sql.Tx) error {
@@ -393,7 +430,7 @@ func (s *Store) Times(ctx context.Context, from, to string, user, customer int64
 }
 
 // SaveTime adds (ID 0) or changes a time. With position.ID 0 the service is added to the ticket in
-// the same step. A new ticket is in progress from its first time on.
+// the same step.
 func (s *Store) SaveTime(ctx context.Context, x Time, position Position, author string) (id int64, err error) {
 	err = s.edit(ctx, position.TicketID, func(tx *sql.Tx) error {
 		x.PositionID = position.ID
@@ -403,8 +440,7 @@ func (s *Store) SaveTime(ctx context.Context, x Time, position Position, author 
 			}
 		}
 		if x.ID == 0 {
-			id, err = inserted(tx.ExecContext(ctx, "INSERT INTO times (position_id, user_id, day, start, minutes, note, billable) VALUES (?,?,?,?,?,?,?)",
-				x.PositionID, x.UserID, x.Day, x.Start, x.Minutes, x.Note, x.Billable))
+			id, err = insertTime(ctx, tx, x)
 		} else {
 			id, err = x.ID, changed(tx.ExecContext(ctx, "UPDATE times SET position_id=?, user_id=?, day=?, start=?, minutes=?, note=?, billable=? WHERE id=?",
 				x.PositionID, x.UserID, x.Day, x.Start, x.Minutes, x.Note, x.Billable, x.ID))
@@ -412,14 +448,7 @@ func (s *Store) SaveTime(ctx context.Context, x Time, position Position, author 
 		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, "UPDATE tickets SET status = 'open' WHERE id = ? AND status = 'new'", position.TicketID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			return s.addEvent(ctx, tx, position.TicketID, Event{Kind: "event", Author: author, Text: "Status: " + StatusNames[StatusOpen]})
-		}
-		return nil
+		return s.begin(ctx, tx, position.TicketID, author)
 	})
 	return id, err
 }

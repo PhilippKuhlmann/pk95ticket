@@ -145,31 +145,61 @@ export async function recordTime({ ticket, time, position }) {
 }
 
 async function editPosition(ticket, p) {
-  const services = p ? [] : (await api('GET', '/services')).filter((s) => !s.archived);
-  const flat = (on) => on ? '' : 'display: none';
+  const [services, users] = p ? [[], []] : await Promise.all([api('GET', '/services').then((l) => l.filter((s) => !s.archived)), isAdmin() ? api('GET', '/users') : []]);
+  let rows = 0;
+  // one time; its fields end in the number of the row
+  const row = (date = c.isoDay(new Date())) => { const n = rows++; return html`<div class="tk-row" data-row="${n}"><div class="tk-when">${field('Datum', input(`day:${n}`, date, { type: 'date' }))}${field('Von', input(`start:${n}`, '', { type: 'time' }))}${field('Bis', input(`end:${n}`, '', { type: 'time' }))}</div>
+    <div class="tk-row__text">${field('Was wurde gemacht?', input(`note:${n}`, '', { maxlength: 5000 }))}<button type="button" class="pk-iconbtn pk-iconbtn--red" data-remove aria-label="Diese Zeit entfernen">${icon('trash')}</button></div></div>`; };
   return dialog({
-    title: p ? 'Leistung bearbeiten' : 'Leistung hinzufügen', button: p ? 'Speichern' : 'Hinzufügen',
+    title: p ? 'Leistung bearbeiten' : 'Leistung hinzufügen', button: p ? 'Speichern' : 'Hinzufügen', wide: !p,
     body: html`${p ? field('Name', input('name', p.name, { required: true }), { required: true, wide: true })
       : field('Leistung', select('service_id', [['', 'Bitte wählen'], ...services.map((s) => [s.id, s.name, s.unit === 'hour' ? 'nach Zeit' : 'pauschal'])], '', { required: true }), { required: true, wide: true })}
-      <div data-flat style="${flat(p?.unit === 'flat')}">${field('Anzahl', input('quantity', p?.unit === 'flat' ? c.plainAmount(p.quantity) : '1', { inputmode: 'decimal' }))}</div>
+      <div data-flat${p?.unit === 'flat' ? '' : html` hidden`}>${field('Anzahl', input('quantity', p?.unit === 'flat' ? c.plainAmount(p.quantity) : '1', { inputmode: 'decimal' }))}</div>
       ${p?.unit === 'hour' ? field('Takt', select('interval', [['0', 'Allgemeiner Takt'], ...c.intervals], p.interval)) : ''}
-      ${field('Notiz', area('note', p?.note, { rows: 2 }), { wide: true })}${check('billable', 'Berechnen', p ? p.billable : true)}`,
+      ${p ? '' : html`<fieldset class="pk-group pk-form__wide" data-times hidden><legend>Zeiten</legend><div class="pk-stack" data-rows>${row()}</div>
+        <div class="pk-actions tk-more"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-more>${icon('plus')} Weitere Zeit</button><span class="pk-help" data-sum></span></div>
+        ${users.length > 1 ? field('Techniker', select('user_id', users.filter((u) => u.active).map((u) => [u.id, u.name]), state.user.id)) : ''}</fieldset>`}
+      ${field('Notiz zur Leistung', area('note', p?.note, { rows: 2 }), { wide: true })}${check('billable', 'Berechnen', p ? p.billable : true)}`,
     ready: (el) => {
-      const form = el.querySelector('form');
-      form.elements.service_id?.addEventListener('change', () => {
+      if (p) return;
+      const form = el.querySelector('form'), list = el.querySelector('[data-rows]'), sum = el.querySelector('[data-sum]');
+      const count = () => {
+        const all = timesOf(form).map((t) => minutesBetween(t.start, t.end)).filter((m) => m !== null);
+        sum.textContent = all.length ? `${hours(all.reduce((n, m) => n + m, 0))} in ${all.length === 1 ? 'einer Zeit' : `${all.length} Zeiten`}` : 'Du kannst die Zeiten auch leer lassen und später eintragen.';
+      };
+      count();
+      form.addEventListener('change', count);
+      form.elements.service_id.addEventListener('change', () => {
         const s = services.find((x) => String(x.id) === form.elements.service_id.value);
-        if (!s) return;
-        el.querySelector('[data-flat]').style.display = s.unit === 'flat' ? '' : 'none';
+        el.querySelector('[data-flat]').hidden = s?.unit !== 'flat';
+        el.querySelector('[data-times]').hidden = s?.unit !== 'hour';
       });
+      el.querySelector('[data-more]').addEventListener('click', () => {
+        const last = list.lastElementChild?.dataset.row;
+        list.insertAdjacentHTML('beforeend', row(last ? form.elements[`day:${last}`].value : undefined));
+        list.lastElementChild.scrollIntoView({ block: 'nearest' });
+        form.elements[`start:${list.lastElementChild.dataset.row}`].focus();
+      });
+      list.addEventListener('click', (e) => { const b = e.target.closest('[data-remove]'); if (b) { b.closest('[data-row]').remove(); if (!list.children.length) list.innerHTML = row(); count(); } });
     },
-    save: async (f) => {
-      const body = { ...p, ...f, quantity: c.decimal(f.quantity || '1', 3, 'quantity'), interval: Number(f.interval || 0), service_id: Number(f.service_id || p?.service_id || 0) };
+    save: async (f, el) => {
+      const body = { ...p, name: f.name, note: f.note, billable: f.billable, quantity: c.decimal(f.quantity || '1', 3, 'quantity'), interval: Number(f.interval || 0), service_id: Number(f.service_id || p?.service_id || 0) };
       delete body.times;
-      if (p) await api('PUT', `/positions/${p.id}`, body); else await api('POST', `/tickets/${ticket.id}/positions`, body);
-      toast(p ? 'Gespeichert.' : 'Leistung hinzugefügt.');
+      if (p) { await api('PUT', `/positions/${p.id}`, body); toast('Gespeichert.'); return; }
+      const hourly = services.find((s) => s.id === body.service_id)?.unit === 'hour', times = hourly ? timesOf(el.querySelector('form')) : [];
+      try {
+        await api('POST', `/tickets/${ticket.id}/positions`, { ...body, user_id: Number(f.user_id || 0), times });
+      } catch (error) { // the server counts the times it got, the form its rows
+        if (error.fields) error.fields = Object.fromEntries(Object.entries(error.fields).map(([k, v]) => { const [name, i] = k.split(':'); return [i ? `${name}:${times[i].row}` : k, v]; }));
+        throw error;
+      }
+      toast(times.length ? `Leistung mit ${times.length === 1 ? 'einer Zeit' : `${times.length} Zeiten`} hinzugefügt.` : 'Leistung hinzugefügt.');
     },
   });
 }
+/** The times of the form; a row without start, end and text was not meant. */
+const timesOf = (form) => [...form.querySelectorAll('[data-row]')].map(({ dataset: { row } }) => ({ row, ...Object.fromEntries(['day', 'start', 'end', 'note'].map((k) => [k, form.elements[`${k}:${row}`].value.trim()])) })).filter((t) => t.start || t.end || t.note);
+const minutesBetween = (start, end) => { if (!start || !end) return null; const [a, b] = [start, end].map((t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; }); return b < a ? b - a + 1440 : b - a; };
 
 async function editMaterial(ticket, m) {
   let chosen = m || null;

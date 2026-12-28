@@ -232,3 +232,30 @@ func TestOnePasswordForBothServers(t *testing.T) {
 		t.Error("a new password of the account counts for both")
 	}
 }
+
+// What the owner tells the AI reaches it, and a signature never stands there twice.
+func TestInstructions(t *testing.T) {
+	admin, tech := newServer(t)
+	status, text, asked := 200, "Guten Tag,\n\nMit freundlichen Kollegen klappt das bis morgen Mittag ganz sicher, versprochen.\n\nMit freundlichen Grüßen\nMax\nIT-Service", ""
+	url := aiServer(t, &status, &text, &asked)
+	path := fmt.Sprintf("/api/tickets/%d/reply-draft", tech.id("POST", "/api/tickets", object{"title": "Drucker"}))
+	admin.do("PUT", "/api/settings", object{"ai_on": true, "ai_url": url, "ai_token": "token", "ai_info": "Notfälle unter 030 5550100",
+		"ai_tasks": object{"reply_draft": object{"on": true, "rules": "Höchstens fünf Sätze"}, "mail_ticket": object{"on": true, "rules": "Nur für E-Mails"}}}, 200)
+
+	d := tech.do("POST", path, object{}, 200)
+	if !strings.Contains(asked, "030 5550100") || !strings.Contains(asked, "Höchstens fünf Sätze") || strings.Contains(asked, "Nur für E-Mails") {
+		t.Errorf("each use gets the general information and its own instructions: %s", asked)
+	}
+	if !strings.HasSuffix(d["text"].(string), "IT-Service") {
+		t.Errorf("without a signature in the settings the greeting stays: %q", d["text"])
+	}
+	admin.do("PUT", "/api/settings", object{"signature": "Viele Grüße\nIT-Service"}, 200)
+	if d = tech.do("POST", path, object{}, 200); d["text"] != "Guten Tag,\n\nMit freundlichen Kollegen klappt das bis morgen Mittag ganz sicher, versprochen." {
+		t.Errorf("the system adds the signature: %q", d["text"])
+	}
+	admin.do("PUT", "/api/settings", object{"ai_info": strings.Repeat("x", 4001)}, 422)
+	set, _ := admin.st.Settings(context.Background())
+	if set.AITasks["reply_draft"].Rules != "Höchstens fünf Sätze" || !set.AITasks["follow_up"].On {
+		t.Errorf("tasks: %+v", set.AITasks)
+	}
+}

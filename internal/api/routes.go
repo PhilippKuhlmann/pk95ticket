@@ -436,12 +436,19 @@ func (s *Server) fromCatalog(ctx context.Context, ticket, service int64) (store.
 	return store.Position{TicketID: ticket, ServiceID: v.ID, Name: v.Name, Unit: v.Unit, Interval: v.Interval, Billable: true}, nil
 }
 
+const maxTimes = 50 // with one new service
+
+// addPosition adds a service, on request with its times: for small jobs that is all there is to do.
 func (s *Server) addPosition(r *request) (any, error) {
-	in, err := decode[store.Position](r)
+	in, err := decode[struct {
+		store.Position
+		UserID int64       `json:"user_id"` // who worked, only from an administrator
+		Times  []timeInput `json:"times"`
+	}](r)
 	if err != nil {
 		return nil, err
 	}
-	p := in
+	p := in.Position
 	if in.ServiceID != 0 {
 		if p, err = s.fromCatalog(r.Context(), r.id(), in.ServiceID); err != nil {
 			return nil, err
@@ -451,10 +458,21 @@ func (s *Server) addPosition(r *request) (any, error) {
 	p.ID, p.TicketID = 0, r.id()
 	c := checks{}
 	checkPosition(c, &p)
+	if len(in.Times) > 0 && p.Unit != billing.Hour {
+		return nil, bad(http.StatusUnprocessableEntity, "Eine Pauschale hat keine Zeiten.")
+	}
+	if len(in.Times) > maxTimes {
+		return nil, bad(http.StatusUnprocessableEntity, fmt.Sprintf("Höchstens %d Zeiten auf einmal.", maxTimes))
+	}
+	var times []store.Time
+	for i, t := range in.Times {
+		t.UserID, t.Billable = in.UserID, true // the service decides whether it is charged
+		times = append(times, s.checkTime(r, c, t, ":"+strconv.Itoa(i)))
+	}
 	if err := c.err(); err != nil {
 		return nil, err
 	}
-	return created(s.Store.SavePosition(r.Context(), p))
+	return created(s.Store.AddPosition(r.Context(), p, times, r.user.Name))
 }
 
 func (s *Server) changePosition(r *request) (any, error) {
@@ -500,32 +518,39 @@ type timeInput struct {
 
 const maxShift = 16 * 60
 
-// readTime checks a time. An end before the start is on the next day.
-func (s *Server) readTime(r *request, ticket int64) (store.Time, store.Position, error) {
-	in, err := decode[timeInput](r)
-	if err != nil {
-		return store.Time{}, store.Position{}, err
-	}
-	c := checks{}
-	x := store.Time{UserID: r.user.ID, Day: in.Day, Start: in.Start, Note: c.limit("note", in.Note, 5000), Billable: in.Billable}
-	c.add(validDay(in.Day), "day", "Bitte ein Datum wählen.")
+// checkTime checks a time. An end before the start is on the next day. at follows the names of the
+// fields where a form has more than one time.
+func (s *Server) checkTime(r *request, c checks, in timeInput, at string) store.Time {
+	x := store.Time{UserID: r.user.ID, Day: in.Day, Start: in.Start, Note: c.limit("note"+at, in.Note, 5000), Billable: in.Billable}
+	c.add(validDay(in.Day), "day"+at, "Bitte ein Datum wählen.")
 	start, err1 := time.Parse("15:04", in.Start)
 	end, err2 := time.Parse("15:04", in.End)
-	c.add(err1 == nil, "start", "Bitte eine Uhrzeit eingeben.")
-	c.add(err2 == nil, "end", "Bitte eine Uhrzeit eingeben.")
+	c.add(err1 == nil, "start"+at, "Bitte eine Uhrzeit eingeben.")
+	c.add(err2 == nil, "end"+at, "Bitte eine Uhrzeit eingeben.")
 	if err1 == nil && err2 == nil {
 		x.Minutes = int(end.Sub(start).Minutes())
 		if x.Minutes < 0 {
 			x.Minutes += 24 * 60
 		}
-		c.add(x.Minutes > 0, "end", "Das Ende ist gleich dem Beginn.")
-		c.add(x.Minutes <= maxShift, "end", "Das wären mehr als 16 Stunden. Stimmen Beginn und Ende?")
+		c.add(x.Minutes > 0, "end"+at, "Das Ende ist gleich dem Beginn.")
+		c.add(x.Minutes <= maxShift, "end"+at, "Das wären mehr als 16 Stunden. Stimmen Beginn und Ende?")
 	}
 	if r.user.Role == store.Admin && in.UserID != 0 {
 		_, err := s.Store.User(r.Context(), in.UserID)
 		c.add(err == nil, "user_id", "Diesen Benutzer gibt es nicht.")
 		x.UserID = in.UserID
 	}
+	return x
+}
+
+// readTime reads a time and the service it belongs to.
+func (s *Server) readTime(r *request, ticket int64) (store.Time, store.Position, error) {
+	in, err := decode[timeInput](r)
+	if err != nil {
+		return store.Time{}, store.Position{}, err
+	}
+	c := checks{}
+	x := s.checkTime(r, c, in, "")
 	var p store.Position
 	if in.PositionID != 0 {
 		if found, err := s.Store.Position(r.Context(), in.PositionID); err == nil {
@@ -1170,6 +1195,8 @@ type settingsInput struct {
 	AIToken      string `json:"ai_token"`
 }
 
+const maxRules = 4000 // characters of instructions for the AI, sent with every call
+
 func local(host string) bool {
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
@@ -1212,6 +1239,11 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	c.add(in.MailPort > 0 && in.MailPort < 65536, "mail_port", "Bitte einen Port von 1 bis 65535 eingeben.")
 	c.add(in.MailMinutes >= 1 && in.MailMinutes <= 1440, "mail_minutes", "Bitte 1 bis 1440 Minuten eingeben.")
 	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
+	in.AIInfo = c.limit("ai_info", in.AIInfo, maxRules)
+	for id, t := range in.AITasks {
+		t.Rules = c.limit("rules:"+id, t.Rules, maxRules)
+		in.AITasks[id] = t
+	}
 	in.SMTPHost, in.SMTPUser = c.limit("smtp_host", in.SMTPHost, 200), c.limit("smtp_user", in.SMTPUser, 200)
 	in.SMTPFrom, in.Signature = c.email("smtp_from", in.SMTPFrom), c.limit("signature", in.Signature, 2000)
 	c.add(!strings.ContainsAny(in.SMTPHost, "/: ") || net.ParseIP(in.SMTPHost) != nil, "smtp_host", "Nur der Name des Servers, zum Beispiel mail.example.com")

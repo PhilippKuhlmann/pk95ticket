@@ -175,6 +175,39 @@ func TestOrder(t *testing.T) {
 	tech.do("PUT", path, object{"title": "Anders", "status": "open", "priority": "normal"}, 200)
 }
 
+// A small job in one step: the service together with its times, all or nothing.
+func TestServiceWithTimes(t *testing.T) {
+	admin, tech := newServer(t)
+	remote := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
+	trip := admin.id("POST", "/api/services", object{"name": "Anfahrt", "unit": "flat"})
+	path := fmt.Sprintf("/api/tickets/%d", tech.id("POST", "/api/tickets", object{"title": "x"}))
+	one := func(start, end string) object {
+		return object{"day": "2026-12-01", "start": start, "end": end, "note": "Kleinigkeit"}
+	}
+	add := func(service int64, want int, times ...object) map[string]any {
+		t.Helper()
+		return tech.do("POST", path+"/positions", object{"service_id": service, "quantity": 1000, "billable": true, "user_id": 1, "times": times}, want)
+	}
+	if r := add(remote, 422, one("09:00", "09:07"), one("10:00", "")); r["fields"].(map[string]any)["end:1"] == nil {
+		t.Errorf("the error belongs to the second time: %v", r)
+	}
+	add(trip, 422, one("09:00", "09:07"))
+	if d := tech.do("GET", path, nil, 200); len(d["positions"].([]any)) != 0 || d["status"] != "new" {
+		t.Error("with a faulty time nothing is saved")
+	}
+	add(remote, 200, one("09:00", "09:07"), one("23:55", "00:05"))
+	d := tech.do("GET", path, nil, 200)
+	times := d["positions"].([]any)[0].(map[string]any)["times"].([]any)
+	if len(times) != 2 || d["status"] != "open" || d["bill"].(map[string]any)["billed"] != 30.0 {
+		t.Errorf("ticket: %v", d)
+	}
+	if times[0].(map[string]any)["user"] != "Technik" {
+		t.Error("a technician records only their own times")
+	}
+	add(remote, 200)
+	add(trip, 200)
+}
+
 func TestAccess(t *testing.T) {
 	admin, tech := newServer(t)
 	for _, p := range []string{"/api/settings", "/api/billing", "/api/billing.csv"} {

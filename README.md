@@ -8,7 +8,8 @@ SQLite, Oberfläche im PK95-Design.
 
 - **Tickets** mit Kunde, Priorität, Zuständigem, Termin, Notizen und Dateien.
 - **Leistungen und Zeiten:** Ein Ticket hat beliebig viele Leistungen, nach Zeit oder als Pauschale. Zeiten trägst du
-  am Ticket ein oder zentral unter „Zeiten“.
+  am Ticket ein oder zentral unter „Zeiten“. Für Kleinigkeiten gibst du sie gleich beim Hinzufügen der Leistung mit an,
+  eine oder mehrere.
 - **Abrechnungstakt:** minutengenau, 5, 10, 15, 30 Minuten oder volle Stunde, siehe unten.
 - **Material** aus der eigenen Datenbank (CSV-Import) oder frei eingetragen.
 - **Arbeitsbericht** mit Unterschrift auf dem Handy oder Tablet, zum Drucken oder als PDF. Der unterschriebene Stand
@@ -112,7 +113,11 @@ Eine Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
 ## Die KI und ihre Kosten
 
 Alles, wofür die KI benutzt wird, steht unter **Einstellungen → KI → Funktionen**: einzeln abschaltbar und auf Wunsch mit
-eigenem Modell. Das **KI-Protokoll** (nur für Administratoren) zeigt jeden Aufruf. Die Kosten rechnet PK95 Ticket aus den
+eigenem Modell. Zu jeder Funktion kannst du **eigene Anweisungen** schreiben, zum Beispiel „Höchstens fünf Sätze“. Was
+die KI überall wissen soll, etwa Öffnungszeiten, steht unter **Infos für die KI**. Beides geht bei jedem Aufruf mit und
+kostet ein paar Tokens. Steht unter Postfach eine Signatur, entfernt PK95 Ticket Gruß und Signatur aus Entwürfen der KI.
+
+Das **KI-Protokoll** (nur für Administratoren) zeigt jeden Aufruf. Die Kosten rechnet PK95 Ticket aus den
 Tokens, die Hetzner meldet, und den Preisen in den Einstellungen. Die Preise ruft es nicht selbst ab. Die Rechnung von
 Hetzner fällt etwas höher aus, weil dort jeder Posten auf volle Cent aufgerundet wird und die Mehrwertsteuer dazukommt.
 Fragen und Antworten stehen nicht im Protokoll.

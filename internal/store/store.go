@@ -285,6 +285,7 @@ type Settings struct {
 	AIModel    string            `json:"ai_model"`
 	AIFilter   bool              `json:"ai_filter"`   // the AI may sort out advertising
 	AIServices bool              `json:"ai_services"` // the AI adds fitting services to a new ticket
+	AIInfo     string            `json:"ai_info"`     // what the AI should know for every use, may be empty
 	AITasks    map[string]AITask `json:"ai_tasks"`    // what the AI is used for
 	AIPrices   map[string]Price  `json:"ai_prices"`   // by model
 }
@@ -293,6 +294,7 @@ type Settings struct {
 type AITask struct {
 	On    bool   `json:"on"`
 	Model string `json:"model"` // "" = the general one
+	Rules string `json:"rules"` // what the owner wants the AI to keep to, may be empty
 }
 
 // Price is what a model costs per million tokens, in millionths of a euro without VAT.

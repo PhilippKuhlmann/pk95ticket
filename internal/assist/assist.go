@@ -21,13 +21,17 @@ type Task struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Text string `json:"text"`
+	Hint string `json:"hint"` // an example of instructions for it
 }
 
 // Tasks are all uses that can be switched on and off.
 var Tasks = []Task{
-	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff und Text, dazu die Namen deiner Leistungen."},
-	{store.AIAsk, "Rückfragen vorschlagen", "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf."},
-	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden und deine Stichworte, keine internen Notizen."},
+	{store.AIMail, "E-Mail zum Ticket machen", "Liest jede neue E-Mail im Postfach. An die KI gehen Absendername, Betreff und Text, dazu die Namen deiner Leistungen.",
+		"Drucker sind bei uns immer Priorität Normal.\nSchreib den Namen des Programms an den Anfang des Titels."},
+	{store.AIAsk, "Rückfragen vorschlagen", "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf.",
+		"Frag bei Störungen immer nach der TeamViewer-ID.\nHöchstens drei Fragen."},
+	{store.AIReply, "Antwort entwerfen", "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden und deine Stichworte, keine internen Notizen.",
+		"Schreib kurz, höchstens fünf Sätze.\nBiete bei Störungen einen Rückruf an."},
 }
 
 // ErrOff: this use of the AI is switched off.
@@ -74,7 +78,7 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	}
 	start := time.Now()
 	client := &ai.Client{URL: set.AIURL, Token: token, Model: model}
-	answer, usage, err := client.Chat(ctx, p)
+	answer, usage, err := client.Chat(ctx, p.WithRules(set.AIInfo, set.AITasks[job.Task].Rules))
 	if err == nil {
 		err = read(answer)
 	}
@@ -142,7 +146,7 @@ func (s *Service) Reply(ctx context.Context, user, ticket int64, r ai.Reply) (te
 		return "", err
 	}
 	err = s.run(ctx, set, token, job, ai.ReplyPrompt(r), func(answer string) (err error) {
-		text, err = ai.ParseReply(answer)
+		text, err = ai.ParseReply(answer, r.Signed)
 		return err
 	})
 	return text, err
@@ -151,7 +155,7 @@ func (s *Service) Reply(ctx context.Context, user, ticket int64, r ai.Reply) (te
 // Conversation is what the AI gets to see of a ticket: the matter and the mails with the customer, no
 // notes, times or prices.
 func Conversation(set store.Settings, d *store.Detail) ai.Reply {
-	r := ai.Reply{Company: set.Company, Contact: d.Contact, Title: d.Title, Description: d.Description, Status: store.StatusNames[d.Status]}
+	r := ai.Reply{Company: set.Company, Contact: d.Contact, Title: d.Title, Description: d.Description, Status: store.StatusNames[d.Status], Signed: strings.TrimSpace(set.Signature) != ""}
 	for i := len(d.Events) - 1; i >= 0; i-- { // stored newest first
 		if e := d.Events[i]; e.Kind == "mail" || e.Kind == "reply" {
 			r.Thread = append(r.Thread, ai.Message{Own: e.Kind == "reply", When: time.Unix(e.Created, 0), Text: e.Text})
@@ -175,8 +179,9 @@ func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (*store.Sugges
 		return nil, err
 	}
 	var out *store.Suggestion
-	err = s.run(ctx, set, token, Job{Task: store.AIAsk, TicketID: f.TicketID, MailID: f.MailID}, ai.AskPrompt(Conversation(set, d)), func(answer string) error {
-		missing, text, err := ai.ParseAsk(answer)
+	q := Conversation(set, d)
+	err = s.run(ctx, set, token, Job{Task: store.AIAsk, TicketID: f.TicketID, MailID: f.MailID}, ai.AskPrompt(q), func(answer string) error {
+		missing, text, err := ai.ParseAsk(answer, q.Signed)
 		if err == nil && text != "" {
 			out = &store.Suggestion{To: f.To, Missing: strings.Join(missing, "\n"), Text: text}
 		}
