@@ -5,6 +5,8 @@ import * as report from './report.js';
 import * as pages from './pages.js';
 import * as planning from './dispatch.js';
 import { billing } from './billing.js';
+import { contracts } from './contracts.js';
+import { stats } from './stats.js';
 import { loadWatches } from './watch.js';
 import * as settings from './settings.js';
 import { passkeyProblem, usePasskey } from './passkey.js';
@@ -20,6 +22,8 @@ const routes = [
   [/^\/times$/, 'times', 'Zeiten', pages.times],
   [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox, ['plan']],
   [/^\/billing$/, 'billing', 'Abrechnung', billing, ['judge', 'handover']],
+  [/^\/contracts$/, 'contracts', 'Verträge', contracts],
+  [/^\/stats$/, 'stats', 'Auswertung', stats, ['plan', 'judge', 'handover']],
   [/^\/customers$/, 'customers', 'Kunden', pages.customers],
   [/^\/services$/, 'services', 'Leistungen', pages.services, ['catalog']],
   [/^\/materials$/, 'materials', 'Material', pages.materials, ['catalog']],
@@ -28,7 +32,7 @@ const routes = [
 ];
 const nav = [
   ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
-  ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']],
+  ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/contracts', 'contracts', 'sync', 'Verträge'], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']], ['/stats', 'stats', 'chart', 'Auswertung', ['plan', 'judge', 'handover']],
   'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']],
   ['Verwaltung', ['admin']], ['/ai', 'ai', 'sparkles', 'KI-Protokoll', ['admin']], ['/settings', 'settings', 'cog', 'Einstellungen', ['admin']],
 ];

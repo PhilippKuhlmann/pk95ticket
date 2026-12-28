@@ -25,11 +25,12 @@ import (
 	"pk95ticket/internal/backup"
 	"pk95ticket/internal/demo"
 	"pk95ticket/internal/inbox"
+	"pk95ticket/internal/routine"
 	"pk95ticket/internal/store"
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
-var version = "0.5.1"
+var version = "0.6.0"
 
 //go:embed web
 var web embed.FS
@@ -133,6 +134,7 @@ func run() error {
 		var both sync.WaitGroup
 		both.Go(func() { worker.Run(ctx) })
 		both.Go(func() { saver.Run(ctx) })
+		both.Go(func() { routine.Run(ctx, st) })
 		both.Wait()
 		close(stopped)
 	}()

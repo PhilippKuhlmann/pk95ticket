@@ -18,6 +18,11 @@ SQLite, Oberfläche im PK95-Design.
 - **Disposition:** was hereinkommt, prüfen und annehmen, Personen zuordnen, Termine mit Kunden im **Einsatzplan**.
 - **Abrechnung:** je Ticket entscheiden, was berechnet wird, Tickets eines Kunden zusammenfassen und als CSV übergeben.
   PK95 Ticket kennt nur Zeiten und Mengen, kein Geld: Preise und Rechnungen macht dein anderes System.
+- **Verträge:** Wartungspläne legen ihre Tickets von selbst an, mit Checkliste zum Abhaken. Stundenkontingente je Kunde
+  zeigen, wie viel verbraucht ist.
+- **Reaktionszeiten** je Priorität und Kunde, gerechnet nach Geschäftszeiten, mit Warnung vor dem Ablauf. **Auswertung**
+  je Kunde, Person und Monat.
+- **Kundenportal:** Kunden schreiben Anliegen, sehen den Stand und antworten, mit eigenem Zugang.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
   Rückfrage bereit. Verschickt wird nur, was du selbst abschickst.
@@ -36,7 +41,8 @@ SQLite, Oberfläche im PK95-Design.
 make demo
 ```
 
-Dann <http://localhost:8097> öffnen, Anmeldung `demo` / `pk95-demo-2026`. Mit demselben Passwort zeigen `anna` (Techniker),
+Dann <http://localhost:8097> öffnen, Anmeldung `demo` / `pk95-demo-2026`. Das Kundenportal steht unter
+<http://localhost:8097/portal>, Anmeldung `erika@muster.example`. Mit demselben Passwort zeigen `anna` (Techniker),
 `dora` (Disposition) und `arne` (Abrechnung) die anderen Rollen. Die Demo beginnt bei jedem Start von vorn
 und verbindet sich mit keinem Postfach und keiner KI.
 
@@ -104,6 +110,31 @@ Beispiel getrennte für „Entscheiden“ und „Übergeben“. Administrator bl
 5. **Übergeben:** Freigegebene Tickets eines Kunden werden ein Vorgang mit eigener Nummer (Ü-1001) und einer CSV-Datei.
    Gleiche Leistungen werden ein Posten: entweder die gerundeten Zeiten der Tickets zusammengezählt, oder erst alles
    zusammengezählt und dann einmal aufgerundet.
+
+## Verträge, Reaktionszeiten und Kundenportal
+
+**Wartungsplan** (Verträge): Kunde, Rhythmus, nächste Fälligkeit und Checkliste. Das Ticket entsteht so viele Tage vor der
+Fälligkeit, wie du einstellst. War das Programm länger aus, entsteht je Plan ein Ticket und nicht eins für jeden
+verpassten Termin.
+
+**Kontingent** (Kunden → Kunde): Stunden je Monat, Quartal oder Jahr. Gezählt wird die eingetragene, berechenbare Zeit
+ohne Aufrunden. Übriges geht nicht in den nächsten Zeitraum über.
+
+**Reaktionszeit** (Einstellungen → Reaktionszeiten, anfangs aus): Gilt für Tickets, die danach entstehen. Als Reaktion zählt
+eine Antwort an den Kunden, ein Termin oder dass jemand anfängt zu arbeiten. Bundesweite Feiertage sind frei, die der
+Länder trägst du ein.
+
+**Kundenportal** unter `/portal` (Einstellungen → Kundenportal, anfangs aus): Unter Kunden legst du mit dem Schlüssel fest, wer
+hinein darf, und schickst einen Link. Er gilt sieben Tage und nur einmal. Wer sein Passwort vergisst, bekommt von euch
+einen neuen Link, von selbst verschickt PK95 Ticket nichts.
+
+| Kunden sehen | Kunden sehen nicht |
+|---|---|
+| Titel, Status, Termine | Tickets anderer Kunden und verborgene Tickets |
+| Schriftwechsel mit ihnen, samt Anhängen | interne Notizen, Beschreibung, Checkliste, Kontingent |
+| unterschriebene Arbeitsberichte | Schriftwechsel mit anderen, etwa Lieferanten |
+
+Bevor du jemandem „Sieht alle Tickets des Kunden“ gibst, sieh die Titel der alten Tickets durch: Auch sie erscheinen dann.
 
 ## So wird die Zeit berechnet
 

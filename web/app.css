@@ -140,3 +140,11 @@
 .tk-similar small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
 .tk-similar p { margin-top: 4px; }
 .tk-similar + .tk-similar { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line-soft); }
+
+/* Checklist, business hours and the portal */
+.tk-checklist, .tk-points { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.tk-checklist li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.tk-hours { display: grid; grid-template-columns: 110px repeat(2, minmax(0, 140px)); align-items: center; gap: var(--pk-space-3); }
+.tk-portal { width: min(100%, 900px); margin: 0 auto; padding: var(--pk-space-4); }
+.tk-theirs { background: var(--pk-blue-soft); }
+@media (max-width: 700px) { .tk-portal .pk-answers__side { padding-left: 0; } }

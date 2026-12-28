@@ -138,6 +138,9 @@ func (s *Server) routes() {
 	s.handle("POST /api/users", admins, s.saveUser)
 	s.handle("PUT /api/users/{id}", admins, s.saveUser)
 
+	s.contractRoutes()
+	s.portalRoutes()
+
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		s.fail(w, bad(http.StatusNotFound, "Diese Adresse gibt es nicht."))
 	})
@@ -223,7 +226,7 @@ func (s *Server) session(r *request) (any, error) {
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
 	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
-		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "signature": set.Signature}
+		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn}
 	return out, err
 }
 
@@ -234,8 +237,11 @@ func (c checks) password(name, v string) {
 	c.add(len(v) <= 72, name, "Höchstens 72 Zeichen, Umlaute zählen doppelt.") // all bcrypt looks at
 }
 
+// hashCost is a variable for the tests, which would spend most of their time here.
+var hashCost = bcrypt.DefaultCost
+
 func hash(password string) (string, error) {
-	h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	h, err := bcrypt.GenerateFromPassword([]byte(password), hashCost)
 	return string(h), err
 }
 
@@ -802,8 +808,10 @@ func (s *Server) addFiles(r *request) (any, error) {
 	return done(s.Store.AddFiles(r.Context(), r.id(), list))
 }
 
-func (s *Server) file(r *request) (any, error) {
-	f, err := s.Store.File(r.Context(), r.id())
+func (s *Server) file(r *request) (any, error) { return s.serveFile(r, r.id()) }
+
+func (s *Server) serveFile(r *request, id int64) (any, error) {
+	f, err := s.Store.File(r.Context(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -851,15 +859,16 @@ type report struct {
 	Positions      []store.Position       `json:"positions"`
 	Materials      []store.TicketMaterial `json:"materials"`
 	Bill           billing.Result         `json:"bill"`
+	Checklist      []store.Task           `json:"checklist"`
 }
 
 func (s *Server) buildReport(set store.Settings, customer *store.Customer) func(d *store.Detail) (any, error) {
 	return func(d *store.Detail) (any, error) {
 		out := report{Company: set.Company, CompanyAddress: set.CompanyAddress, CompanyContact: set.CompanyContact,
-			Number: d.Number, Title: d.Title, Description: d.Description, Contact: d.Contact, Positions: d.Positions, Materials: d.Materials, Bill: d.Bill}
+			Number: d.Number, Title: d.Title, Description: d.Description, Contact: d.Contact, Positions: d.Positions, Materials: d.Materials, Bill: d.Bill, Checklist: d.Checklist}
 		if customer != nil && customer.ID == d.CustomerID {
 			c := *customer
-			c.Note, c.MailMatch = "", "" // internal
+			c.Note, c.MailMatch, c.Quota, c.SLA = "", "", 0, nil // internal
 			out.Customer = &c
 		}
 		return out, nil
@@ -1011,6 +1020,11 @@ func (s *Server) saveCustomer(r *request) (any, error) {
 	v.Note, v.Email = c.limit("note", v.Note, 10000), strings.ToLower(c.email("email", v.Email))
 	c.add(v.Interval == 0 || billing.ValidInterval(v.Interval), "interval", "Diesen Takt gibt es nicht.")
 	c.add(v.Grouping == "" || billing.ValidGrouping(billing.Grouping(v.Grouping)), "grouping", "Diese Zusammenfassung gibt es nicht.")
+	c.add(v.Quota >= 0 && v.Quota <= 100000*60, "quota", "Bitte eine Zahl von 0 bis 100000 eingeben.")
+	c.add(v.QuotaPeriod == "" || slices.Contains([]string{"month", "quarter", "year"}, v.QuotaPeriod), "quota_period", "Diesen Zeitraum gibt es nicht.")
+	if v.SLA != nil {
+		v.SLA.Minutes = c.responses("sla", v.SLA.Minutes)
+	}
 	v.MailMatch = c.limit("mail_match", strings.Join(c.senders("mail_match", v.MailMatch), ", "), 2000)
 	if err := c.err(); err != nil {
 		return nil, err
@@ -1254,6 +1268,8 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	c.add(in.MailPort > 0 && in.MailPort < 65536, "mail_port", "Bitte einen Port von 1 bis 65535 eingeben.")
 	c.add(in.MailMinutes >= 1 && in.MailMinutes <= 1440, "mail_minutes", "Bitte 1 bis 1440 Minuten eingeben.")
 	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
+	checkHours(c, &in.Settings)
+	in.PortalText = c.limit("portal_text", in.PortalText, 2000)
 	in.AIInfo = c.limit("ai_info", in.AIInfo, maxRules)
 	for id, t := range in.AITasks {
 		t.Rules = c.limit("rules:"+id, t.Rules, maxRules)

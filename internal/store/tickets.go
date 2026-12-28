@@ -63,19 +63,29 @@ type Ticket struct {
 	Charge      string `json:"charge"`   // decision whether it is charged
 	ChargeNote  string `json:"charge_note"`
 	HandoverID  int64  `json:"handover_id"`
-	Suggested   bool   `json:"suggested"` // the AI has a question ready
+	Suggested   bool   `json:"suggested"`  // the AI has a question ready
+	PlanID      int64  `json:"plan_id"`    // the maintenance plan it comes from
+	ContactID   int64  `json:"contact_id"` // who wrote it in the portal
+	Hidden      bool   `json:"hidden"`     // not shown in the portal
+	RespondBy   int64  `json:"respond_by"` // until when somebody has to react, 0 = no such time
+	Responded   int64  `json:"responded"`
+	Tasks       int    `json:"tasks"` // of the checklist
+	TasksDone   int    `json:"tasks_done"`
 }
 
 const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''), t.title, t.description, t.status, t.priority,
 	COALESCE(t.assignee_id,0), COALESCE(u.name,''), t.contact, t.email, t.phone, t.due, t.source, t.created, t.updated,
 	COALESCE(t.done,0), COALESCE(t.billed,0),
 	(SELECT COALESCE(SUM(x.minutes),0) FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id),
-	EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id), t.accepted, t.charge, t.charge_note, COALESCE(t.handover_id,0)
+	EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id), t.accepted, t.charge, t.charge_note, COALESCE(t.handover_id,0),
+	COALESCE(t.plan_id,0), COALESCE(t.contact_id,0), t.hidden, COALESCE(t.respond_by,0), COALESCE(t.responded,0),
+	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id)
 	FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id `
 
 func scanTicket(row func(...any) error, t *Ticket) error {
 	err := row(&t.ID, &t.CustomerID, &t.Customer, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Assignee,
-		&t.Contact, &t.Email, &t.Phone, &t.Due, &t.Source, &t.Created, &t.Updated, &t.Done, &t.Billed, &t.Minutes, &t.Suggested, &t.Accepted, &t.Charge, &t.ChargeNote, &t.HandoverID)
+		&t.Contact, &t.Email, &t.Phone, &t.Due, &t.Source, &t.Created, &t.Updated, &t.Done, &t.Billed, &t.Minutes, &t.Suggested, &t.Accepted, &t.Charge, &t.ChargeNote, &t.HandoverID,
+		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone)
 	t.Number = Number(t.ID)
 	return err
 }
@@ -91,7 +101,7 @@ func words(where string, args []any, query, expr string) (string, []any) {
 
 // Filter narrows the list of tickets.
 type Filter struct {
-	State    string // open (default), incoming, new, waiting, overdue, suggested, done (not handed over), judge, ready, free, billed, all
+	State    string // open (default), incoming, new, waiting, overdue, respond, suggested, done (not handed over), judge, ready, free, billed, all
 	Query    string
 	Customer int64
 	Assignee int64 // -1 = nobody
@@ -111,6 +121,9 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 	case "overdue":
 		where += " AND t.status IN ('new','open','waiting') AND t.due <> '' AND t.due < ?"
 		args = append(args, s.now().Format(time.DateOnly))
+	case "respond": // nobody reacted yet
+		where += " AND t.status <> 'done' AND t.responded IS NULL AND t.respond_by IS NOT NULL"
+		order = "ORDER BY t.respond_by, t.id"
 	case "suggested":
 		where += " AND EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id)"
 	case "incoming":
@@ -153,7 +166,7 @@ func (s *Store) Ticket(ctx context.Context, id int64) (*Ticket, error) {
 // Event is an entry of a ticket's history.
 type Event struct {
 	ID      int64  `json:"id"`
-	Kind    string `json:"kind"` // note, mail (from the customer), reply (to the customer) or event
+	Kind    string `json:"kind"` // note, mail or portal (from the customer), reply (to the customer) or event
 	Author  string `json:"author"`
 	Text    string `json:"text"`
 	Created int64  `json:"created"`
@@ -177,13 +190,21 @@ func (s *Store) AddNote(ctx context.Context, ticket int64, author, text string) 
 
 func (s *Store) insertTicket(ctx context.Context, q querier, t Ticket) (int64, error) {
 	now := s.now().Unix()
-	var done any
+	var done, responded any
 	if t.Status == StatusDone {
 		done = now
 	}
+	by, err := s.respondBy(ctx, q, t, now)
+	if err != nil {
+		return 0, err
+	}
+	if t.Status != StatusNew {
+		by, responded = 0, now
+	}
 	return inserted(q.ExecContext(ctx, `INSERT INTO tickets (customer_id, title, description, status, priority, assignee_id, contact, email,
-		phone, due, source, created, updated, done, accepted) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, null(t.CustomerID), t.Title, t.Description, t.Status,
-		t.Priority, null(t.AssigneeID), t.Contact, t.Email, t.Phone, t.Due, t.Source, now, now, done, t.Accepted))
+		phone, due, source, created, updated, done, accepted, plan_id, contact_id, hidden, respond_by, responded)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, null(t.CustomerID), t.Title, t.Description, t.Status,
+		t.Priority, null(t.AssigneeID), t.Contact, t.Email, t.Phone, t.Due, t.Source, now, now, done, t.Accepted, null(t.PlanID), null(t.ContactID), t.Hidden, null(by), responded))
 }
 
 // AddTicket stores a new ticket.
@@ -215,9 +236,22 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tickets SET customer_id=?, title=?, description=?, status=?, priority=?, assignee_id=?,
-			contact=?, email=?, phone=?, due=?, done=?, updated=? WHERE id=?`, null(t.CustomerID), t.Title, t.Description, t.Status, t.Priority,
-			null(t.AssigneeID), t.Contact, t.Email, t.Phone, t.Due, done, s.now().Unix(), t.ID); err != nil {
+			contact=?, email=?, phone=?, due=?, done=?, hidden=?, updated=? WHERE id=?`, null(t.CustomerID), t.Title, t.Description, t.Status, t.Priority,
+			null(t.AssigneeID), t.Contact, t.Email, t.Phone, t.Due, done, t.Hidden, s.now().Unix(), t.ID); err != nil {
 			return err
+		}
+		if t.Status != StatusNew {
+			if err := s.respond(ctx, tx, t.ID); err != nil {
+				return err
+			}
+		} else if old.Responded == 0 && (t.Priority != old.Priority || t.CustomerID != old.CustomerID) {
+			by, err := s.respondBy(ctx, tx, Ticket{Source: old.Source, Priority: t.Priority, CustomerID: t.CustomerID}, old.Created)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE tickets SET respond_by = ?, respond_warned = 0 WHERE id = ?", null(by), t.ID); err != nil {
+				return err
+			}
 		}
 		if t.Status != old.Status || t.CustomerID != old.CustomerID {
 			if _, err := tx.ExecContext(ctx, "UPDATE tickets SET charge = '', charge_note = '' WHERE id = ?", t.ID); err != nil {
@@ -363,6 +397,9 @@ func (s *Store) begin(ctx context.Context, tx *sql.Tx, ticket int64, author stri
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
+	}
+	if err := s.respond(ctx, tx, ticket); err != nil {
+		return err
 	}
 	return s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: "Status: " + StatusNames[StatusOpen]})
 }
@@ -638,6 +675,8 @@ type Detail struct {
 	Reports      []Report         `json:"reports"`
 	Bill         billing.Result   `json:"bill"`
 	Appointments []Appointment    `json:"appointments"`
+	Checklist    []Task           `json:"checklist"`
+	Quota        *Quota           `json:"quota"` // of the customer, null = none
 
 	Suggestion *Suggestion `json:"suggestion"` // null = none
 }
@@ -692,6 +731,12 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 		return nil, err
 	}
 	if d.Appointments, err = list(ctx, q, scanAppointment, appointmentSelect+"WHERE a.ticket_id = ? ORDER BY a.day, a.start", id); err != nil {
+		return nil, err
+	}
+	if d.Checklist, err = list(ctx, q, scanTask, taskSelect+"WHERE ticket_id = ? ORDER BY id", id); err != nil {
+		return nil, err
+	}
+	if d.Quota, err = s.quota(ctx, q, t.CustomerID); err != nil {
 		return nil, err
 	}
 	if t.Suggested {
@@ -796,6 +841,8 @@ type Counts struct {
 	Open       int `json:"open"`
 	Waiting    int `json:"waiting"`
 	Overdue    int `json:"overdue"`
+	Respond    int `json:"respond"` // nobody reacted yet
+	Late       int `json:"late"`    // and the time for it is over
 	Mine       int `json:"mine"`
 	Unassigned int `json:"unassigned"`
 	Incoming   int `json:"incoming"` // not checked yet
@@ -816,14 +863,15 @@ func (s *Store) Counts(ctx context.Context, user int64) (Counts, error) {
 	monday := now.AddDate(0, 0, -(int(now.Weekday())+6)%7).Format(time.DateOnly)
 	err := s.db.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(status='new'),0), COALESCE(SUM(status='open'),0), COALESCE(SUM(status='waiting'),0),
-		COALESCE(SUM(status<>'done' AND due<>'' AND due<?),0), COALESCE(SUM(status<>'done' AND assignee_id=?),0),
+		COALESCE(SUM(status<>'done' AND due<>'' AND due<?),0), COALESCE(SUM(status<>'done' AND responded IS NULL AND respond_by IS NOT NULL),0),
+		COALESCE(SUM(status<>'done' AND responded IS NULL AND respond_by<?),0), COALESCE(SUM(status<>'done' AND assignee_id=?),0),
 		COALESCE(SUM(status<>'done' AND assignee_id IS NULL),0), COALESCE(SUM(status<>'done' AND accepted=0),0),
 		COALESCE(SUM(status='done' AND billed IS NULL AND charge=''),0), COALESCE(SUM(status='done' AND billed IS NULL AND charge='yes'),0),
 		COALESCE(SUM(status<>'done' AND customer_id IS NULL),0),
 		(SELECT COUNT(*) FROM mails WHERE state='pending' AND attempts>0), (SELECT COUNT(*) FROM suggestions),
 		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day=?),
 		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day BETWEEN ? AND ?) FROM tickets`,
-		today, user, user, today, user, monday, today).
-		Scan(&c.New, &c.Open, &c.Waiting, &c.Overdue, &c.Mine, &c.Unassigned, &c.Incoming, &c.Judge, &c.Ready, &c.NoCustomer, &c.MailsBad, &c.Suggested, &c.Today, &c.Week)
+		today, now.Unix(), user, user, today, user, monday, today).
+		Scan(&c.New, &c.Open, &c.Waiting, &c.Overdue, &c.Respond, &c.Late, &c.Mine, &c.Unassigned, &c.Incoming, &c.Judge, &c.Ready, &c.NoCustomer, &c.MailsBad, &c.Suggested, &c.Today, &c.Week)
 	return c, err
 }

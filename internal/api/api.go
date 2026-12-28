@@ -53,6 +53,7 @@ type Server struct {
 	mux     *http.ServeMux
 	proxies []netip.Prefix
 	brake   brake
+	flood   brake // messages from the portal
 	open    ceremonies
 	static  map[string]asset
 }
@@ -98,11 +99,12 @@ const (
 	judges    access = store.RightJudge
 	billers   access = store.RightJudge + " " + store.RightHandover
 	handovers access = store.RightHandover
+	deciders  access = store.RightPlan + " " + store.RightJudge + " " + store.RightHandover
 )
 
 // New builds the server.
 func New(c Config) (*Server, error) {
-	s := &Server{Config: c, mux: http.NewServeMux(), brake: brake{failed: map[string][]time.Time{}}, static: map[string]asset{}}
+	s := &Server{Config: c, mux: http.NewServeMux(), brake: brake{failed: map[string][]time.Time{}, window: 15 * time.Minute, limit: 5}, flood: brake{failed: map[string][]time.Time{}, window: time.Hour, limit: portalPerHour}, static: map[string]asset{}}
 	for _, p := range strings.Split(c.TrustedProxies, ",") {
 		if p = strings.TrimSpace(p); p == "" {
 			continue
@@ -229,6 +231,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a = s.static["index.html"] // the pages of the app
+		if name == "portal" || strings.HasPrefix(name, "portal/") {
+			a = s.static["portal.html"]
+		}
 	}
 	h.Set("Content-Type", a.kind)
 	h.Set("Cache-Control", "no-cache")
@@ -267,16 +272,13 @@ func (r *request) number(name string) int64 {
 
 // --- sign-in ---
 
-// brake slows down guessing: five failures per address or login name in 15 minutes.
+// brake slows down guessing (five failures per address or login name in 15 minutes) and flooding.
 type brake struct {
 	mu     sync.Mutex
 	failed map[string][]time.Time
+	window time.Duration
+	limit  int
 }
-
-const (
-	brakeWindow = 15 * time.Minute
-	brakeLimit  = 5
-)
 
 // take counts an attempt before the password is checked, so that parallel ones count too.
 func (b *brake) take(keys ...string) bool {
@@ -284,18 +286,18 @@ func (b *brake) take(keys ...string) bool {
 	defer b.mu.Unlock()
 	now := time.Now()
 	for k, v := range b.failed {
-		if now.Sub(v[len(v)-1]) > brakeWindow {
+		if now.Sub(v[len(v)-1]) > b.window {
 			delete(b.failed, k)
 		}
 	}
 	for _, k := range keys {
 		n := 0
 		for _, t := range b.failed[k] {
-			if now.Sub(t) < brakeWindow {
+			if now.Sub(t) < b.window {
 				n++
 			}
 		}
-		if n >= brakeLimit {
+		if n >= b.limit {
 			return false
 		}
 	}

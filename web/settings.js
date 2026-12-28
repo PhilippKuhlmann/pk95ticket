@@ -1,10 +1,11 @@
 // Settings: general, mailbox, AI, users and the own account.
 import * as c from './core.js';
 import { reload } from './tickets.js';
+import { slaFields, slaValues } from './pages.js';
 import { passkeyProblem, createPasskey, deviceName } from './passkey.js';
 const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
 
-const areas = [['', 'cog', 'Allgemein', general, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+const areas = [['', 'cog', 'Allgemein', general, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
 
 export async function page(el, { params, title }) {
   const name = params[0] || (isAdmin() ? '' : 'account');
@@ -169,6 +170,31 @@ async function roles(el) {
       if (gone && await window.pk95ui.confirm({ title: 'Rolle löschen?', text: 'Das lässt sich nicht rückgängig machen.', button: 'Löschen' })) { await api('DELETE', `/roles/${gone}`); toast('Gelöscht.'); reload(); }
     } catch (error) { oops(error); }
   });
+}
+
+const weekdays = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+
+async function response(el) {
+  const { settings: s } = await api('GET', '/settings');
+  el.innerHTML = html`${panel('Reaktionszeiten', html`<p class="pk-muted pk-form__wide">Neue Tickets bekommen eine Zeit, bis zu der jemand reagiert haben soll: mit einer Antwort an den Kunden, einem Termin oder indem jemand anfängt zu arbeiten.</p>
+      ${check('sla_on', 'Reaktionszeiten überwachen', s.sla_on, 'Gilt für Tickets, die ab jetzt entstehen. Tickets aus Wartungsplänen haben keine.')}
+      <fieldset class="pk-group pk-form__wide"><legend>Stunden bis zur Reaktion</legend><div class="pk-form">${slaFields(s.sla)}</div><p class="pk-help">Gezählt werden nur die Geschäftszeiten. Leer heißt: keine Frist. Kunden können eigene Zeiten haben, die gehen vor.</p></fieldset>
+      ${field('Warnen (Minuten vorher)', input('sla_warn', s.sla_warn, { type: 'number', min: 0, max: 1440 }))}${check('notify_late', 'Aufs Handy melden', s.notify_late, 'Vor dem Ablauf und wenn die Zeit überschritten ist. Telegram oder ntfy richtest du unter Benachrichtigungen ein.')}`)}
+    ${panel('Geschäftszeiten', html`<div class="pk-form__wide pk-stack">${weekdays.map((d, i) => html`<div class="tk-hours"><span>${d}</span><input class="pk-input" type="time" name="from:${i}" value="${s.hours[i].from}" aria-label="${d} von"><input class="pk-input" type="time" name="to:${i}" value="${s.hours[i].to}" aria-label="${d} bis"></div>`)}</div>
+      <p class="pk-help pk-form__wide">Beide Felder leer heißt geschlossen.</p>${check('holidays', 'Bundesweite Feiertage sind frei', s.holidays, 'Feiertage einzelner Bundesländer trägst du unten ein.')}
+      ${field('Weitere freie Tage', area('days_off', s.days_off.map(c.day).join('\n'), { rows: 4, placeholder: '24.12.2026\n31.12.2026' }), { wide: true, help: 'Ein Datum je Zeile.' })}`)}`;
+  const [rules, times] = el.querySelectorAll('form');
+  c.onSubmit(rules, (f) => save({ sla_on: f.sla_on, notify_late: f.notify_late, sla_warn: Number(f.sla_warn || 0), sla: slaValues(f) }));
+  c.onSubmit(times, (f) => save({ holidays: f.holidays, hours: weekdays.map((_, i) => ({ from: f[`from:${i}`], to: f[`to:${i}`] })), days_off: f.days_off.split(/[\n,;]+/).map((d) => d.trim()).filter(Boolean).map((d) => { const m = d.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : d; }) }));
+}
+
+async function portal(el) {
+  const { settings: s } = await api('GET', '/settings'), address = `${s.public_url || location.origin}/portal`;
+  el.innerHTML = html`${panel('Kundenportal', html`<p class="pk-muted pk-form__wide">Kunden schreiben hier Anliegen, sehen den Stand ihrer Tickets und Termine, antworten und laden unterschriebene Arbeitsberichte herunter. Nicht zu sehen sind Notizen, Beschreibungen und Tickets anderer Kunden, Zeiten nur in unterschriebenen Arbeitsberichten.</p>
+      ${check('portal_on', 'Kundenportal einschalten', s.portal_on, 'Ausgeschaltet kann sich dort niemand anmelden.')}
+      ${field('Begrüßung', area('portal_text', s.portal_text, { rows: 3, maxlength: 2000, placeholder: 'Zum Beispiel: In dringenden Fällen rufen Sie uns bitte an: 030 5550100' }), { wide: true, help: 'Steht im Portal über den Tickets.' })}
+      <div class="pk-note pk-form__wide"><div><b>Adresse: ${address}</b>Wer sich anmelden darf, legst du unter Kunden mit dem Schlüssel fest. Jede Person bekommt einen eigenen Link für ihr Passwort. Einzelne Tickets lassen sich beim Bearbeiten im Portal verbergen.</div></div>`)}`;
+  c.onSubmit(el.querySelector('form'), async (f) => { await save(f); reload(); });
 }
 
 async function users(el) {

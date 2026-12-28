@@ -200,14 +200,8 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, services []
 				return err
 			}
 			if t.ID != 0 { // an answer: the ticket needs attention again
-				res, err := tx.ExecContext(ctx, "UPDATE tickets SET status = 'open', done = NULL WHERE id = ? AND status IN ('waiting','done')", id)
-				if err != nil {
+				if err := s.attention(ctx, tx, id); err != nil {
 					return err
-				}
-				if n, _ := res.RowsAffected(); n > 0 {
-					if err := s.addEvent(ctx, tx, id, Event{Kind: "event", Author: "PK95 Ticket", Text: "Status: " + StatusNames[StatusOpen] + ", weil der Kunde geantwortet hat"}); err != nil {
-						return err
-					}
 				}
 			}
 			if err := s.insertFiles(ctx, tx, id, "mail", files); err != nil {
@@ -231,6 +225,18 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, services []
 		s.dropFiles(pathsOf(files))
 	}
 	return id, err
+}
+
+// attention opens a ticket again because the customer answered.
+func (s *Store) attention(ctx context.Context, tx *sql.Tx, id int64) error {
+	res, err := tx.ExecContext(ctx, "UPDATE tickets SET status = 'open', done = NULL, charge = '', charge_note = '' WHERE id = ? AND status IN ('waiting','done')", id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	return s.addEvent(ctx, tx, id, Event{Kind: "event", Author: "PK95 Ticket", Text: "Status: " + StatusNames[StatusOpen] + ", weil der Kunde geantwortet hat"})
 }
 
 // Thread are the message ids of a ticket's conversation, oldest first: an answer names them so that
@@ -259,6 +265,9 @@ func (s *Store) addSent(ctx context.Context, ticket int64, messageID, author, te
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ?", ticket); err != nil {
+			return err
+		}
+		if err := s.respond(ctx, tx, ticket); err != nil {
 			return err
 		}
 		if err := s.addEvent(ctx, tx, ticket, Event{Kind: "reply", Author: author, Text: text}); err != nil {

@@ -27,6 +27,11 @@ import (
 	"pk95ticket/internal/store"
 )
 
+func init() {
+	hashCost = bcrypt.MinCost
+	dummy, _ = bcrypt.GenerateFromPassword([]byte("x"), hashCost)
+}
+
 type client struct {
 	*testing.T
 	url    string

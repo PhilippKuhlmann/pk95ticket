@@ -143,7 +143,7 @@ func Deliver(ctx context.Context, st *store.Store) error {
 	if err != nil {
 		return err
 	}
-	wanted := map[string]bool{store.NoticeNew: set.NotifyNew, store.NoticeAnswer: set.NotifyAnswer, store.NoticeTrouble: set.NotifyTrouble}
+	wanted := map[string]bool{store.NoticeNew: set.NotifyNew, store.NoticeAnswer: set.NotifyAnswer, store.NoticeTrouble: set.NotifyTrouble, store.NoticeSoon: set.NotifyLate, store.NoticeMissed: set.NotifyLate}
 	for _, n := range due {
 		if n.Channel == "" {
 			to := channels
@@ -196,20 +196,38 @@ func compose(ctx context.Context, st *store.Store, set store.Settings, n store.N
 		return Message{}, err
 	}
 	m := Message{Title: "Neues Ticket " + t.Number, Urgent: t.Priority == "urgent"}
-	if n.Kind == store.NoticeAnswer {
+	switch n.Kind {
+	case store.NoticeAnswer:
 		m.Title = "Antwort zu " + t.Number
+	case store.NoticeSoon, store.NoticeMissed:
+		if t.Responded != 0 || t.Status == store.StatusDone { // somebody was faster than the notice
+			return Message{}, store.ErrNotFound
+		}
+		m.Title, m.Urgent = "Reaktionszeit läuft ab: "+t.Number, true
+		if n.Kind == store.NoticeMissed {
+			m.Title = "Reaktionszeit überschritten: " + t.Number
+		}
+		if set.PublicURL != "" {
+			m.URL = fmt.Sprintf("%s/tickets/%d", set.PublicURL, t.ID)
+		}
+		return withDetails(m, set, t), nil
 	}
 	if m.Urgent {
 		m.Title += ", dringend"
 	}
+	m = withDetails(m, set, t)
+	if set.PublicURL != "" {
+		m.URL = fmt.Sprintf("%s/tickets/%d", set.PublicURL, t.ID)
+	}
+	return m, nil
+}
+
+func withDetails(m Message, set store.Settings, t *store.Ticket) Message {
 	if set.NotifyDetails {
 		m.Text = t.Title
 		if t.Customer != "" {
 			m.Text = t.Customer + ": " + t.Title
 		}
 	}
-	if set.PublicURL != "" {
-		m.URL = fmt.Sprintf("%s/tickets/%d", set.PublicURL, t.ID)
-	}
-	return m, nil
+	return m
 }

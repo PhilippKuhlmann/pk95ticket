@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -154,30 +156,45 @@ func (s *Store) EndSession(ctx context.Context, token string) error {
 
 // Customer is who the work is done for.
 type Customer struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Number    string `json:"number"`
-	Contact   string `json:"contact"`
-	Email     string `json:"email"`
-	Phone     string `json:"phone"`
-	Street    string `json:"street"`
-	Zip       string `json:"zip"`
-	City      string `json:"city"`
-	MailMatch string `json:"mail_match"` // further addresses and domains, separated by commas
-	Interval  int    `json:"interval"`   // 0 = general
-	Grouping  string `json:"grouping"`   // "" = general
-	Note      string `json:"note"`
-	Archived  bool   `json:"archived"`
-	Open      int    `json:"open"`   // open tickets
-	Alerts    bool   `json:"alerts"` // PK95 Monitoring may report here
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Number      string `json:"number"`
+	Contact     string `json:"contact"`
+	Email       string `json:"email"`
+	Phone       string `json:"phone"`
+	Street      string `json:"street"`
+	Zip         string `json:"zip"`
+	City        string `json:"city"`
+	MailMatch   string `json:"mail_match"` // further addresses and domains, separated by commas
+	Interval    int    `json:"interval"`   // 0 = general
+	Grouping    string `json:"grouping"`   // "" = general
+	Note        string `json:"note"`
+	Archived    bool   `json:"archived"`
+	Quota       int    `json:"quota"`        // minutes in a period that are part of a contract, 0 = none
+	QuotaPeriod string `json:"quota_period"` // month, quarter or year
+	SLA         *SLA   `json:"sla"`          // null = general
+	Open        int    `json:"open"`         // open tickets
+	Alerts      bool   `json:"alerts"`       // PK95 Monitoring may report here
 }
 
-const customerColumns = `id, name, number, contact, email, phone, street, zip, city, mail_match, interval, grouping, note, archived,
+const customerColumns = `id, name, number, contact, email, phone, street, zip, city, mail_match, interval, grouping, note, archived, quota, quota_period, sla,
 	(SELECT COUNT(*) FROM tickets t WHERE t.customer_id = customers.id AND t.status IN ('new','open','waiting')), alert_hash <> ''`
 
 func scanCustomer(row func(...any) error, c *Customer) error {
-	return row(&c.ID, &c.Name, &c.Number, &c.Contact, &c.Email, &c.Phone, &c.Street, &c.Zip, &c.City, &c.MailMatch,
-		&c.Interval, &c.Grouping, &c.Note, &c.Archived, &c.Open, &c.Alerts)
+	var sla string
+	err := row(&c.ID, &c.Name, &c.Number, &c.Contact, &c.Email, &c.Phone, &c.Street, &c.Zip, &c.City, &c.MailMatch,
+		&c.Interval, &c.Grouping, &c.Note, &c.Archived, &c.Quota, &c.QuotaPeriod, &sla, &c.Open, &c.Alerts)
+	if err != nil {
+		return err
+	}
+	return scanSLA(sla, c)
+}
+
+func scanSLA(raw string, c *Customer) error {
+	if raw == "" {
+		return nil
+	}
+	return json.Unmarshal([]byte(raw), &c.SLA)
 }
 
 // Customers lists all customers by name.
@@ -192,13 +209,24 @@ func (s *Store) Customer(ctx context.Context, id int64) (*Customer, error) {
 
 // SaveCustomer adds (ID 0) or changes a customer.
 func (s *Store) SaveCustomer(ctx context.Context, c Customer) (int64, error) {
-	args := []any{c.Name, c.Number, c.Contact, c.Email, c.Phone, c.Street, c.Zip, c.City, c.MailMatch, c.Interval, c.Grouping, c.Note, c.Archived}
+	sla := ""
+	if c.SLA != nil {
+		raw, err := json.Marshal(c.SLA)
+		if err != nil {
+			return 0, err
+		}
+		sla = string(raw)
+	}
+	if c.QuotaPeriod == "" {
+		c.QuotaPeriod = "month"
+	}
+	args := []any{c.Name, c.Number, c.Contact, c.Email, c.Phone, c.Street, c.Zip, c.City, c.MailMatch, c.Interval, c.Grouping, c.Note, c.Archived, c.Quota, c.QuotaPeriod, sla}
 	if c.ID == 0 {
 		return inserted(s.db.ExecContext(ctx, `INSERT INTO customers (name, number, contact, email, phone, street, zip, city, mail_match,
-			interval, grouping, note, archived) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...))
+			interval, grouping, note, archived, quota, quota_period, sla) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...))
 	}
 	return c.ID, changed(s.db.ExecContext(ctx, `UPDATE customers SET name=?, number=?, contact=?, email=?, phone=?, street=?, zip=?, city=?,
-		mail_match=?, interval=?, grouping=?, note=?, archived=? WHERE id=?`, append(args, c.ID)...))
+		mail_match=?, interval=?, grouping=?, note=?, archived=?, quota=?, quota_period=?, sla=? WHERE id=?`, append(args, c.ID)...))
 }
 
 // CustomerByMail finds the customer an address belongs to: first the exact address, then its
@@ -208,6 +236,11 @@ func (s *Store) CustomerByMail(ctx context.Context, address string) (int64, erro
 	_, domain, ok := strings.Cut(address, "@")
 	if !ok {
 		return 0, nil
+	}
+	if k, err := s.ContactByEmail(ctx, address); err == nil {
+		return k.CustomerID, nil // somebody we know by name
+	} else if !errors.Is(err, ErrNotFound) {
+		return 0, err
 	}
 	customers, err := s.Customers(ctx)
 	if err != nil {

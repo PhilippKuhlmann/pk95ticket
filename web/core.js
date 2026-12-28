@@ -10,6 +10,7 @@ export const html = (strings, ...values) => new Safe(strings.reduce((all, s, i) 
 const own = {
   mail: 'M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75',
   euro: 'M14.25 7.756a4.5 4.5 0 100 8.488M7.5 10.5h5.25m-5.25 3h5.25M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
+  chart: 'M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z',
   briefcase: 'M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 00.75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 00-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0112 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 01-.673-.38m0 0A2.18 2.18 0 013 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 013.413-.387m7.5 0V5.25A2.25 2.25 0 0013.5 3h-3a2.25 2.25 0 00-2.25 2.25v.894m7.5 0a48.667 48.667 0 00-7.5 0',
 };
 export const icon = (name) => own[name]
@@ -74,7 +75,7 @@ export async function api(method, path, body) {
     });
   } catch {
     window.pk95ui?.checkConnection();
-    throw new Problem('PK95 Ticket ist nicht erreichbar. Deine Eingaben sind noch da.');
+    throw new Problem(state.formal ? 'Das Portal ist gerade nicht erreichbar. Ihre Eingaben sind noch da.' : 'PK95 Ticket ist nicht erreichbar. Deine Eingaben sind noch da.');
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && state.user) {
@@ -117,6 +118,11 @@ export function decimal(text, digits, name) {
   if (!/^\d+(\.\d*)?$/.test(s) || (s.split('.')[1] || '').length > digits) throw new Problem('Bitte prüfe die Eingaben.', { [name]: `Bitte eine Zahl mit höchstens ${digits} Nachkommastellen eingeben.` });
   return Math.round(Number(s) * 10 ** digits);
 }
+
+/** Minutes as hours to type in: 90 is "1,5", 0 is empty. */
+export const plainHours = (minutes) => minutes ? (minutes / 60).toLocaleString('de-DE', { maximumFractionDigits: 2, useGrouping: false }) : '';
+/** The reverse; empty is 0. */
+export const minutesOf = (text, name) => text.trim() ? Math.round(decimal(text, 2, name) * 60 / 100) : 0;
 
 // What the server found wrong must not block the next try: it may be about another button, or true no more.
 const told = new WeakSet();

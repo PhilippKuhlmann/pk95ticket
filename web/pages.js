@@ -1,6 +1,7 @@
 // Times, mailbox, billing, customers, services and material.
 import * as c from './core.js';
 import { recordTime, reload, go } from './tickets.js';
+import { periods } from './contracts.js';
 const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, day, when } = c;
 
 const head = (title, text, actions = '') => html`<div class="pk-pagehead"><div><h1>${title}</h1><p>${text}</p></div><div class="pk-actions">${actions}</div></div>`;
@@ -115,6 +116,48 @@ export async function aiLog(page, { query }) {
 
 // --- customers ---
 
+/** Hours until somebody reacts, one field per priority. */
+export const slaFields = (minutes) => c.priorities.slice().reverse().map(([p, name]) => field(name, input(`sla:${p}`, c.plainHours(minutes[p]), { inputmode: 'decimal', placeholder: 'keine' })));
+export const slaValues = (f) => Object.fromEntries(c.priorities.map(([p]) => [p, c.minutesOf(f[`sla:${p}`], `sla:${p}`)]));
+
+/** Who of a customer may sign in to the portal. */
+async function portalAccess(x) {
+  const smtp = state.settings.smtp_on;
+  const draw = async (el) => {
+    const list = await api('GET', `/customers/${x.id}/contacts`), box = el.querySelector('[data-list]');
+    const status = (k) => !k.active ? html`<span class="pk-badge">Gesperrt</span>` : k.ready ? html`<span class="pk-badge pk-badge--green">Aktiv</span>` : k.invited * 1000 > Date.now() ? html`<span class="pk-badge pk-badge--blue">Eingeladen</span>` : html`<span class="pk-badge pk-badge--yellow">Noch nicht eingeladen</span>`;
+    box.innerHTML = list.length ? html`${list.map((k) => html`<div class="tk-service"><div class="tk-service__head"><div><b>${k.name}</b> ${status(k)}<small>${k.email} · ${k.all_tickets ? 'sieht alle Tickets des Kunden' : 'sieht nur eigene Tickets'}${k.seen ? ` · zuletzt da ${when(k.seen)}` : ''}</small></div><div class="pk-actions">${act('edit', k.id, `${k.name} bearbeiten`, 'pencil')}${act('drop', k.id, `${k.name} entfernen`, 'trash', true)}</div></div>
+      ${k.active && state.settings.portal_on ? html`<div class="pk-actions tk-fill">${smtp ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="mail" data-id="${k.id}">${icon('mail')} ${k.ready ? 'Neues Passwort mailen' : 'Einladung mailen'}</button>` : ''}<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="link" data-id="${k.id}">${icon('link')} Link anzeigen</button></div>` : ''}</div>`)}` : c.empty('user', 'Noch niemand', 'Lege fest, wer sich im Portal anmelden darf.');
+    return list;
+  };
+  const edit = (k) => dialog({
+    title: k ? k.name : 'Neuer Zugang', button: k ? 'Speichern' : 'Anlegen',
+    body: html`${field('Name', input('name', k?.name || (k ? '' : x.contact), { required: true }), { required: true })}${field('E-Mail-Adresse', input('email', k?.email || (k ? '' : x.email), { type: 'email', required: true }), { required: true, help: k ? 'Mit einer anderen Adresse braucht die Person eine neue Einladung.' : '' })}${field('Telefon', input('phone', k?.phone || '', { type: 'tel' }), { wide: true })}
+      ${check('all_tickets', 'Sieht alle Tickets des Kunden', k ? k.all_tickets : false, 'Sonst nur die, in denen ihre E-Mail-Adresse steht.')}${k ? check('active', 'Aktiv', k.active, 'Ohne Häkchen wird die Person sofort abgemeldet.') : ''}`,
+    save: async (f) => { await api(k ? 'PUT' : 'POST', k ? `/contacts/${k.id}` : `/customers/${x.id}/contacts`, f); toast('Gespeichert.'); },
+  });
+  await dialog({
+    title: `Kundenportal: ${x.name}`, wide: true,
+    body: html`<div class="pk-form__wide pk-stack">${state.settings.portal_on ? '' : html`<div class="pk-note pk-note--yellow"><div><b>Das Portal ist noch ausgeschaltet</b>${isAdmin() ? 'Erst danach kannst du jemanden einladen.' : 'Ein Administrator kann es in den Einstellungen einschalten.'}</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/portal" target="_blank" rel="noopener">Einstellungen</a>` : ''}</div>`}<div data-link></div><div data-list></div><div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">${icon('plus')} Neuer Zugang</button></div></div>`,
+    ready: async (el) => {
+      let list = [];
+      try { list = await draw(el); } catch (error) { oops(error); }
+      el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-act]'), k = list.find((one) => String(one.id) === b?.dataset.id), shown = el.querySelector('[data-link]');
+        if (!b) return;
+        b.disabled = true;
+        try {
+          if (b.dataset.act === 'edit') await edit(k);
+          if (b.dataset.act === 'drop' && await window.pk95ui.confirm({ title: 'Zugang entfernen?', text: `${k.name} kann sich dann nicht mehr anmelden. Die Tickets bleiben.`, button: 'Entfernen' })) await api('DELETE', `/contacts/${k.id}`);
+          if (b.dataset.act === 'mail' && await window.pk95ui.confirm({ title: 'E-Mail schicken?', text: `${k.name} bekommt an ${k.email} einen Link, um ein Passwort festzulegen.`, button: 'Schicken', tone: 'blue' })) { await api('POST', `/contacts/${k.id}/invite`, { mail: true }); toast('Einladung verschickt.'); }
+          if (b.dataset.act === 'link') { const r = await api('POST', `/contacts/${k.id}/invite`, { mail: false }); shown.innerHTML = html`<div class="pk-note pk-note--green"><div><b>Link für ${k.name}</b>Gilt bis ${when(r.until)} und nur einmal. Er wird nur jetzt gezeigt.<br><span class="pk-mono pk-break--any">${r.link}</span></div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-pk-copy="${r.link}">Kopieren</button></div>`; shown.scrollIntoView({ block: 'nearest' }); }
+          list = await draw(el);
+        } catch (error) { oops(error); } finally { b.disabled = false; }
+      });
+    },
+  });
+}
+
 async function editCustomer(x) {
   const v = x || {};
   return dialog({
@@ -124,9 +167,12 @@ async function editCustomer(x) {
       ${field('PLZ', input('zip', v.zip))}${field('Ort', input('city', v.city))}
       ${field('Absender im Postfach', input('mail_match', v.mail_match, { placeholder: 'example.com, chef@example.org' }), { wide: true, help: 'Domains und weitere Adressen, durch Komma getrennt. E-Mails von dort gehören zu diesem Kunden. Keine Domain eintragen, die viele nutzen, etwa gmail.com.' })}
       ${field('Abrechnungstakt', select('interval', [['0', 'Wie allgemein'], ...c.intervals], v.interval || 0))}${field('Zusammenfassen', select('grouping', [['', 'Wie allgemein'], ...c.groupings], v.grouping))}
+      <fieldset class="pk-group pk-form__wide"><legend>Vertrag</legend><div class="pk-form">${field('Stundenkontingent', input('quota', c.plainHours(v.quota), { inputmode: 'decimal', placeholder: 'Stunden, zum Beispiel 10' }), { help: 'Leer lassen, wenn keins vereinbart ist.' })}${field('Gilt', select('quota_period', periods, v.quota_period || 'month'))}
+        ${check('sla_own', 'Eigene Reaktionszeiten', !!v.sla, state.settings.sla_on ? 'Sonst gelten die allgemeinen aus den Einstellungen.' : 'Reaktionszeiten sind noch ausgeschaltet. Ein Administrator schaltet sie in den Einstellungen ein.')}<div class="pk-form pk-form__wide" data-sla${v.sla ? '' : html` hidden`}>${slaFields(v.sla?.minutes || {})}${check('sla_always', 'Rund um die Uhr', v.sla?.always, 'Die Zeit läuft auch nachts und am Wochenende.')}</div></div></fieldset>
       ${field('Notiz', area('note', v.note, { rows: 3 }), { wide: true, help: 'Nur für euch, steht an jedem Ticket des Kunden.' })}
       ${x && isAdmin() ? html`<fieldset class="pk-group pk-form__wide"><legend>PK95 Monitoring</legend><p class="pk-help">${x.alerts ? 'Störungen bei diesem Kunden werden von selbst zu Tickets.' : 'Lass Störungen aus dem PK95 Monitoring dieses Kunden von selbst zu Tickets werden.'}</p><div class="pk-actions" style="margin-top: 8px"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-token>${x.alerts ? 'Neuen Zugang erstellen' : 'Zugang erstellen'}</button>${x.alerts ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-token-off>Zugang entfernen</button>` : ''}</div><div data-token-shown></div></fieldset>` : ''}${x ? check('archived', 'Archiviert', v.archived, 'Steht bei neuen Tickets nicht mehr zur Wahl.') : ''}`,
     ready: (el) => {
+      el.querySelector('[name=sla_own]').addEventListener('change', (e) => { el.querySelector('[data-sla]').hidden = !e.target.checked; });
       const shown = el.querySelector('[data-token-shown]');
       el.querySelector('[data-token]')?.addEventListener('click', async () => {
         if (x.alerts && !await window.pk95ui.confirm({ title: 'Neuen Zugang erstellen?', text: 'Der bisherige gilt dann sofort nicht mehr.', button: 'Erstellen', tone: 'blue' })) return;
@@ -138,7 +184,7 @@ async function editCustomer(x) {
       });
       el.querySelector('[data-token-off]')?.addEventListener('click', async () => { try { await api('DELETE', `/customers/${x.id}/alert-token`); x.alerts = false; shown.innerHTML = html`<p class="pk-help">Der Zugang ist entfernt.</p>`; } catch (error) { oops(error); } });
     },
-    save: async (f) => { const body = { ...v, ...f, interval: Number(f.interval) }; await api(x ? 'PUT' : 'POST', x ? `/customers/${x.id}` : '/customers', body); toast(x ? 'Gespeichert.' : 'Kunde angelegt.'); },
+    save: async (f) => { const body = { ...v, ...f, interval: Number(f.interval), quota: c.minutesOf(f.quota, 'quota'), sla: f.sla_own ? { minutes: slaValues(f), always: f.sla_always } : null }; await api(x ? 'PUT' : 'POST', x ? `/customers/${x.id}` : '/customers', body); toast(x ? 'Gespeichert.' : 'Kunde angelegt.'); },
   });
 }
 
@@ -155,9 +201,9 @@ export async function customers(page) {
     <section class="pk-panel pk-panel--flush">${list.length ? html`<div class="pk-panel__head">${searchBox('Name, Nummer, Ort')}</div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Kunde</th><th>Kontakt</th><th>Ort</th><th>Takt</th><th>Offen</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
       ${list.map((x) => html`<tr class="${x.archived ? 'pk-table__off' : ''}"><td>${can('catalog') ? html`<button type="button" class="pk-link" data-act="edit" data-id="${x.id}">${x.name}</button>` : html`<b>${x.name}</b>`}<small>${x.number}${x.archived ? ' archiviert' : ''}</small></td><td data-label="Kontakt"><span>${x.contact}<small>${x.phone}</small></span></td><td data-label="Ort">${x.city}</td>
         <td data-label="Takt"><span>${x.interval ? c.nameIn(c.intervals, x.interval) : html`<span class="pk-muted">Wie allgemein</span>`}<small>${x.grouping ? c.nameIn(c.groupings, x.grouping) : ''}</small></span></td><td data-label="Offen">${x.open ? html`<a class="pk-link" href="/tickets?customer=${x.id}">${x.open === 1 ? 'Ein Ticket' : `${x.open} Tickets`}</a>` : html`<span class="pk-muted">–</span>`}</td>
-        <td class="pk-table__act">${can('catalog') ? act('edit', x.id, `${x.name} bearbeiten`, 'pencil') : ''}</td></tr>`)}</tbody></table></div>` : c.empty('user', 'Noch keine Kunden', 'Lege den ersten Kunden an.')}</section>`;
+        <td class="pk-table__act">${can('catalog') ? html`${act('portal', x.id, `Kundenportal für ${x.name}`, 'key')}${act('edit', x.id, `${x.name} bearbeiten`, 'pencil')}` : ''}</td></tr>`)}</tbody></table></div>` : c.empty('user', 'Noch keine Kunden', 'Lege den ersten Kunden an.')}</section>`;
   searchable(page);
-  onAct(page, { edit: (id) => editCustomer(list.find((x) => String(x.id) === id)) });
+  onAct(page, { edit: (id) => editCustomer(list.find((x) => String(x.id) === id)), portal: (id) => portalAccess(list.find((x) => String(x.id) === id)) });
 }
 
 // --- services ---

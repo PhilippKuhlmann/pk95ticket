@@ -108,6 +108,9 @@ func (s *Store) SaveAppointment(ctx context.Context, a Appointment, author strin
 		if _, err := tx.ExecContext(ctx, "UPDATE tickets SET assignee_id = ? WHERE id = ? AND assignee_id IS NULL", a.UserID, a.TicketID); err != nil {
 			return err
 		}
+		if err := s.respond(ctx, tx, a.TicketID); err != nil {
+			return err
+		}
 		return s.addEvent(ctx, tx, a.TicketID, Event{Kind: "event", Author: author, Text: fmt.Sprintf("%s%s, %s bis %s, %s", text, germanDay(a.Day), a.Start, a.End(), name)})
 	})
 	return id, err

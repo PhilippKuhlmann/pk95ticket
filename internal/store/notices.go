@@ -14,6 +14,8 @@ const (
 	NoticeNew     = "new"
 	NoticeAnswer  = "answer"
 	NoticeTrouble = "trouble"
+	NoticeSoon    = "soon"   // a response time runs out
+	NoticeMissed  = "missed" // or did
 )
 
 // Notice is a notification on its way to the phones. It is written together with what it is about,

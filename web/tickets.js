@@ -2,6 +2,7 @@
 import * as c from './core.js';
 import { watchOf, watchButtons, loadWatches, stopWatch } from './watch.js';
 import { editAppointment, appointmentText } from './dispatch.js';
+import { quotaBar, quotaLeft } from './contracts.js';
 const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
 
 export const go = (path, replace) => document.dispatchEvent(new CustomEvent('tk-go', { detail: { path, replace } }));
@@ -10,10 +11,17 @@ export const reload = () => document.dispatchEvent(new Event('tk-reload'));
 const overdue = (t) => t.due && t.status !== 'done' && t.due < c.isoDay(new Date());
 const dueText = (t) => t.due ? html`<span class="${overdue(t) ? 'pk-badge pk-badge--red' : ''}">${day(t.due)}</span>` : html`<span class="pk-muted">–</span>`;
 
+/** Until when somebody has to react, as long as nobody did. */
+export function respondBadge(t) {
+  if (!t.respond_by || t.responded || t.status === 'done') return '';
+  const left = t.respond_by - Date.now() / 1000;
+  return html`<span class="pk-badge ${left < 0 ? 'pk-badge--red' : left < 3600 ? 'pk-badge--yellow' : ''}">${left < 0 ? 'Reaktion überfällig' : `Reagieren bis ${when(t.respond_by)}`}</span>`;
+}
+
 export function ticketTable(list, columns = true) {
   return html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Ticket</th><th>Status</th>${columns ? html`<th>Kunde</th><th>Zuständig</th>` : ''}<th>Fällig</th><th class="pk-table__num">Zeit</th></tr></thead><tbody>
     ${list.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}${columns ? '' : ` · ${t.customer || 'ohne Kunde'}`}</small></td>
-      <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${t.accepted ? '' : html`<span class="pk-badge pk-badge--yellow">Ungeprüft</span>`}${t.suggested ? html`<span class="pk-badge pk-badge--blue">Rückfrage bereit</span>` : ''}</span></td>
+      <td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}${t.accepted ? '' : html`<span class="pk-badge pk-badge--yellow">Ungeprüft</span>`}${t.suggested ? html`<span class="pk-badge pk-badge--blue">Rückfrage bereit</span>` : ''}</span></td>
       ${columns ? html`<td data-label="Kunde">${t.customer || html`<span class="pk-badge pk-badge--yellow">Nicht zugeordnet</span>`}</td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td>` : ''}
       <td data-label="Fällig">${dueText(t)}</td><td data-label="Zeit" class="pk-table__num">${t.minutes ? hours(t.minutes) : '–'}</td></tr>`)}</tbody></table></div>`;
 }
@@ -27,7 +35,7 @@ export async function overview(page) {
     ${n.mails_bad && can('plan') ? html`<div class="pk-note pk-note--yellow"><div><b>${n.mails_bad === 1 ? 'Eine E-Mail wartet' : `${n.mails_bad} E-Mails warten`} auf die KI</b>Klappt es weiter nicht, wird daraus ein Ticket ohne KI.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/inbox">Ansehen</a></div>` : ''}
     ${n.suggested ? html`<div class="pk-note"><div><b>${n.suggested === 1 ? 'Eine Rückfrage liegt' : `${n.suggested} Rückfragen liegen`} bereit</b>Die KI meint, dass Angaben fehlen, und hat die E-Mail schon geschrieben. Du musst sie nur noch abschicken.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets?state=suggested">Ansehen</a></div>` : ''}
     <div class="pk-stats"><section><h2>Offene Tickets</h2><div>${stat('/tickets?state=new', 'mail', '', n.new, 'Neu', 'unbearbeitet')}${stat('/tickets', 'play', '', n.open, 'In Arbeit', 'begonnen')}
-      ${stat('/tickets?state=waiting', 'clock', '', n.waiting, 'Wartet', 'auf Kunde oder Ware')}${stat('/tickets?state=overdue', 'warn', 'red', n.overdue, 'Überfällig', 'Termin vorbei')}</div></section>
+      ${stat('/tickets?state=waiting', 'clock', '', n.waiting, 'Wartet', 'auf Kunde oder Ware')}${stat('/tickets?state=overdue', 'warn', 'red', n.overdue, 'Überfällig', 'Termin vorbei')}${state.settings.sla_on ? stat('/tickets?state=respond', 'signal', n.late ? 'red' : 'yellow', n.respond, 'Reaktion', n.late ? `${n.late} zu spät` : 'steht aus') : ''}</div></section>
       ${can('plan') ? html`<section><h2>Disposition</h2><div>${stat('/dispatch', 'mail', 'yellow', n.incoming, 'Eingang', 'zu prüfen')}${stat('/tickets?assignee=-1', 'user', 'yellow', n.unassigned, 'Verteilen', 'niemand zuständig')}</div></section>` : ''}
       ${can('judge', 'handover') ? html`<section><h2>Abrechnung</h2><div>${stat('/billing?state=judge', 'check', 'yellow', n.judge, 'Prüfen', 'erledigt')}${stat('/billing?state=ready', 'upload', 'green', n.ready, 'Bereit', 'zu übergeben')}</div></section>` : ''}</div>
     ${d.appointments.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Meine Termine</h2><a class="pk-link" href="/calendar?user=${state.user.id}">Einsatzplan</a></div><ul class="pk-list">${d.appointments.map((a) => html`<li><time>${c.weekday(a.day).slice(0, 2)}, ${day(a.day).slice(0, 6)}<br>${a.start}–${c.endOf(a.start, a.minutes)}</time><div><a class="pk-link" href="/tickets/${a.ticket_id}">${a.customer || a.title}</a><small>${a.customer ? a.title : a.number}</small><small>${a.address}${a.note ? ` · ${a.note}` : ''}</small></div></li>`)}</ul></section>` : ''}
@@ -39,7 +47,7 @@ export async function overview(page) {
   page.querySelector('[data-time]')?.addEventListener('click', () => recordTime({}).then((ok) => ok && reload()).catch(oops));
 }
 
-const states = [['open', 'Offen'], ['incoming', 'Ungeprüft'], ['new', 'Neu'], ['waiting', 'Wartet'], ['overdue', 'Überfällig'], ['suggested', 'Rückfrage bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
+const states = [['open', 'Offen'], ['incoming', 'Ungeprüft'], ['new', 'Neu'], ['waiting', 'Wartet'], ['overdue', 'Überfällig'], ['respond', 'Reaktion steht aus'], ['suggested', 'Rückfrage bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
 
 export async function list(page, { query }) {
   const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);
@@ -79,7 +87,7 @@ export async function editTicket(t) {
       ${field('Beschreibung', area('description', v.description, { rows: 5 }), { wide: true })}
       ${field('Priorität', select('priority', c.priorities, v.priority, { disabled: !!t && !plan }))}${field('Fällig am', input('due', v.due, { type: 'date', disabled: !!t && !plan }))}
       ${field('Ansprechpartner', input('contact', v.contact))}${field('Telefon', input('phone', v.phone, { type: 'tel' }))}
-      ${field('E-Mail', input('email', v.email, { type: 'email' }), { wide: true })}`,
+      ${field('E-Mail', input('email', v.email, { type: 'email' }), { wide: true })}${state.settings.portal_on ? check('hidden', 'Im Kundenportal verbergen', v.hidden, 'Sonst sieht der Kunde dort Titel, Status, Termine und den Schriftwechsel. Notizen und Beschreibung sieht er nie, Zeiten nur in unterschriebenen Arbeitsberichten.') : ''}`,
     ready: (el) => {
       const form = el.querySelector('form');
       form.elements.title.focus();
@@ -302,7 +310,7 @@ export async function detail(page, { params, title }) {
   const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
   const free = html`<span class="pk-badge">Nicht berechnet</span>`;
   page.innerHTML = html`
-  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}</h1><p>${t.number} · ${t.customer || 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : ''}</p></div>
+  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}</h1><p>${t.number} · ${t.customer || 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : t.source === 'plan' ? ' · aus dem Wartungsplan' : t.source === 'portal' ? ' · aus dem Kundenportal' : ''}${t.hidden ? ' · im Kundenportal verborgen' : ''}</p></div>
     <div class="pk-actions">${locked ? '' : html`${work ? watchButtons(watch) : ''}<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
       <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
@@ -311,6 +319,8 @@ export async function detail(page, { params, title }) {
   ${!t.customer_id && !locked && work ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">Zuordnen</button></div>` : ''}
   <div class="tk-ticket"><div class="pk-stack">
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Beschreibung</h2></div><p class="tk-text">${t.description || html`<span class="pk-muted">Keine Beschreibung.</span>`}</p></section>
+    ${t.checklist.length || (work && !locked) ? html`<section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Checkliste${t.checklist.length ? html` <span class="pk-count pk-count--plain">${t.tasks_done} von ${t.tasks}</span>` : ''}</h2>${work && !locked ? html`<button type="button" class="pk-link" data-act="tasks">Punkte hinzufügen</button>` : ''}</div>
+      ${t.checklist.length ? html`<ul class="tk-checklist">${t.checklist.map((k) => html`<li><label class="pk-check"><input type="checkbox" data-task="${k.id}"${k.done ? html` checked` : ''}${locked || !work ? html` disabled` : ''}><span>${k.text}${k.done ? html`<small>${k.author}, ${when(k.done)}</small>` : ''}</span></label>${locked || !work ? '' : act('delete-task', k.id, 'Punkt entfernen', 'trash', true)}</li>`)}</ul>` : html`<p class="pk-muted">Noch keine Punkte.</p>`}</section>` : ''}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Leistungen und Zeiten</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="service">Leistung hinzufügen</button>`}</div>
       ${t.positions.length ? t.positions.map((p) => html`<div class="tk-service"><div class="tk-service__head"><div><b>${p.name}</b> ${p.billable ? '' : free}<small>${p.unit === 'hour' ? `${hours(p.times.reduce((n, x) => n + x.minutes, 0))}` : `${amount(p.quantity)} ×`}${p.note ? ` · ${p.note}` : ''}</small></div>
         ${locked ? '' : html`<div class="pk-actions">${p.unit === 'hour' && p.times.length ? act('time', p.id, 'Zeit eintragen', 'plus') : ''}${act('edit-service', p.id, 'Leistung bearbeiten', 'pencil')}${p.times.length ? '' : act('delete-service', p.id, 'Leistung löschen', 'trash', true)}</div>`}</div>
@@ -330,15 +340,16 @@ export async function detail(page, { params, title }) {
         ${field('Anhänge', input('files', '', { type: 'file', multiple: true }))}
         <div class="pk-actions pk-actions--end">${state.settings.ai_reply ? html`<button type="button" class="pk-btn pk-btn--plain" data-undo hidden>Mein Text zurück</button><button type="button" class="pk-btn pk-btn--plain" data-draft>${icon('sparkles')} KI-Entwurf</button>` : ''}<button type="submit" class="pk-btn">Senden</button></div></form>`
       : html`<div class="tk-write" data-reply-form hidden><div class="pk-note pk-note--yellow"><div><b>Antworten ist noch nicht eingerichtet</b>${isAdmin() ? 'Dafür braucht PK95 Ticket den Server, über den es E-Mails verschickt.' : 'Ein Administrator kann es unter Einstellungen, Postfach einschalten.'}</div>${isAdmin() ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/mailbox">Einrichten</a>` : ''}</div></div>`}
-      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}${attachments(t, e)}<small>${e.author}</small></div>${e.kind === 'mail' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">E-Mail</span>${work ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button>` : ''}</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
+      <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : html`<p class="tk-text">${e.text}</p>`}${attachments(t, e)}<small>${e.author}</small></div>${e.kind === 'mail' || e.kind === 'portal' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">${e.kind === 'mail' ? 'E-Mail' : 'Portal'}</span>${work ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button>` : ''}</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
   </div>
   <div class="pk-stack">
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
       ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && !t.assignee_id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
-      <dl class="pk-kv">${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
+      <dl class="pk-kv">${t.respond_by ? html`<div><dt>Reaktion</dt><dd>${t.responded ? `${when(t.responded)}, ${t.responded <= t.respond_by ? 'rechtzeitig' : 'zu spät'}` : `bis ${when(t.respond_by)}`}</dd></div>` : ''}${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
     ${t.appointments.length || plan ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Termine</h2>${plan && !t.billed ? html`<button type="button" class="pk-link" data-act="date">Termin vereinbaren</button>` : ''}</div>${t.appointments.length ? t.appointments.map((a) => html`<div class="tk-service__head"><div><b>${c.weekday(a.day)}, ${day(a.day)}</b><small>${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}${a.note ? ` · ${a.note}` : ''}</small></div>${plan ? html`<div class="pk-actions">${state.settings.smtp_on ? act('tell', a.id, 'Dem Kunden mailen', 'arrow-right') : ''}${act('edit-date', a.id, 'Termin ändern', 'pencil')}${act('delete-date', a.id, 'Termin absagen', 'trash', true)}</div>` : ''}</div>`) : html`<p class="pk-muted">Noch kein Termin.</p>`}</section>` : ''}
+    ${t.quota ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Kontingent des Kunden</h2></div>${quotaBar(t.quota)}<p class="pk-help">${hours(t.quota.used)} von ${hours(t.quota.minutes)} bis ${day(t.quota.to)}, ${quotaLeft(t.quota)}</p></section>` : ''}
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Berechnete Zeit</h2>${t.status === 'done' ? html`<span class="pk-badge ${{ yes: 'pk-badge--green', no: '' }[t.charge] ?? 'pk-badge--yellow'}">${t.billed ? 'Übergeben' : { yes: 'Abrechenbar', no: 'Nicht abrechenbar' }[t.charge] || 'Wird geprüft'}</span>` : ''}</div>${t.bill.lines.length ? html`${billTable(t.bill)}<p class="pk-help" style="margin-top: 8px">Zusammengefasst: ${c.nameIn(c.groupings, t.bill.grouping)}</p>` : html`<p class="pk-muted">Noch nichts zu berechnen.</p>`}</section>
     ${similar.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Ähnliche Tickets</h2></div>${similar.map((x) => html`<div class="tk-similar"><a class="pk-link" href="/tickets/${x.id}">${x.title}</a><small>${x.number}${x.customer ? ` · ${x.customer}` : ''} · ${when(x.done).split(',')[0]}</small>${x.work ? html`<p>${x.work}</p>` : ''}</div>`)}</section>` : ''}
     <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Dateien und Berichte</h2></div>
@@ -357,6 +368,8 @@ export async function detail(page, { params, title }) {
     accept: async () => { await api('POST', `/tickets/${t.id}/accept`); toast('Angenommen.'); return true; },
     take: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: state.user.id }); toast('Das Ticket gehört jetzt dir.'); return true; },
     leave: async () => { await api('PUT', `/tickets/${t.id}`, { ...t, assignee_id: 0 }); toast('Abgegeben.'); return true; },
+    tasks: () => dialog({ title: 'Punkte hinzufügen', button: 'Hinzufügen', body: field('Punkte', area('text', '', { rows: 5, required: true, placeholder: 'Ein Punkt je Zeile' }), { required: true, wide: true }), save: async (f) => { await api('POST', `/tickets/${t.id}/tasks`, f); } }),
+    'delete-task': async (id) => { await api('DELETE', `/tasks/${id}`); return true; },
     date: () => editAppointment({ ticket: t }), 'edit-date': (id) => editAppointment({ a: t.appointments.find((a) => String(a.id) === id) }), 'delete-date': (id) => remove('Termin absagen?', `/appointments/${id}`, 'Dem Kunden musst du selbst Bescheid geben.')(),
     tell: (id) => { const a = t.appointments.find((x) => String(x.id) === id), f = page.querySelector('[data-reply-form]'); page.querySelector('[data-write] [value=reply]').click(); f.elements.text.value = appointmentText(a); f.elements.text.dispatchEvent(new Event('input', { bubbles: true })); f.elements.subject.value = `[${t.number}] Termin am ${day(a.day)}`; page.querySelector('[data-write]').scrollIntoView({ block: 'start', behavior: 'smooth' }); },
     time: (id) => recordTime({ ticket: t, position: position(id) }), 'edit-time': (id) => recordTime({ ticket: t, time: time(id) }), 'delete-time': (id) => remove('Zeit löschen?', `/times/${id}`)(),
@@ -371,8 +384,14 @@ export async function detail(page, { params, title }) {
     b.closest('details')?.removeAttribute('open');
     try { if (await actions[b.dataset.act](b.dataset.id)) reload(); } catch (error) { oops(error); }
   });
+  page.addEventListener('change', async (e) => {
+    const k = e.target.closest('[data-task]');
+    if (!k) return;
+    try { await api('PUT', `/tasks/${k.dataset.task}`, { done: k.checked }); reload(); } catch (error) { k.checked = !k.checked; oops(error); }
+  });
   page.querySelector('[data-quick]').addEventListener('change', async (e) => {
-    const f = c.values(e.currentTarget);
+    const f = c.values(e.currentTarget), left = t.tasks - t.tasks_done;
+    if (f.status === 'done' && t.status !== 'done' && left && !await window.pk95ui.confirm({ title: 'Trotzdem erledigt?', text: left === 1 ? 'In der Checkliste ist noch ein Punkt offen.' : `In der Checkliste sind noch ${left} Punkte offen.`, button: 'Erledigt', tone: 'blue' })) { reload(); return; }
     try { await api('PUT', `/tickets/${t.id}`, { ...t, status: f.status, assignee_id: 'assignee_id' in f ? Number(f.assignee_id) : t.assignee_id }); toast('Gespeichert.'); } catch (error) { oops(error); }
     reload();
   });

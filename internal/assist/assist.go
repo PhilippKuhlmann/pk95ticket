@@ -164,7 +164,7 @@ func (s *Service) Reply(ctx context.Context, user int64, d *store.Detail, r ai.R
 func Conversation(set store.Settings, d *store.Detail) ai.Reply {
 	r := ai.Reply{Company: set.Company, Contact: d.Contact, Title: d.Title, Description: d.Description, Status: store.StatusNames[d.Status], Signed: strings.TrimSpace(set.Signature) != ""}
 	for i := len(d.Events) - 1; i >= 0; i-- { // stored newest first
-		if e := d.Events[i]; e.Kind == "mail" || e.Kind == "reply" {
+		if e := d.Events[i]; e.Kind == "mail" || e.Kind == "portal" || e.Kind == "reply" {
 			r.Thread = append(r.Thread, ai.Message{Own: e.Kind == "reply", When: time.Unix(e.Created, 0), Text: e.Text})
 		}
 	}
@@ -175,7 +175,7 @@ func Conversation(set store.Settings, d *store.Detail) ai.Reply {
 func (s *Service) pictures(d *store.Detail) []ai.Image {
 	var files [][]byte
 	for _, e := range d.Events { // newest first
-		if e.Kind != "mail" {
+		if e.Kind != "mail" && e.Kind != "portal" {
 			continue
 		}
 		for _, f := range d.Files {

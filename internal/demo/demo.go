@@ -47,12 +47,14 @@ func Seed(ctx context.Context, st *store.Store) error {
 	ok(err)
 	set.Company, set.CompanyAddress, set.CompanyContact = "Beispiel IT-Service", "Musterweg 1\n12345 Musterstadt", "Tel. 030 5550100\nsupport@example.com"
 	set.Grouping, set.Signature = "day", "Mit freundlichen Grüßen\nBeispiel IT-Service\nTel. 030 5550100"
+	set.SLAOn, set.PortalOn, set.PortalText = true, true, "In dringenden Fällen rufen Sie uns bitte an: 030 5550100"
 	ok(st.SaveSettings(ctx, set))
 
 	muster := id(st.SaveCustomer(ctx, store.Customer{Name: "Muster GmbH", Number: "K-1001", Contact: "Erika Muster", Email: "erika@muster.example", Phone: "030 5550110",
-		Street: "Industriestraße 12", Zip: "12345", City: "Musterstadt", MailMatch: "muster.example"}))
+		Street: "Industriestraße 12", Zip: "12345", City: "Musterstadt", MailMatch: "muster.example", Quota: 5 * 60, QuotaPeriod: "month"}))
 	praxis := id(st.SaveCustomer(ctx, store.Customer{Name: "Praxis Dr. Sommer", Number: "K-1002", Contact: "Petra Klein", Email: "empfang@praxis-sommer.example", Phone: "030 5550120",
-		Street: "Am Markt 3", Zip: "12345", City: "Musterstadt", MailMatch: "praxis-sommer.example", Interval: 5, Grouping: "entry", Note: "Vertrag: 5-Minuten-Takt"}))
+		Street: "Am Markt 3", Zip: "12345", City: "Musterstadt", MailMatch: "praxis-sommer.example", Interval: 5, Grouping: "entry", Note: "Vertrag: 5-Minuten-Takt",
+		Quota: 30, QuotaPeriod: "month", SLA: &store.SLA{Minutes: map[string]int{"urgent": 30, "high": 120, "normal": 240}, Always: true}}))
 	bau := id(st.SaveCustomer(ctx, store.Customer{Name: "Bauer Bau KG", Number: "K-1003", Contact: "Jonas Bauer", Email: "jonas@bauer-bau.example", Phone: "030 5550130",
 		Street: "Ziegelhof 7", Zip: "12349", City: "Musterstadt", MailMatch: "bauer-bau.example"}))
 
@@ -172,6 +174,30 @@ func Seed(ctx context.Context, st *store.Store) error {
 		Text: "Guten Tag Herr Neu,\n\nvielen Dank für Ihre Anfrage. Gern sehen wir uns Ihre Datensicherung an. Damit wir uns vorbereiten können, brauchen wir noch ein paar Angaben:\n\n- Welche Daten werden heute gesichert, und mit welchem Programm oder Gerät?\n- Wie viele Server und Arbeitsplätze gibt es bei Ihnen?\n- An welchen Tagen im Januar passt es Ihnen am besten?"}))
 	m = raw("Toner Discount <news@toner.example>", "Nur heute: 30 % auf alle Toner", "demo-3", "Jetzt zugreifen! Alle Toner 30 % günstiger.", 5*time.Hour)
 	ok(st.IgnoreMail(ctx, m.ID, "Von der KI als Werbung aussortiert"))
+
+	// contracts and the portal
+	id(st.SavePlan(ctx, store.Plan{CustomerID: praxis, Title: "Monatliche Serverwartung", Priority: "normal", AssigneeID: anna, ServiceID: remote, Unit: "month", Step: 1, Next: day(-5), Lead: 7, Active: true,
+		Description: "Wartung laut Vertrag, außerhalb der Sprechzeiten.", Checklist: "Updates einspielen\nDatensicherung zurückspielen und prüfen\nFreien Speicherplatz prüfen\nEreignisanzeige durchsehen"}))
+	id(st.SavePlan(ctx, store.Plan{CustomerID: muster, Title: "Firewall prüfen und aktualisieren", Priority: "normal", AssigneeID: max, ServiceID: remote, Unit: "month", Step: 3, Next: day(-40), Lead: 14, Active: true,
+		Checklist: "Firmware aktualisieren\nRegeln durchsehen\nVPN-Zugänge abgleichen"}))
+	_, err = st.RunPlans(ctx)
+	ok(err)
+	if list, err := st.Tickets(ctx, store.Filter{Query: "Serverwartung"}); err != nil || len(list) != 1 {
+		ok(err)
+	} else if d, err := st.Detail(ctx, list[0].ID); err != nil {
+		ok(err)
+	} else {
+		ok(st.SetTask(ctx, d.Checklist[0], true, "Anna Techniker"))
+	}
+	erika := id(st.SaveContact(ctx, store.Contact{CustomerID: muster, Name: "Erika Muster", Email: "erika@muster.example", Phone: "030 5550110", AllTickets: true}))
+	ok(st.Invite(ctx, erika, "demo", now.Add(time.Hour)))
+	k, err := st.AcceptInvite(ctx, "demo", string(hash))
+	ok(err)
+	if k != nil {
+		t = id(st.PortalMessage(ctx, k, store.Ticket{Title: "Neuer Mitarbeiter ab Januar", Description: "Zum 15. Januar fängt Herr Beispiel im Einkauf an. Er braucht ein Notebook, ein Postfach und Zugriff auf die Warenwirtschaft.", Priority: "normal"},
+			"Zum 15. Januar fängt Herr Beispiel im Einkauf an. Er braucht ein Notebook, ein Postfach und Zugriff auf die Warenwirtschaft.", nil))
+		ok(st.AddSent(ctx, t, "demo-reply@example.com", "Dora Disposition", "An: erika@muster.example\n["+store.Number(t)+"] Neuer Mitarbeiter ab Januar\n\nGuten Tag Frau Muster,\n\ndas richten wir gern ein. Soll das Notebook eine Dockingstation bekommen?\n\n"+set.Signature, nil))
+	}
 
 	// the calls behind these mails
 	prices := set.AIPrices

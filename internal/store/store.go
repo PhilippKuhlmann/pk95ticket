@@ -15,6 +15,7 @@ import (
 	_ "modernc.org/sqlite" // the database driver
 
 	"pk95ticket/internal/secret"
+	"pk95ticket/internal/worktime"
 )
 
 // ErrNotFound: no such row.
@@ -190,6 +191,37 @@ ALTER TABLE files ADD COLUMN event_id INTEGER REFERENCES events(id) ON DELETE SE
 CREATE INDEX files_event ON files(event_id);
 UPDATE files SET event_id = (SELECT MAX(e.id) FROM events e WHERE e.ticket_id = files.ticket_id AND e.kind IN ('mail', 'reply')
   AND e.created BETWEEN files.created - 1 AND files.created + 1);
+`, `
+ALTER TABLE customers ADD COLUMN quota INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE customers ADD COLUMN quota_period TEXT NOT NULL DEFAULT 'month';
+ALTER TABLE customers ADD COLUMN sla TEXT NOT NULL DEFAULT '';
+CREATE TABLE plans (
+  id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), title TEXT NOT NULL,
+  description TEXT NOT NULL, priority TEXT NOT NULL, assignee_id INTEGER REFERENCES users(id),
+  service_id INTEGER REFERENCES services(id), unit TEXT NOT NULL, step INTEGER NOT NULL, next TEXT NOT NULL,
+  anchor INTEGER NOT NULL, lead INTEGER NOT NULL, checklist TEXT NOT NULL, active INTEGER NOT NULL);
+CREATE TABLE tasks (
+  id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, text TEXT NOT NULL,
+  done INTEGER, author TEXT NOT NULL DEFAULT '');
+CREATE INDEX tasks_ticket ON tasks(ticket_id);
+CREATE TABLE contacts (
+  id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE, phone TEXT NOT NULL DEFAULT '', all_tickets INTEGER NOT NULL,
+  active INTEGER NOT NULL, password TEXT NOT NULL DEFAULT '', invite BLOB, invite_until INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX contacts_customer ON contacts(customer_id);
+CREATE TABLE contact_sessions (
+  token BLOB PRIMARY KEY, contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  created INTEGER NOT NULL, seen INTEGER NOT NULL, remember INTEGER NOT NULL);
+ALTER TABLE tickets ADD COLUMN plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL;
+ALTER TABLE tickets ADD COLUMN contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL;
+ALTER TABLE tickets ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN respond_by INTEGER;
+ALTER TABLE tickets ADD COLUMN responded INTEGER;
+ALTER TABLE tickets ADD COLUMN respond_warned INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX tickets_plan ON tickets(plan_id);
+CREATE INDEX tickets_contact ON tickets(contact_id);
+CREATE INDEX tickets_respond ON tickets(respond_by) WHERE responded IS NULL;
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -330,6 +362,16 @@ type Settings struct {
 
 	ReviewNew bool `json:"review_new"` // what comes in is checked by the dispatcher first
 
+	SLAOn    bool             `json:"sla_on"`   // new tickets get a time until which somebody has to react
+	SLA      map[string]int   `json:"sla"`      // business minutes by priority, 0 = none
+	SLAWarn  int              `json:"sla_warn"` // minutes before
+	Hours    [7]worktime.Span `json:"hours"`    // from Monday on
+	Holidays bool             `json:"holidays"`
+	DaysOff  []string         `json:"days_off"` // YYYY-MM-DD
+
+	PortalOn   bool   `json:"portal_on"` // customers may sign in under /portal
+	PortalText string `json:"portal_text"`
+
 	MailOn       bool   `json:"mail_on"`
 	MailHost     string `json:"mail_host"`
 	MailPort     int    `json:"mail_port"`
@@ -343,6 +385,7 @@ type Settings struct {
 	NotifyNew     bool   `json:"notify_new"`
 	NotifyAnswer  bool   `json:"notify_answer"`
 	NotifyTrouble bool   `json:"notify_trouble"`
+	NotifyLate    bool   `json:"notify_late"`    // a response time runs out
 	NotifyDetails bool   `json:"notify_details"` // title and customer go along
 	NtfyOn        bool   `json:"ntfy_on"`
 	NtfyURL       string `json:"ntfy_url"`
@@ -407,7 +450,9 @@ func hetznerPrices() map[string]Price {
 
 // DefaultSettings are the settings of a new installation.
 func DefaultSettings() Settings {
+	day := worktime.Span{From: "08:00", To: "17:00"}
 	return Settings{Interval: 15, Grouping: "entry",
+		SLA: map[string]int{"urgent": 60, "high": 240, "normal": 540, "low": 1080}, SLAWarn: 30, Hours: [7]worktime.Span{day, day, day, day, day}, Holidays: true, DaysOff: []string{}, NotifyLate: true,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true,
 		SMTPPort: 465, SMTPSecurity: "tls",
@@ -416,9 +461,11 @@ func DefaultSettings() Settings {
 }
 
 // Settings reads the settings.
-func (s *Store) Settings(ctx context.Context) (Settings, error) {
+func (s *Store) Settings(ctx context.Context) (Settings, error) { return s.settings(ctx, s.db) }
+
+func (s *Store) settings(ctx context.Context, q querier) (Settings, error) {
 	set := DefaultSettings()
-	_, err := s.value(ctx, "settings", &set)
+	_, err := readValue(ctx, q, "settings", &set)
 	if set.AIPrices == nil { // not among the defaults: a removed model would come back
 		set.AIPrices = hetznerPrices()
 	}
@@ -431,8 +478,12 @@ func (s *Store) SaveSettings(ctx context.Context, set Settings) error {
 }
 
 func (s *Store) value(ctx context.Context, key string, v any) (bool, error) {
+	return readValue(ctx, s.db, key, v)
+}
+
+func readValue(ctx context.Context, q querier, key string, v any) (bool, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", key).Scan(&raw)
+	err := q.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", key).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

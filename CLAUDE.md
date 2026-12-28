@@ -22,6 +22,11 @@ Features and rules for users: `README.md` (German, keep current).
   `billable` from them.
 - A done ticket is judged (`charge`), then joined with others into a hand-over. Everything that goes through `edit` resets
   the decision. Numbers of hand-overs are never used twice.
+- Portal (`internal/api/portal.go`, `store/contacts.go`, `web/portal.*`): for strangers. A `Contact` is never a `User`; own
+  tables, cookie and routes (`s.portal`). Every ticket goes through `theirs`, every answer is put together field by field:
+  never send a store type out. New things in a ticket stay inside until `TestPortalKeepsSecrets` says otherwise.
+- Response times: `respond_by` is set when a ticket is made, `respond` notes the first reaction; business hours are
+  `internal/worktime`. `internal/routine` runs what is due by the clock.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.
   A stored secret is never sent to a server other than the one it was entered for.
 - `internal/notify`: a notice is written in the transaction of what it is about, `Deliver` sends it. Without
