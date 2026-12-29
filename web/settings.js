@@ -6,7 +6,7 @@ import { editHours } from './week.js';
 import { passkeyProblem, createPasskey, deviceName } from './passkey.js';
 const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
 
-const areas = [['', 'cog', 'Allgemein', general, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['map', 'rocket', 'Fahrweg', roads, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+const areas = [['', 'cog', 'Allgemein', general, true], ['setup', 'check', 'Einrichtung', setup, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['map', 'rocket', 'Fahrweg', roads, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
 
 export async function page(el, { params, title }) {
   const name = params[0] || (isAdmin() ? '' : 'account');
@@ -147,6 +147,16 @@ function outsideForm(form) {
     await save(read());
     reload();
   });
+}
+
+/** What is still to set up, with the way there. */
+async function setup(el) {
+  const steps = await api('GET', '/setup-steps'), open = (x) => !x.done && !x.skipped;
+  const row = (x) => html`<li class="${x.done ? 'tk-stepdone' : ''}"><span class="tk-stepmark" aria-hidden="true">${icon(x.done ? 'check' : x.skipped ? 'x' : 'arrow-right')}</span><div><b>${x.title}</b><small>${x.done ? 'Eingerichtet' : x.skipped ? 'Brauchst du nicht' : x.text}</small></div>
+    <span class="pk-actions">${open(x) ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="${x.link}">Einrichten</a><button type="button" class="pk-link" data-skip="${x.key}">Brauche ich nicht</button>` : x.skipped ? html`<button type="button" class="pk-link" data-skip="${x.key}" data-again>Doch zeigen</button>` : html`<a class="pk-link" href="${x.link}">Öffnen</a>`}</span></li>`;
+  const part = (title, list, text) => { const left = list.filter(open).length; return html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">${title}</h2><span class="pk-muted">${left ? text(left) : 'Alles erledigt'}</span></div><ul class="tk-steps">${[...list.filter(open), ...list.filter((x) => !open(x))].map(row)}</ul></section>`; };
+  el.innerHTML = html`${part('Das gehört dazu', steps.filter((x) => !x.extra), (n) => n === 1 ? 'Ein Schritt fehlt noch' : `${n} Schritte fehlen noch`)}${part('Wenn du magst', steps.filter((x) => x.extra), (n) => n === 1 ? 'Noch eine Möglichkeit' : `Noch ${n} Möglichkeiten`)}`;
+  el.addEventListener('click', async (e) => { const b = e.target.closest('[data-skip]'); if (!b) return; try { await api('PUT', '/setup-steps', { key: b.dataset.skip, skip: !('again' in b.dataset) }); reload(); } catch (error) { oops(error); } });
 }
 
 async function backup(el) {

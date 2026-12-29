@@ -52,6 +52,10 @@ Features and rules for users: `README.md` (German, keep current).
 - A call (`web/call.js`, `api/day.go`) stays in the browser (`localStorage`) until it is saved with `AddCall`; the draft stores nothing.
 - A project (`store/projects.go`) is for us only: the portal knows nothing of it. All its tickets belong to its customer; who
   changes the customer of a ticket takes it out (`leaveProject`).
+- The trash (`store/trash.go`): a deleted ticket leaves all tables and lies in `trash` in one piece, so nothing can show it. A new table that
+  belongs to a ticket goes into `theirRows`, `pointTo` or `notKept` (`TestTrashKnowsEveryTable`); an id kept outside of a foreign key needs a
+  line in `Restore`.
+- What a customer gets to see of a month (`CustomerMonth`) leaves out hidden tickets and our notes; hours of others (`monthHours`): `RightJudge`.
 - `ticket_after` (`store/order.go`): what comes before a ticket of a project. Until that is done it rests with `snooze` = `after`, so all that
   treats resting tickets does it right. `follow` alone wakes them and tidies up; call it wherever a ticket may end or leave its project.
 - `appointments.kind`: `visit` (agreed with the customer) or `work` (reserved time). Work never reaches the portal, a mail or

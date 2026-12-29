@@ -147,6 +147,73 @@ function lanes(blocks) {
   return Math.max(1, ends.length);
 }
 
+/** Moves a plan: to another time, another day, or to a colleague who then shows up below. For the mouse; the form does it for everybody else. */
+function dragPlans(page, { found, first, users }) {
+  page.addEventListener('pointerdown', (down) => {
+    const block = down.target.closest('[data-move]');
+    if (!block || down.button || down.pointerType === 'touch' || !matchMedia('(min-width: 701px)').matches) return;
+    const [, b] = found(block.dataset.show), a = b.date, grip = down.clientY - block.getBoundingClientRect().top;
+    let mark = null, people = null, target = null;
+    const begin = () => {
+      block.classList.add('tk-moving');
+      document.body.classList.add('tk-dragging');
+      mark = document.createElement('div');
+      mark.className = 'tk-drop';
+      if (can('plan')) {
+        people = document.createElement('div');
+        people.className = 'tk-droppeople';
+        people.innerHTML = html`<span>Oder an</span>${users.filter((u) => u.active && u.id !== a.user_id).map((u) => html`<b data-person="${u.id}">${u.name}</b>`)}`;
+        document.body.append(people);
+      }
+    };
+    const move = (e) => {
+      if (!mark) { if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 6) return; begin(); }
+      e.preventDefault();
+      if (e.clientY < 90) scrollBy(0, -12); else if (e.clientY > innerHeight - 40) scrollBy(0, 12);
+      const under = document.elementsFromPoint(e.clientX, e.clientY), person = under.map((x) => x.closest('[data-person]')).find(Boolean), column = under.map((x) => x.closest('.tk-blocks')).find(Boolean);
+      people?.querySelectorAll('[data-person]').forEach((x) => x.classList.toggle('tk-over', x === person));
+      mark.remove();
+      target = null;
+      if (person) { target = { user_id: Number(person.dataset.person), day: a.day, start: a.start, name: person.textContent }; return; }
+      if (!column) return;
+      const at = Math.min(Math.max(0, Math.round((first + (e.clientY - grip - column.getBoundingClientRect().top) / scale) / 15) * 15), Math.floor((1439 - a.minutes) / 15) * 15);
+      target = { user_id: a.user_id, day: column.dataset.date, start: clock(at) };
+      mark.style.cssText = `top: ${((at - first) * scale).toFixed(1)}px; height: ${Math.max(16, a.minutes * scale - 2).toFixed(1)}px`;
+      mark.textContent = `${clock(at)}–${clock(at + a.minutes)}`;
+      column.append(mark);
+    };
+    const end = async (drop) => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', cancel);
+      removeEventListener('keydown', key, true);
+      if (!mark) return; // it was a click
+      addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); }, { capture: true, once: true });
+      setTimeout(() => dispatchEvent(new Event('click')), 0); // no click follows if the mouse was let go elsewhere
+      const to = target;
+      const tidy = () => { mark.remove(); people?.remove(); block.classList.remove('tk-moving'); document.body.classList.remove('tk-dragging'); };
+      people?.remove();
+      if (!drop || !to || (to.user_id === a.user_id && to.day === a.day && to.start === a.start)) { tidy(); return; }
+      const send = (force) => api('PUT', `/appointments/${a.id}`, { user_id: to.user_id, day: to.day, start: to.start, end: c.endOf(to.start, a.minutes), note: a.note, force });
+      try {
+        try { await send(false); } catch (error) {
+          if (!error.fields?.overlap) throw error;
+          if (!await window.pk95ui.confirm({ title: 'Das überschneidet sich', text: `${error.message}. Trotzdem verschieben?`, button: 'Trotzdem verschieben', tone: 'blue' })) { tidy(); return; }
+          await send(true);
+        }
+        tidy();
+        toast(`${to.name ? `An ${to.name} gegeben` : `Verschoben auf ${c.weekday(to.day).slice(0, 2)}, ${day(to.day).slice(0, 6)}, ${to.start} Uhr`}.${a.kind === 'work' ? '' : ' Sag dem Kunden Bescheid.'}`);
+        reload();
+      } catch (error) { tidy(); oops(error); }
+    };
+    const up = () => end(true), cancel = () => end(false), key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', cancel);
+    addEventListener('keydown', key, true);
+  });
+}
+
 export async function calendar(page, { query }) {
   const first = query.get('week') ? new Date(query.get('week') + 'T12:00') : new Date();
   first.setDate(first.getDate() - (first.getDay() + 6) % 7);
@@ -167,7 +234,7 @@ export async function calendar(page, { query }) {
     if (b.kind === 'gap') return writes ? html`<div class="tk-block tk-block--gap" style="${place(b)}"><button type="button" data-fill="${id}" aria-label="Lücke ${span(b)} füllen, ${hours(b.minutes)}${b.hints?.length ? `, Vorschlag: ${b.hints[0].title}` : ''}">${time}${missing}${b.hints?.length && b.minutes >= 45 ? html`<small class="tk-guess">War das ${b.hints[0].title}?</small>` : ''}</button><button type="button" class="pk-link" data-other="${id}" aria-label="${span(b)} ohne Ticket festhalten">Kein Ticket</button></div>` : html`<div class="tk-block tk-block--gap" style="${place(b)}">${time}${missing}</div>`;
     if (b.kind === 'other') { const inside = html`<span>${time} ${b.note}</span>`; return mine ? html`<button type="button" class="tk-block tk-block--other" data-change="${id}" style="${place(b, n)}">${inside}</button>` : html`<div class="tk-block tk-block--other" style="${place(b, n)}">${inside}</div>`; }
     if (settled(d, b)) return html`<span class="tk-planbar" style="${place(b)}" title="Geplant ${span(b)}: ${b.title}"></span>`; // the recorded time says it in words
-    return html`<button type="button" class="tk-block ${b.kind === 'plan' ? b.open ? 'tk-block--open' : 'tk-block--plan' : ''}" data-show="${id}" style="${place(b, n)}"><span>${time} ${b.customer || b.title}</span>${all ? html`<small><b>${b.date.user}</b></small>` : ''}<small>${b.kind === 'plan' ? b.open ? 'Geplant, noch keine Zeit' : b.date.kind === 'work' ? 'Eingeplant' : 'Termin' : ''}${b.kind === 'plan' && b.customer ? ' · ' : ''}${b.customer ? b.title : ''}${b.kind === 'time' && b.note ? ` · ${b.note}` : ''}</small>
+    return html`<button type="button" class="tk-block ${b.kind === 'plan' ? b.open ? 'tk-block--open' : 'tk-block--plan' : ''}" data-show="${id}"${b.kind === 'plan' && !b.recorded && mayPlan(b.date) ? html` data-move title="Ziehen zum Verschieben"` : ''} style="${place(b, n)}"><span>${time} ${b.customer || b.title}</span>${all ? html`<small><b>${b.date.user}</b></small>` : ''}<small>${b.kind === 'plan' ? b.open ? 'Geplant, noch keine Zeit' : b.date.kind === 'work' ? 'Eingeplant' : 'Termin' : ''}${b.kind === 'plan' && b.customer ? ' · ' : ''}${b.customer ? b.title : ''}${b.kind === 'time' && b.note ? ` · ${b.note}` : ''}</small>
       ${b.planned ? html`<small>Geplant war ${b.planned}</small>` : ''}${b.kind === 'plan' && b.date.kind !== 'work' && !b.open ? html`<small data-drive="${b.id}" data-start="${b.date.start}" hidden></small>` : ''}</button>`;
   };
   const absent = (d) => away.filter((a) => a.from <= d && a.to >= d).map((a) => { const text = `${all ? `${a.user}: ` : ''}${c.nameIn(kinds, a.kind)}`; return can('plan') || a.user_id === state.user.id ? html`<button type="button" class="tk-away" data-away="${a.id}">${text}</button>` : html`<span class="tk-away">${text}</span>`; });
@@ -188,6 +255,7 @@ export async function calendar(page, { query }) {
   fillDrives(page);
   page.querySelector('form').addEventListener('change', (e) => go(link(query.get('week') || '', e.target.value), true));
   const found = (key) => { const [date, i] = [key.slice(0, 10), Number(key.slice(11))]; return [date, days.find((d) => d.day === date).blocks[i]]; };
+  dragPlans(page, { found, first: from, users });
   // an empty place in a day: from the quarter of an hour that was clicked, up to what comes next
   const empty = (el, y) => {
     const d = days.find((x) => x.day === el.dataset.date), start = Math.floor((from + (y - el.getBoundingClientRect().top) / scale) / 15) * 15, end = Math.min(start + 60, ...d.blocks.map((x) => x.from).filter((x) => x > start));

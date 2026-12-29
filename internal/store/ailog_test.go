@@ -44,7 +44,7 @@ func TestAITexts(t *testing.T) {
 		t.Errorf("of one ticket: %+v, %v", list, err)
 	}
 	// with the ticket goes what the AI was told about it, but not its cost, and the number stays taken
-	if err := st.DeleteTicket(ctx, two); err != nil {
+	if err := st.DeleteTicket(ctx, two, "Max"); err != nil {
 		t.Fatal(err)
 	}
 	if kept(b) || !kept(a) {

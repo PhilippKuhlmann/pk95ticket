@@ -39,11 +39,12 @@ export function ticketTable(list, columns = true, pick = false) {
 }
 
 export async function overview(page) {
-  const d = await api('GET', '/overview'), n = d.counts;
+  const [d, steps] = await Promise.all([api('GET', '/overview'), isAdmin() ? api('GET', '/setup-steps') : []]), n = d.counts, todo = steps.filter((x) => !x.done && !x.skipped && !x.extra);
   const stat = (href, name, tone, value, label, small) => html`<a class="pk-stat ${tone && value ? 'pk-stat--' + tone : ''}" href="${href}">${icon(name)}<b>${value}</b><span>${label}<small>${small}</small></span></a>`;
   page.innerHTML = html`<div class="pk-pagehead"><div><h1>Übersicht</h1><p>Heute ${hours(n.today)}, diese Woche ${hours(n.week)} erfasst</p></div>
     <div class="pk-actions">${can('work', 'plan') ? html`<button type="button" class="pk-btn pk-btn--plain" data-phone>${icon('phone')} Anruf annehmen</button><button type="button" class="pk-btn pk-btn--plain" data-time>${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}</div></div>
     ${d.mail_error && can('plan') ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Das Postfach lässt sich nicht abrufen</b>${d.mail_error}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="${isAdmin() ? '/settings/mailbox' : '/inbox'}">Ansehen</a></div>` : ''}
+    ${todo.length ? html`<div class="pk-note"><div><b>${todo.length === 1 ? 'Ein Schritt fehlt' : `${todo.length} Schritte fehlen`} noch zur fertigen Einrichtung</b>Als Nächstes: ${todo[0].title}.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/settings/setup">Ansehen</a></div>` : ''}
     ${n.mails_bad && can('plan') ? html`<div class="pk-note pk-note--yellow"><div><b>${n.mails_bad === 1 ? 'Eine E-Mail wartet' : `${n.mails_bad} E-Mails warten`} auf die KI</b>Klappt es weiter nicht, wird daraus ein Ticket ohne KI.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/inbox">Ansehen</a></div>` : ''}
     ${n.suggested ? html`<div class="pk-note"><div><b>${n.suggested === 1 ? 'Eine E-Mail an einen Kunden liegt' : `${n.suggested} E-Mails an Kunden liegen`} bereit</b>Die KI hat sie geschrieben, weil Angaben oder eine Antwort fehlen. Du musst sie nur noch abschicken.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets?state=suggested">Ansehen</a></div>` : ''}
     <div class="pk-stats"><section><h2>Offene Tickets</h2><div>${stat('/tickets?state=new', 'mail', '', n.new, 'Neu', 'unbearbeitet')}${stat('/tickets', 'play', '', n.open, 'In Arbeit', 'begonnen')}
@@ -64,25 +65,52 @@ const states = [['open', 'Offen'], ['incoming', 'Ungeprüft'], ['new', 'Neu'], [
 
 export async function list(page, { query }) {
   const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);
-  const f = { state: query.get('state') || 'open', q: query.get('q') || '', customer: query.get('customer') || '', assignee: query.get('assignee') || '' };
-  page.innerHTML = html`<div class="pk-pagehead"><div><h1>Tickets</h1><p data-count></p></div><div class="pk-actions">${can('work', 'plan') ? html`<button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}</div></div>
+  const f = { state: query.get('state') || 'open', q: query.get('q') || '', customer: query.get('customer') || '', assignee: query.get('assignee') || '', priority: query.get('priority') || '' };
+  let views = await api('GET', '/views');
+  page.innerHTML = html`<div class="pk-pagehead"><div><h1>Tickets</h1><p data-count></p></div><div class="pk-actions">${isAdmin() ? html`<a class="pk-btn pk-btn--plain" href="/trash">${icon('trash')} Papierkorb</a>` : ''}${can('work', 'plan') ? html`<button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}</div></div>
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><form class="pk-filters" role="search">
       <label class="pk-search">${icon('search')}<span class="pk-sr">Tickets suchen</span><input class="pk-input" name="q" type="search" placeholder="Nummer, Titel, Kunde" value="${f.q}"></label>
       <select class="pk-input" name="state" aria-label="Status">${c.options(states, f.state)}</select>
       <select class="pk-input" name="customer" aria-label="Kunde">${c.options([['', 'Alle Kunden'], ...customers.map((x) => [x.id, x.name, x.number])], f.customer)}</select>
-      <select class="pk-input" name="assignee" aria-label="Zuständig">${c.options([['', 'Alle Zuständigen'], ['-1', 'Niemand'], ...users.map((u) => [u.id, u.name])], f.assignee)}</select></form></div><div data-list></div></section><div data-bulk hidden class="tk-bulk"></div>`;
+      <select class="pk-input" name="assignee" aria-label="Zuständig">${c.options([['', 'Alle Zuständigen'], ['-1', 'Niemand'], ...users.map((u) => [u.id, u.name])], f.assignee)}</select>
+      <select class="pk-input" name="priority" aria-label="Priorität">${c.options([['', 'Jede Priorität'], ...c.priorities], f.priority)}</select></form><div class="tk-views" data-views></div></div><div data-list></div></section><div data-bulk hidden class="tk-bulk"></div>`;
   const form = page.querySelector('form');
   let run = 0;
   const draw = async () => {
     const mine = ++run, params = new URLSearchParams(Object.entries(c.values(form)).filter(([k, v]) => v && !(k === 'state' && v === 'open')));
     const found = await api('GET', '/tickets?' + params);
     if (mine !== run) return;
+    drawViews();
     if (page.isConnected) history.replaceState(null, '', '/tickets' + (String(params) ? '?' + params : ''));
     page.querySelector('[data-count]').textContent = found.length === 1 ? 'Ein Ticket' : `${found.length} Tickets`;
     page.querySelector('[data-list]').innerHTML = found.length ? ticketTable(found, true, can('work', 'plan')) : c.empty('search', 'Kein Ticket gefunden', 'Ändere die Suche oder lege ein neues Ticket an.');
     bar();
   };
   const bar = bulk(page, users, () => draw());
+  // filters with a name: the own ones and those for everybody
+  const plain = (q) => { const p = new URLSearchParams(q); p.sort(); return String(p); };
+  const filter = () => plain(Object.entries(c.values(form)).filter(([k, v]) => v && !(k === 'state' && v === 'open')));
+  const box = page.querySelector('[data-views]');
+  const drawViews = () => {
+    const now = filter(), active = views.find((v) => plain(v.query) === now), mine = active && (active.user_id === state.user.id || (active.shared && isAdmin()));
+    box.innerHTML = html`${views.map((v) => html`<a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets${v.query ? '?' + v.query : ''}"${v === active ? html` aria-current="true"` : ''}${v.shared ? html` title="Für alle"` : ''}>${v.name}</a>`)}
+      ${mine ? html`<button type="button" class="pk-link" data-view="edit">${icon('pencil')} Ansicht ändern</button>` : !active && now ? html`<button type="button" class="pk-link" data-view="save">${icon('plus')} Als Ansicht speichern</button>` : ''}`;
+    box.hidden = !box.children.length;
+  };
+  const editView = async (v) => {
+    let drop = false;
+    return dialog({
+      title: v ? 'Ansicht ändern' : 'Als Ansicht speichern',
+      body: html`${field('Name', input('name', v?.name || '', { required: true, maxlength: 60, placeholder: 'Zum Beispiel: Dringend ohne Techniker' }), { required: true, wide: true })}${can('plan') ? check('shared', 'Für alle Kollegen', v?.shared, 'Sonst siehst nur du sie.') : ''}${v ? html`<div class="pk-actions pk-form__wide"><button type="submit" class="pk-btn pk-btn--plain" value="drop" formnovalidate>${icon('trash')} Ansicht löschen</button></div>` : ''}`,
+      ready: (el) => { el.querySelector('[name=name]').focus(); el.querySelector('form').addEventListener('submit', (e) => { drop = e.submitter?.value === 'drop'; }, true); },
+      save: async (x) => { if (drop) await api('DELETE', `/views/${v.id}`); else await api(v ? 'PUT' : 'POST', v ? `/views/${v.id}` : '/views', { name: x.name, shared: x.shared ?? !!v?.shared, query: filter() }); toast(drop ? 'Ansicht gelöscht. Die Tickets bleiben.' : 'Ansicht gespeichert.'); },
+    });
+  };
+  box.addEventListener('click', async (e) => {
+    const what = e.target.closest('[data-view]')?.dataset.view;
+    if (!what) return;
+    try { if (await editView(what === 'edit' ? views.find((v) => plain(v.query) === filter()) : null)) { views = await api('GET', '/views'); drawViews(); } } catch (error) { oops(error); }
+  });
   form.addEventListener('submit', (e) => e.preventDefault());
   form.addEventListener('input', c.later(() => draw().catch(oops)));
   form.addEventListener('change', () => draw().catch(oops));
@@ -430,7 +458,7 @@ const shownCards = 3; // of the services of a ticket; with more of them the olde
 const cards = new Map(); // which ones a person opened or closed, as long as the page is there
 
 export async function detail(page, { params, title }) {
-  const [t, users, customers, , similar, snippets] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`), api('GET', '/snippets')]);
+  const [t, users, customers, , similar, snippets, again] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`), api('GET', '/snippets'), api('GET', `/tickets/${params[0]}/again`)]);
   const [inProject, persons] = await Promise.all([projectPanel(t), t.customer_id ? personsOf(t.customer_id) : []]);
   const others = t.customer_id ? (await api('GET', `/tickets?customer=${t.customer_id}`)).filter((x) => x.id !== t.id) : [];
   const watch = watchOf(t.id), work = can('work', 'plan'), edits = can('work', 'plan', 'judge'), plan = can('plan');
@@ -484,6 +512,7 @@ export async function detail(page, { params, title }) {
   ${t.snooze === 'after' ? html`<div class="pk-note"><div><b>Noch nicht dran</b>Wartet auf ${t.snooze_note}. Danach ist dieses Ticket von selbst dran, oder schon früher, wenn sich der Kunde meldet.</div>${work && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="wake">Trotzdem anfangen</button>` : ''}</div>` : t.snooze ? html`<div class="pk-note"><div><b>Ruht bis ${c.weekday(t.snooze)}, ${day(t.snooze)}</b>${t.snooze_note ? `${t.snooze_note}. ` : ''}Meldet sich der Kunde früher, ist es sofort wieder dran.</div>${work && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="wake">Jetzt wieder dran</button>` : ''}</div>` : ''}
   ${!t.accepted && t.status !== 'done' ? html`<div class="pk-note pk-note--yellow"><div><b>Noch nicht geprüft</b>${plan ? 'Stimmen Kunde, Priorität und Zuständiger?' : 'Die Disposition hat dieses Ticket noch nicht angenommen.'}</div>${plan ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="accept">Annehmen</button>` : ''}</div>` : ''}
   ${!t.customer_id && !locked && work ? html`<div class="pk-note pk-note--yellow"><div><b>Wer ist der Kunde?</b>${t.email ? `${t.email} gehört zu keinem Kunden. ` : ''}Ordne das Ticket zu, damit Takt und Adresse stimmen.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="customer">Zuordnen</button></div>` : ''}
+  ${t.merged_into || t.status === 'done' ? '' : repeated(again)}
   <div class="tk-ticket"><div class="pk-stack">
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Beschreibung</h2></div><p class="tk-text">${t.description || html`<span class="pk-muted">Keine Beschreibung.</span>`}</p></section>
     ${!t.checklist.length ? (work && !locked ? closed('Checkliste', 'tasks', 'Punkte hinzufügen') : '') : html`<section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Checkliste <span class="pk-count pk-count--plain">${t.tasks_done} von ${t.tasks}</span></h2>${work && !locked ? html`<button type="button" class="pk-link" data-act="tasks">Punkte hinzufügen</button>` : ''}</div>
@@ -556,7 +585,7 @@ ${also}${reach}${address && t.status !== 'done' ? roadPanel(t, address, work && 
     service: () => editPosition(t), 'edit-service': (id) => editPosition(t, position(id)), 'delete-service': (id) => remove(`${position(id).name} löschen?`, `/positions/${id}`)(),
     material: () => editMaterial(t), 'edit-material': (id) => editMaterial(t, material(id)), 'delete-material': (id) => remove(`${material(id).name} löschen?`, `/ticket-materials/${id}`)(),
     'delete-file': (id) => remove('Datei löschen?', `/files/${id}`)(), edit: async () => { await editTicket(t); },
-    delete: async () => { if (await remove(`${t.number} löschen?`, `/tickets/${t.id}`, 'Zeiten, Material, Dateien und unterschriebene Berichte des Tickets werden mit gelöscht. Das lässt sich nicht rückgängig machen.')()) go('/tickets'); },
+    delete: async () => { if (await remove(`${t.number} löschen?`, `/tickets/${t.id}`, 'Es kommt mit Zeiten, Dateien und Verlauf in den Papierkorb. Dort lässt es sich 30 Tage lang zurückholen, danach ist es endgültig weg.')()) go('/tickets'); },
   };
   page.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
@@ -644,6 +673,12 @@ export const shown = (all) => {
   return html`${seen.length ? html`<div class="tk-pictures">${seen.map((f) => html`<a href="/api/files/${f.id}" target="_blank" rel="noopener"><img src="/api/files/${f.id}" alt="${f.name}" loading="lazy"></a>`)}</div>` : ''}${rest.length ? html`<div class="pk-actions tk-files">${rest.map((f) => html`<a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${c.fileSize(f.size)}</small>`)}</div>` : ''}`;
 };
 const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}${f.chat_id ? ', aus dem Gespräch mit der KI' : ''}`;
+
+/** Says when a customer has the same trouble again and again; twice may be chance. */
+const repeated = ({ days, tickets: list }) => {
+  const n = list.length + 1;
+  return n < 3 ? '' : html`<details class="pk-panel tk-again"><summary>${icon('sync')}<span><b>${{ 3: 'Drittes', 4: 'Viertes', 5: 'Fünftes' }[n] || `${n}.`} Mal in ${days} Tagen</b><small>Vielleicht lohnt sich eine dauerhafte Lösung</small></span>${icon('chevron-down')}</summary><ul>${list.slice(0, 8).map((x) => html`<li><a class="pk-link" href="/tickets/${x.id}">${x.title}</a><small>${x.number} · ${when(x.created).split(',')[0]} · ${c.nameIn(c.statuses, x.status)}</small></li>`)}</ul></details>`;
+};
 
 /**
  * A mail in the history. What was written before, and comes along with every answer, is there to open.

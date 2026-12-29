@@ -334,6 +334,14 @@ CREATE TABLE ticket_after (
   PRIMARY KEY (ticket_id, after_id));
 CREATE INDEX ticket_after_after ON ticket_after(after_id);
 CREATE INDEX events_created ON events(created);
+`, `
+CREATE TABLE trash (
+  ticket_id INTEGER PRIMARY KEY, number TEXT NOT NULL, title TEXT NOT NULL, customer TEXT NOT NULL, author TEXT NOT NULL,
+  deleted INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE views (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, query TEXT NOT NULL,
+  shared INTEGER NOT NULL);
+CREATE INDEX views_user ON views(user_id);
 `}
 
 // Open opens the database in dir and brings it up to date.

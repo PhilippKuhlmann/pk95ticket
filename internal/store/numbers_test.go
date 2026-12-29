@@ -41,7 +41,7 @@ func TestNumbers(t *testing.T) {
 	form("T-{JAHR}{MONAT}{TAG}-{NR}", "day", 2)
 	next("T-20261229-01")
 	next("T-20261229-02")
-	if err := st.DeleteTicket(ctx, last); err != nil {
+	if err := st.DeleteTicket(ctx, last, "Max"); err != nil {
 		t.Fatal(err)
 	}
 	next("T-20261229-03") // the one of a deleted ticket stays free

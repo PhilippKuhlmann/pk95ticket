@@ -106,6 +106,7 @@ type Filter struct {
 	Query    string
 	Customer int64
 	Assignee int64 // -1 = nobody
+	Priority string
 	Limit    int
 }
 
@@ -166,6 +167,10 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 		args = append(args, f.Assignee)
 	} else if f.Assignee < 0 {
 		where += " AND t.assignee_id IS NULL"
+	}
+	if f.Priority != "" {
+		where += " AND t.priority = ?"
+		args = append(args, f.Priority)
 	}
 	where, args = words(where, args, f.Query, ticketHead+" || ' ' || t.description")
 	if f.Limit <= 0 {
@@ -391,33 +396,6 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 		}
 		return s.follow(ctx, tx) // what comes after it may be due now
 	})
-}
-
-// DeleteTicket removes a ticket with everything on it, also what the AI was told about it. A billed
-// one stays. The number is not used again: it stands in mails, and customers know it.
-func (s *Store) DeleteTicket(ctx context.Context, id int64) error {
-	var paths []string
-	err := s.tx(ctx, func(tx *sql.Tx) (err error) {
-		if err = unlocked(ctx, tx, id); err != nil {
-			return err
-		}
-		if paths, err = list(ctx, tx, func(row func(...any) error, p *string) error { return row(p) }, "SELECT path FROM files WHERE ticket_id = ?", id); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM ai_texts WHERE call_id IN (SELECT id FROM ai_log WHERE ticket_id = ?
-			OR mail_id IN (SELECT id FROM mails WHERE ticket_id = ?))`, id, id); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('ticket.last', (SELECT MAX(id) FROM tickets))
-			ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`); err != nil {
-			return err
-		}
-		return changed(tx.ExecContext(ctx, "DELETE FROM tickets WHERE id = ?", id))
-	})
-	if err == nil {
-		s.dropFiles(paths)
-	}
-	return err
 }
 
 // unlocked reports ErrLocked for a billed ticket, ErrMerged for a merged one and ErrNotFound for none.

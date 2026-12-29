@@ -40,6 +40,9 @@ func Step(ctx context.Context, st *store.Store) {
 	if err := st.Follow(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("routine: tickets that wait for others", "error", err)
 	}
+	if err := st.EmptyTrash(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("routine: trash", "error", err)
+	}
 	if err := st.DropAITexts(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("routine: texts of the AI", "error", err)
 	}

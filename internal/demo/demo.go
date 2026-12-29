@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	_ "embed"
+	"fmt"
 	"strings"
 	"time"
 
@@ -298,6 +299,19 @@ func Seed(ctx context.Context, st *store.Store) error {
 	}{{75 * time.Minute, 1, "Access Point im Lager neu gestartet, Empfang ist wieder da."}, {100 * time.Minute, 1, "Zweiter Access Point ist bestellt."}, {5*time.Hour + 20*time.Minute, 5, "Mit dem Hersteller telefoniert, Rückruf morgen."}} {
 		ok(st.AsOf(yesterday.Add(v.after), func() error { return st.AddNote(ctx, v.ticket, "Max Beispiel", v.text) }))
 	}
+	// the same trouble for the third time, filters with a name, and a ticket in the trash
+	for i, title := range []string{"WLAN im Lager bricht ab", "WLAN im Lager sehr langsam, Scanner verlieren die Verbindung"} {
+		ok(st.AsOf(now.AddDate(0, 0, []int{-41, -19}[i]), func() error {
+			t, err := st.AddTicket(ctx, store.Ticket{CustomerID: muster, Title: title, Description: "Die Handscanner im Lager verlieren das WLAN.", Status: "done", Priority: "normal", AssigneeID: anna, Contact: "Erika Muster", Source: "app", Accepted: true}, "Anna Techniker")
+			if err != nil {
+				return err
+			}
+			return st.Judge(ctx, t, store.Decision{Charge: store.ChargeNo, Note: "Kulanz"}, "Arne Abrechnung")
+		}))
+	}
+	id(st.SaveView(ctx, store.View{UserID: max, Name: "Dringend ohne Techniker", Query: "assignee=-1&priority=urgent", Shared: true}))
+	id(st.SaveView(ctx, store.View{UserID: max, Name: "Praxis Sommer, alles", Query: fmt.Sprintf("customer=%d&state=all", praxis)}))
+	ok(st.DeleteTicket(ctx, id(st.AddTicket(ctx, store.Ticket{CustomerID: muster, Title: "Tastatur klemmt", Status: "new", Priority: "low", Source: "app", Accepted: true}, "Max Beispiel")), "Max Beispiel"))
 	ok(seedRoads(ctx, st, "Musterweg 1, 12345 Musterstadt", []string{"Industriestraße 12, 12345 Musterstadt", "Am Markt 3, 12345 Musterstadt", "Ziegelhof 7, 12349 Musterstadt"}))
 
 	// the calls behind these mails

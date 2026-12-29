@@ -37,6 +37,17 @@ SQLite, Oberfläche im PK95-Design.
   in einem Kalender, was geplant und was erfasst ist, und markiert, was noch fehlt. Jeder sieht zuerst seine eigene Woche. Ein Klick trägt die Zeit nach, auch gleich mit einem neuen Ticket; Büro oder Besprechung
   lassen sich ohne Ticket festhalten. Die Lücken anderer sieht nur, wer die Abrechnung prüft.
   Hast du in einer Lücke etwas in einem Ticket gemacht, schlägt die App es vor. Solche Vorschläge sieht jeder nur für sich selbst.
+- **Verschieben mit der Maus:** Termine und eingeplante Zeiten im Einsatzplan auf eine andere Uhrzeit, einen anderen Tag oder auf den Namen
+  eines Kollegen ziehen. Am Handy geht es über „Ändern“.
+- **Arbeitszeit im Monat** (Zeiten → Monat): Soll, gearbeitet, mehr oder weniger, Urlaub und Lücken je Tag, als PDF und CSV. Jeder sieht sich
+  selbst, alle anderen sieht nur, wer die Abrechnung prüft.
+- **Eigene Ansichten:** Filter der Ticketliste unter einem Namen speichern, auf Wunsch für alle Kollegen.
+- **Wiederkehrende Probleme:** Kommt ein Kunde zum dritten Mal in 60 Tagen mit demselben Anliegen, steht das im Ticket.
+- **Monatsbericht** auf der Kundenseite: neue und erledigte Anliegen, Zeiten und Kontingent zum Speichern als PDF. Verborgene Tickets und
+  interne Notizen stehen nicht darin.
+- **Papierkorb** (Administrator): Gelöschte Tickets lassen sich 30 Tage lang mit allem zurückholen, danach sind sie endgültig weg. Was die KI zu
+  einem Ticket gefragt wurde, wird sofort gelöscht.
+- **Einrichtung** (Einstellungen → Einrichtung): was noch fehlt, mit dem Weg dorthin.
 - **Fahrweg** im Ticket: Strecke, Dauer und Karte ab dem Büro, dazu wann es loszufahren gilt. „Losfahren“ und „Angekommen“
   erfassen die Fahrzeit, siehe unten.
 - **Anruf annehmen:** Ein Knopf startet die Uhr, du tippst Stichworte mit. Die KI macht daraus ein Ticket mit Zeit, das du

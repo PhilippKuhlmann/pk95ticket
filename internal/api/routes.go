@@ -74,7 +74,7 @@ func (s *Server) routes() {
 	s.handle("POST /api/tickets", workers, s.saveTicket)
 	s.handle("GET /api/tickets/{id}", staff, func(r *request) (any, error) { return s.Store.Detail(r.Context(), r.id()) })
 	s.handle("PUT /api/tickets/{id}", workers, s.saveTicket)
-	s.handle("DELETE /api/tickets/{id}", admins, func(r *request) (any, error) { return done(s.Store.DeleteTicket(r.Context(), r.id())) })
+	s.handle("DELETE /api/tickets/{id}", admins, func(r *request) (any, error) { return done(s.Store.DeleteTicket(r.Context(), r.id(), r.user.Name)) })
 	s.handle("POST /api/tickets/{id}/notes", staff, s.addNote)
 	s.handle("POST /api/tickets/{id}/reply", workers, s.reply)
 	s.handle("GET /api/tickets/{id}/quote/{event}", workers, s.quote)
@@ -164,6 +164,7 @@ func (s *Server) routes() {
 	s.portalRoutes()
 	s.dayRoutes()
 	s.projectRoutes()
+	s.monthRoutes()
 	s.roadRoutes()
 	s.workdayRoutes()
 
@@ -479,7 +480,7 @@ func (s *Server) overview(r *request) (any, error) {
 
 func (s *Server) tickets(r *request) (any, error) {
 	q := r.URL.Query()
-	return s.Store.Tickets(r.Context(), store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee"), Asleep: q.Get("asleep") != ""})
+	return s.Store.Tickets(r.Context(), store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee"), Priority: q.Get("priority"), Asleep: q.Get("asleep") != ""})
 }
 
 func (s *Server) saveTicket(r *request) (any, error) {

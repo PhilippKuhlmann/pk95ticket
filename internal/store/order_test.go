@@ -117,7 +117,7 @@ func TestProjectOrder(t *testing.T) {
 	due("c", "d")
 	status(y[2], StatusDone)
 	due("d")
-	if err := st.DeleteTicket(ctx, y[3]); err != nil {
+	if err := st.DeleteTicket(ctx, y[3], "Max"); err != nil {
 		t.Fatal(err)
 	}
 	ok(st.Follow(ctx))

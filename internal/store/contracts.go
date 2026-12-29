@@ -244,8 +244,13 @@ func (q *Quota) at(now time.Time) {
 
 func (s *Store) usage(ctx context.Context, db querier, q *Quota) error {
 	q.at(s.now())
+	return used(ctx, db, q, q.To)
+}
+
+// used counts what is used of a quota up to a day.
+func used(ctx context.Context, db querier, q *Quota, to string) error {
 	return db.QueryRowContext(ctx, `SELECT COALESCE(SUM(x.minutes),0) FROM times x JOIN positions p ON p.id = x.position_id JOIN tickets t ON t.id = p.ticket_id
-		WHERE t.customer_id = ? AND x.day BETWEEN ? AND ? AND x.billable = 1 AND p.billable = 1 AND t.charge <> 'no'`, q.CustomerID, q.From, q.To).Scan(&q.Used)
+		WHERE t.customer_id = ? AND x.day BETWEEN ? AND ? AND x.billable = 1 AND p.billable = 1 AND t.charge <> 'no'`, q.CustomerID, q.From, to).Scan(&q.Used)
 }
 
 func scanQuota(row func(...any) error, q *Quota) error {
