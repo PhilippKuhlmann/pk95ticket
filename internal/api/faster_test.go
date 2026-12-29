@@ -243,7 +243,7 @@ func TestPortalDates(t *testing.T) {
 
 func TestAIHelp(t *testing.T) {
 	admin, tech := newServer(t)
-	status, text, asked := 200, `{"assessment": "Der Dienst steht.", "steps": ["1. Dienst prüfen", "- Dienst starten", ""], "cases": [1, 7]}`, ""
+	status, text, asked := 200, `{"message": "Der Dienst steht.", "next": "Welche IP hat er?", "options": ["Weiß nicht", "", "Weiß nicht", "Steht dran"], "steps": ["1. Dienst prüfen", "- Dienst starten", ""], "cases": [1, 7]}`, ""
 	url := aiServer(t, &status, &text, &asked)
 	admin.do("PUT", "/api/settings", object{"ai_on": true, "ai_url": url, "ai_token": "token", "ai_model": "zai-org/GLM-5.3-Flash"}, 200)
 	mine := admin.id("POST", "/api/customers", object{"name": "Kunde"})
@@ -266,9 +266,13 @@ func TestAIHelp(t *testing.T) {
 		return tech.do("GET", ticketPath(id), nil, 200)["events"].([]any)[0].(map[string]any)
 	}
 	entry := tech.id("POST", ticketPath(id)+"/solve", nil)
-	want := "Lösungsvorschlag der KI, bitte jeden Schritt prüfen\n\nDer Dienst steht.\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + store.Number(old)
-	if e := latest(); e["id"] != float64(entry) || e["kind"] != "ai" || e["text"] != want || e["author"] != "KI, gefragt von Technik" {
-		t.Errorf("the suggestion stands in the history: %v", e)
+	begun := "Der Dienst steht.\n\nWelche IP hat er?\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + store.Number(old)
+	e := latest()
+	if e["id"] != float64(entry) || e["kind"] != "ai" || e["text"] != store.ChatHead || e["author"] != "KI, gefragt von Technik" || len(e["chat"].([]any)) != 1 {
+		t.Fatalf("the conversation stands in the history: %v", e)
+	}
+	if m := e["chat"].([]any)[0].(map[string]any); m["text"] != begun || fmt.Sprint(m["options"]) != "[Weiß nicht Steht dran]" {
+		t.Errorf("first step: %v", m)
 	}
 	if !strings.Contains(asked, "Dienst neu gestartet") || !strings.Contains(asked, "Server neu gestartet") || strings.Contains(asked, "GEHEIMKUNDE") || strings.Contains(asked, "INTERN") {
 		t.Errorf("what the AI gets: %s", asked)
@@ -282,7 +286,7 @@ func TestAIHelp(t *testing.T) {
 	// the conversation goes on where the suggestion failed
 	talk := fmt.Sprintf("/api/events/%d/chat", entry)
 	tech.do("POST", talk, object{"text": " "}, 422)
-	text = `{"assessment": "Dann fehlt ein Recht.", "steps": ["Konto pr\u00fcfen"], "cases": []}`
+	text = `{"message": "Dann fehlt ein Recht.", "next": "Ist das Konto gesperrt?", "options": ["Ja", "Nein"], "steps": [], "cases": []}`
 	tech.do("POST", talk, object{"text": "Er startet nicht."}, 200)
 	first, own := strings.Index(asked, "Der Dienst steht."), strings.Index(asked, "Er startet nicht.")
 	if first < strings.Index(asked, "Server neu gestartet") || own < first || !strings.Contains(asked[:first], `"assistant"`) && !strings.Contains(asked, `"role":"assistant"`) {
@@ -306,7 +310,7 @@ func TestAIHelp(t *testing.T) {
 			m := y.(map[string]any)
 			got += fmt.Sprint(m["own"], " ", m["author"], ": ", m["text"], "|")
 		}
-		if want := "false KI: Der Dienst steht.\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + store.Number(old) + "|true Technik: Er startet nicht.|false KI: Dann fehlt ein Recht.\n\n- Konto prüfen|true Technik: Und nun?|false KI: Schau in die Ereignisanzeige.|"; got != want {
+		if want := "false KI: " + begun + "|true Technik: Er startet nicht.|false KI: Dann fehlt ein Recht.\n\nIst das Konto gesperrt?|true Technik: Und nun?|false KI: Schau in die Ereignisanzeige.|"; got != want {
 			t.Errorf("conversation:\n%s\nwant\n%s", got, want)
 		}
 	}

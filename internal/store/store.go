@@ -255,6 +255,8 @@ CREATE TABLE chat (
   id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, own INTEGER NOT NULL,
   author TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX chat_event ON chat(event_id);
+`, `
+ALTER TABLE chat ADD COLUMN options TEXT NOT NULL DEFAULT '[]';
 `}
 
 // Open opens the database in dir and brings it up to date.

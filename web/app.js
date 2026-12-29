@@ -107,6 +107,7 @@ async function pulse() {
     if (!rev || p.rev === rev) { rev = p.rev; return; }
     const key = document.querySelector('[data-nav][aria-current]')?.dataset.nav;
     if (!live.includes(key) || /\/report/.test(location.pathname)) return;
+    if (document.querySelector('.tk-chatbox')) return; // its own news; the page is drawn anew when it closes
     if (busy()) {
       if (!document.querySelector('[data-news]')) document.getElementById('main').insertAdjacentHTML('afterbegin', html`<div class="pk-note tk-news" role="status" data-news><div><b>Es gibt Neues</b>Deine Eingaben bleiben, bis du aktualisierst.</div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-news-show>Aktualisieren</button></div>`);
       return;

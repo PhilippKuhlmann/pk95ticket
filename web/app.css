@@ -184,4 +184,5 @@ button.tk-away { cursor: pointer; }
 .tk-chatbox .pk-dialog__body { height: min(56vh, 560px); }
 .tk-say { display: grid; flex: 1; min-width: 0; gap: var(--pk-space-2); }
 .tk-say .pk-actions { justify-content: flex-end; }
-.tk-say .pk-actions > :first-child { margin-right: auto; }
+.tk-say .pk-actions > [data-failed] { margin-right: auto; }
+.tk-code { padding: 1px 5px; border-radius: var(--pk-radius); background: var(--pk-gray-bg); font-family: var(--pk-mono, ui-monospace, monospace); font-size: .92em; overflow-wrap: anywhere; user-select: all; }

@@ -547,6 +547,19 @@ func TestScreenshot(t *testing.T) {
 		t.Error("whoever looks for missing details has to see it too")
 	}
 
+	// an answer without a picture: whoever helps to solve it still sees the one of the first mail
+	x.box.deliver(t, "From: erika@muster.example\nSubject: AW\nMessage-ID: <b2@muster.example>\nReferences: <b@muster.example>\n\nEs geht immer noch nicht.\n")
+	x.run()
+	d, err = x.st.Detail(x.ctx, x.tickets()[0].ID)
+	x.ok(err)
+	x.ai.answer = `{"message": "x", "next": "y", "options": [], "steps": [], "cases": []}`
+	_, err = x.w.AI.Solve(x.ctx, 0, d, nil, nil)
+	x.ok(err)
+	if images(len(x.ai.asked)-1) != 1 {
+		t.Error("the screenshot of an earlier mail is missing")
+	}
+	x.ai.answer = suggestion(nil)
+
 	x.ai.blind = true
 	n := len(x.ai.asked)
 	mail("c", "")

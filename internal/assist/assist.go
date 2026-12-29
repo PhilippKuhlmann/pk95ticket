@@ -66,13 +66,13 @@ var Tasks = []Task{
 	{ID: store.AIAsk, Name: "Rückfragen vorschlagen", Text: "Prüft nach jeder E-Mail eines Kunden, ob Angaben fehlen, und legt dann eine fertige Rückfrage ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf.",
 		Hint:  "Frag bei Störungen immer nach der TeamViewer-ID.\nHöchstens drei Fragen.",
 		Rules: ai.AskRules, Fixed: ai.AskFixed},
-	{ID: store.AIReply, Name: "Antwort entwerfen", Text: "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Bilder seiner letzten E-Mail und deine Stichworte, keine internen Notizen.",
+	{ID: store.AIReply, Name: "Antwort entwerfen", Text: "Auf Knopfdruck im Ticket. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Bilder aus seinen Nachrichten und deine Stichworte, keine internen Notizen.",
 		Hint:  "Schreib kurz, höchstens fünf Sätze.\nBiete bei Störungen einen Rückruf an.",
 		Rules: ai.ReplyRules, Fixed: ai.ReplyFixed},
 	{ID: store.AIPolish, Name: "Tätigkeit ausformulieren", Text: "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
 		Hint:  "Nenne immer den Namen des Programms.\nHöchstens ein Satz.",
 		Rules: ai.PolishRules, Fixed: ai.PolishFixed},
-	{ID: store.AISolve, Name: "Lösung vorschlagen", Text: "Auf Knopfdruck im Ticket. Das Ergebnis steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, Bilder und was schon gemacht wurde, dazu Titel, Beschreibung und Tätigkeiten von bis zu vier ähnlichen erledigten Tickets, ohne deren Kunden zu nennen. Antwortest du im Chat, geht auch das Gespräch mit.",
+	{ID: store.AISolve, Name: "Lösung suchen", Text: "Auf Knopfdruck im Ticket: Die KI grenzt den Fehler im Gespräch mit dir ein, eine Frage nach der anderen. Es steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, Bilder und was schon gemacht wurde, dazu Titel, Beschreibung und Tätigkeiten von bis zu vier ähnlichen erledigten Tickets, ohne deren Kunden zu nennen. Antwortest du im Chat, geht auch das Gespräch mit.",
 		Hint:  "Wir setzen überall Microsoft Defender ein.\nNenne bei Netzwerkproblemen zuerst unsere UniFi-Oberfläche.",
 		Rules: ai.SolveRules, Fixed: ai.SolveFixed},
 	{ID: store.AISummary, Name: "Ticket zusammenfassen", Text: "Auf Knopfdruck im Ticket. Das Ergebnis steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Tätigkeiten, offene Punkte der Checkliste und Termine, keine internen Notizen.",
@@ -224,7 +224,8 @@ func Conversation(set store.Settings, d *store.Detail) ai.Reply {
 	return r
 }
 
-// pictures are those of the latest mail of a ticket.
+// pictures are those the customer sent, the latest first: a screenshot of the first mail still counts
+// after the third.
 func (s *Service) pictures(d *store.Detail) []ai.Image {
 	var files [][]byte
 	for _, e := range d.Events { // newest first
@@ -242,7 +243,6 @@ func (s *Service) pictures(d *store.Detail) []ai.Image {
 			}
 			files = append(files, data)
 		}
-		break
 	}
 	return ai.Pictures(files)
 }

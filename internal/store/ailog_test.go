@@ -84,3 +84,28 @@ func TestAITexts(t *testing.T) {
 		t.Error("and the old goes too")
 	}
 }
+
+// A suggestion that 0.7.1 wrote into the history can be answered as well.
+func TestOldSuggestionGoesOn(t *testing.T) {
+	st, _ := open(t, "2027-01-04 08:00")
+	ctx := context.Background()
+	ticket, err := st.AddTicket(ctx, Ticket{Title: "x", Status: StatusNew, Priority: "normal"}, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.AddAIEntry(ctx, ticket, "KI", oldChatHead+"\n\nDer Dienst steht.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddToChat(ctx, old, "Max", "Er läuft.", ChatMessage{Text: "Dann das Netz.", Options: []string{"Ja", "Nein"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, talk, err := st.Chat(ctx, old)
+	if err != nil || len(talk) != 3 || talk[0].Text != "Der Dienst steht." || talk[0].Own || len(talk[0].Options) != 0 || !talk[1].Own || len(talk[2].Options) != 2 {
+		t.Errorf("conversation: %+v, %v", talk, err)
+	}
+	summary, _ := st.AddAIEntry(ctx, ticket, "KI", "Zusammenfassung der KI\n\nText")
+	if _, _, err := st.Chat(ctx, summary); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a summary is no conversation: %v", err)
+	}
+}

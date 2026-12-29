@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -10,27 +11,58 @@ import (
 // ChatMessage is a line of a conversation with the AI about how to solve a ticket. The conversation
 // belongs to one entry of the history and goes with it.
 type ChatMessage struct {
-	ID      int64  `json:"id"`
-	EventID int64  `json:"-"`
-	Own     bool   `json:"own"` // of a person, not of the AI
-	Author  string `json:"author"`
-	Text    string `json:"text"`
-	Created int64  `json:"created"`
+	ID      int64    `json:"id"`
+	EventID int64    `json:"-"`
+	Own     bool     `json:"own"` // of a person, not of the AI
+	Author  string   `json:"author"`
+	Text    string   `json:"text"`
+	Created int64    `json:"created"`
+	Options []string `json:"options"` // short answers to click on
 }
 
 func scanChat(row func(...any) error, m *ChatMessage) error {
-	return row(&m.ID, &m.EventID, &m.Own, &m.Author, &m.Text, &m.Created)
+	var options string
+	if err := row(&m.ID, &m.EventID, &m.Own, &m.Author, &m.Text, &m.Created, &options); err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(options), &m.Options)
 }
 
-const chatSelect = "SELECT m.id, m.event_id, m.own, m.author, m.text, m.created FROM chat m "
+const chatSelect = "SELECT m.id, m.event_id, m.own, m.author, m.text, m.created, m.options FROM chat m "
 
 func addChat(ctx context.Context, q querier, m ChatMessage) error {
-	_, err := q.ExecContext(ctx, "INSERT INTO chat (event_id, own, author, text, created) VALUES (?,?,?,?,?)", m.EventID, m.Own, m.Author, m.Text, m.Created)
+	options, err := json.Marshal(append([]string{}, m.Options...))
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, "INSERT INTO chat (event_id, own, author, text, created, options) VALUES (?,?,?,?,?,?)", m.EventID, m.Own, m.Author, m.Text, m.Created, string(options))
 	return err
 }
 
-// ChatHead is the first line of an entry that is a conversation; 0.7.1 wrote such entries too.
-const ChatHead = "Lösungsvorschlag der KI, bitte jeden Schritt prüfen"
+// ChatHead is the first line of an entry that is a conversation. Until 0.9.0 it was oldChatHead, and
+// the first answer stood only in the entry.
+const (
+	ChatHead    = "Lösungssuche mit der KI"
+	oldChatHead = "Lösungsvorschlag der KI, bitte jeden Schritt prüfen"
+)
+
+// StartChat adds a conversation to the history, with the first answer of the AI.
+func (s *Store) StartChat(ctx context.Context, ticket int64, author string, first ChatMessage) (id int64, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if err := unlocked(ctx, tx, ticket); err != nil {
+			return err
+		}
+		if err := s.addEvent(ctx, tx, ticket, Event{Kind: "ai", Author: author, Text: ChatHead}); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT MAX(id) FROM events WHERE ticket_id = ?", ticket).Scan(&id); err != nil {
+			return err
+		}
+		first.EventID, first.Author, first.Created = id, "KI", s.now().Unix()
+		return addChat(ctx, tx, first)
+	})
+	return id, err
+}
 
 // Chat returns the conversation of an entry and its ticket.
 func (s *Store) Chat(ctx context.Context, event int64) (ticket int64, out []ChatMessage, err error) {
@@ -55,14 +87,14 @@ func chat(ctx context.Context, q querier, event int64) (ticket int64, out []Chat
 		return ticket, out, err
 	}
 	head, first, _ := strings.Cut(text, "\n\n")
-	if head != ChatHead {
+	if head != oldChatHead {
 		return 0, nil, ErrNotFound // a summary
 	}
 	return ticket, []ChatMessage{{EventID: event, Author: "KI", Text: first, Created: created}}, nil
 }
 
 // AddToChat adds a question and its answer.
-func (s *Store) AddToChat(ctx context.Context, event int64, author, question, answer string) error {
+func (s *Store) AddToChat(ctx context.Context, event int64, author, question string, answer ChatMessage) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		ticket, old, err := chat(ctx, tx, event)
 		if err != nil {
@@ -72,7 +104,7 @@ func (s *Store) AddToChat(ctx context.Context, event int64, author, question, an
 			return err
 		}
 		now := s.now().Unix()
-		add := []ChatMessage{{EventID: event, Own: true, Author: author, Text: question, Created: now}, {EventID: event, Author: "KI", Text: answer, Created: now}}
+		add := []ChatMessage{{EventID: event, Own: true, Author: author, Text: question, Created: now}, {EventID: event, Author: "KI", Text: answer.Text, Options: answer.Options, Created: now}}
 		if len(old) == 1 && old[0].ID == 0 { // the first line stood only in the entry so far
 			add = append(old, add...)
 		}

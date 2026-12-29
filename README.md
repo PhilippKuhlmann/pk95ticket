@@ -29,8 +29,8 @@ SQLite, Oberfläche im PK95-Design.
   mit Leistung und Checkliste, Textbausteine für Antworten.
 - **Einsatzplan als Kalender-Abo** auf Handy und Computer, mit Urlaub und Abwesenheiten. Termine gehen als Kalenderdatei
   mit in die E-Mail, im Portal sagen Kunden zu oder wünschen einen anderen.
-- **Hilfe der KI** auf Knopfdruck: Im Chatfenster schlägt sie einen Lösungsweg vor, auch aus ähnlichen Tickets. Du schreibst,
-  was herauskam, und sie macht von dort weiter. Lange Tickets fasst sie zusammen.
+- **Hilfe der KI** auf Knopfdruck: Im Chatfenster grenzt sie den Fehler mit dir ein, eine Frage nach der anderen, einfache
+  Dinge zuerst. Dabei nutzt sie, was in ähnlichen Tickets geholfen hat. Lange Tickets fasst sie zusammen.
   Beides steht danach als „KI“ gekennzeichnet im Verlauf und lässt sich dort löschen. Kunden sehen es nicht.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
@@ -227,7 +227,7 @@ Mit dem Auge siehst du, was an die KI ging und was sie geantwortet hat, zu einem
 ansehen**. Das wird 30 Tage aufbewahrt (einstellbar, 0 = gar nicht) und mit dem Ticket gelöscht.
 
 An die KI gehen bei einer E-Mail Absendername, Betreff, Text, Bilder und die Namen deiner Leistungen, bei Entwurf und Rückfrage Titel, Beschreibung, der
-Schriftwechsel, die Bilder der letzten E-Mail und deine Stichworte. Bilder liest nur ein Modell, das sie versteht (bei Hetzner GLM 5.3
+Schriftwechsel, die Bilder aus den Nachrichten des Kunden und deine Stichworte. Bilder liest nur ein Modell, das sie versteht (bei Hetzner GLM 5.3
 Flash und Qwen4 35B); abschalten: **Einstellungen → KI → Bilder aus E-Mails mitlesen**. Nie dorthin gehen andere Anhänge, interne Notizen, Arbeitszeiten oder die Kundenliste. Beim Lösungsvorschlag kommen die Tätigkeiten
 aus diesem und bis zu vier ähnlichen erledigten Tickets dazu, ohne deren Kunden zu nennen. Hetzner verarbeitet laut
 [eigener Dokumentation](https://docs.hetzner.com/ai/inference-api/data-protection/) in Deutschland und Finnland und

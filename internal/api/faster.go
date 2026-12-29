@@ -376,28 +376,35 @@ func (s *Server) noteAI(r *request, ticket int64, text string) (any, error) {
 	return created(s.Store.AddAIEntry(context.WithoutCancel(r.Context()), ticket, "KI, gefragt von "+r.user.Name, text))
 }
 
-// suggest asks the AI how to solve a ticket and writes down the answer.
-func (s *Server) suggest(r *request, d *store.Detail, turns []ai.Turn) (string, error) {
+// suggest asks the AI for the next step towards a solution and writes the answer down.
+func (s *Server) suggest(r *request, d *store.Detail, turns []ai.Turn) (m store.ChatMessage, err error) {
 	cases, err := s.alike(r, d.Ticket, maxCases, func(v store.Solved) bool { return v.Work != "" })
 	if err != nil {
-		return "", err
+		return m, err
 	}
 	v, err := s.AI.Solve(r.Context(), r.user.ID, d, cases, turns)
 	if err != nil {
-		return "", aiProblem(err, "Lösungsvorschläge der KI sind ausgeschaltet.")
+		return m, aiProblem(err, "Die Lösungssuche mit der KI ist ausgeschaltet.")
 	}
-	text := strings.ReplaceAll("\n"+v.Assessment, "\n- ", "\n– ")[1:] // only steps begin like that
+	var parts []string
+	for _, p := range []string{v.Message, v.Next} {
+		if p != "" {
+			parts = append(parts, strings.ReplaceAll("\n"+p, "\n- ", "\n– ")[1:]) // only steps begin like that
+		}
+	}
 	if len(v.Steps) > 0 {
-		text += "\n\n- " + strings.Join(v.Steps, "\n- ")
+		parts = append(parts, "- "+strings.Join(v.Steps, "\n- "))
 	}
 	var used []string
 	for _, i := range v.Cases {
-		used = append(used, cases[i].Number)
+		if i < len(cases) {
+			used = append(used, cases[i].Number)
+		}
 	}
 	if len(used) > 0 {
-		text += "\n\nStützt sich auf " + strings.Join(used, ", ")
+		parts = append(parts, "Stützt sich auf "+strings.Join(used, ", "))
 	}
-	return strings.TrimSpace(text), nil
+	return store.ChatMessage{Text: strings.Join(parts, "\n\n"), Options: v.Options}, nil
 }
 
 func (s *Server) solve(r *request) (any, error) {
@@ -405,14 +412,14 @@ func (s *Server) solve(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	text, err := s.suggest(r, d, nil)
+	first, err := s.suggest(r, d, nil)
 	if err != nil {
 		return nil, err
 	}
-	return s.noteAI(r, d.ID, store.ChatHead+"\n\n"+text)
+	return created(s.Store.StartChat(context.WithoutCancel(r.Context()), d.ID, "KI, gefragt von "+r.user.Name, first))
 }
 
-const maxChat = 100 // lines of one conversation
+const maxChat = 300 // lines of one conversation
 
 // goOn answers a technician who tried the suggestion. Question and answer are stored together: if the
 // AI fails, the question is still in the browser.
