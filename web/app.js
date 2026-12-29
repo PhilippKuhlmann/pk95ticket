@@ -151,6 +151,7 @@ document.addEventListener('tk-seen', () => api('GET', '/pulse').then((p) => { re
 document.addEventListener('keydown', (e) => {
   if (!state.user || document.querySelector('dialog[open]')) return;
   const typing = e.target.matches?.('input, textarea, select, [contenteditable]');
+  if (!typing && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) document.querySelector(`[data-step="${CSS.escape(e.key)}"]`)?.click(); // from week to week
   if ((e.key === '/' && !typing && !e.metaKey && !e.ctrlKey) || (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); go('/search'); }
 });
 window.addEventListener('popstate', () => { if (state.user) show(); });

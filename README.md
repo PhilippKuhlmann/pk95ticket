@@ -31,7 +31,8 @@ SQLite, Oberfläche im PK95-Design.
   Ein Projekt lässt sich als Vorlage für das nächste kopieren.
 - **Zeit einplanen:** Disposition oder Techniker legen den Aufwand eines Tickets fest und reservieren dafür Zeit im
   Einsatzplan. Die App schlägt freie Zeiten vor, lange Arbeiten verteilt sie auf mehrere Tage.
-- **Arbeitszeiten und Lücken:** Für jeden Benutzer stehen Beginn, Ende und Pause je Wochentag fest. Der Einsatzplan zeigt
+- **Arbeitszeiten und Lücken:** Für jeden Benutzer stehen Beginn, Ende und Pause je Wochentag fest, eingetragen im Einsatzplan unter
+  „Arbeitszeiten“ (Disposition oder Administrator). Der Einsatzplan zeigt
   in einem Kalender, was geplant und was erfasst ist, und markiert, was noch fehlt. Jeder sieht zuerst seine eigene Woche. Ein Klick trägt die Zeit nach, auch gleich mit einem neuen Ticket; Büro oder Besprechung
   lassen sich ohne Ticket festhalten. Die Lücken anderer sieht nur, wer die Abrechnung prüft.
 - **Fahrweg** im Ticket: Strecke, Dauer und Karte ab dem Büro, dazu wann es loszufahren gilt. „Losfahren“ und „Angekommen“
