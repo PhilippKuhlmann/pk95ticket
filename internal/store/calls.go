@@ -1,8 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -106,16 +109,23 @@ func (s *Store) Gaps(ctx context.Context, user int64) ([]Gap, error) {
 		AND NOT EXISTS (SELECT 1 FROM no_times n WHERE n.user_id = ?1 AND n.ticket_id = t.id AND n.day = a.day)
 		GROUP BY t.id, a.day
 		UNION ALL
-		SELECT t.id, t.title, COALESCE(c.name,''), date(t.done, 'unixepoch', 'localtime'), '', 0 FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id
+		SELECT t.id, t.title, COALESCE(c.name,''), CAST(t.done AS TEXT), '', 0 FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id
 		WHERE t.assignee_id = ?1 AND t.status = 'done' AND t.done >= ?4 AND t.billed IS NULL AND t.merged_into IS NULL
 		AND NOT EXISTS (SELECT 1 FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id)
 		AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.ticket_id = t.id AND a.user_id = ?1 AND a.day BETWEEN ?2 AND ?3)
 		AND NOT EXISTS (SELECT 1 FROM no_times n WHERE n.user_id = ?1 AND n.ticket_id = t.id)
-		ORDER BY 4 DESC, 5`, user, from.Format(time.DateOnly), today, from.Unix())
+`, user, from.Format(time.DateOnly), today, from.Unix())
 	if err != nil {
 		return nil, err
 	}
 	kept := []Gap{}
+	for i, g := range out { // the day something was done, in our time zone
+		if g.Start == "" {
+			at, _ := strconv.ParseInt(g.Day, 10, 64)
+			out[i].Day = time.Unix(at, 0).In(now.Location()).Format(time.DateOnly)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Gap) int { return cmp.Or(cmp.Compare(b.Day, a.Day), cmp.Compare(a.Start, b.Start)) })
 	for _, g := range out { // an appointment of today counts when it is over
 		if g.Day == today && g.Start != "" && (Appointment{Start: g.Start, Minutes: g.Minutes}).End() > now.Format("15:04") {
 			continue

@@ -41,6 +41,7 @@ type Hit struct {
 // Found is what a search brings.
 type Found struct {
 	Customers []Customer `json:"customers"`
+	Projects  []Project  `json:"projects"`
 	Tickets   []Hit      `json:"tickets"`
 	Mails     []Mail     `json:"mails"` // that are no ticket
 	More      bool       `json:"more"`  // there are more tickets
@@ -67,7 +68,7 @@ var ticketHead = fmt.Sprintf("'T-' || (t.id + %d) || ' ' || t.title || ' ' || CO
 // Search looks through everything. Each word has to be in the text or in the head of its ticket, so
 // "sommer toner" finds the toner in a note at this customer. mails: also those that are no ticket.
 func (s *Store) Search(ctx context.Context, query string, mails bool) (*Found, error) {
-	out := &Found{Customers: []Customer{}, Tickets: []Hit{}, Mails: []Mail{}}
+	out := &Found{Customers: []Customer{}, Projects: []Project{}, Tickets: []Hit{}, Mails: []Mail{}}
 	terms := strings.Fields(strings.ToLower(query))
 	if len(terms) == 0 {
 		return out, nil
@@ -77,6 +78,11 @@ func (s *Store) Search(ctx context.Context, query string, mails bool) (*Found, e
 	if out.Customers, err = list(ctx, s.db, scanCustomer, "SELECT "+customerColumns+" FROM customers "+where+" ORDER BY archived, name COLLATE NOCASE LIMIT 10", args...); err != nil {
 		return nil, err
 	}
+
+	if out.Projects, err = s.Projects(ctx, "all", query, 0); err != nil {
+		return nil, err
+	}
+	out.Projects = out.Projects[:min(len(out.Projects), 10)]
 
 	type text struct {
 		ticket int64

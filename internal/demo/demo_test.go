@@ -17,7 +17,7 @@ func TestSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := st.Counts(context.Background(), 1)
-	if err != nil || c.New != 3 || c.Incoming != 3 || c.Respond != 2 || c.Late != 0 || c.Judge != 1 || c.Ready != 2 || c.Suggested != 2 || c.Asleep != 1 {
+	if err != nil || c.New != 3 || c.Incoming != 3 || c.Respond != 2 || c.Late != 0 || c.Judge != 1 || c.Ready != 3 || c.Suggested != 2 || c.Asleep != 1 {
 		t.Errorf("counts %+v, %v", c, err)
 	}
 }

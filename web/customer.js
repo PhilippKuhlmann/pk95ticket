@@ -4,6 +4,7 @@ import { reload, editTicket, take, startOn, ticketBadges } from './tickets.js';
 import { editCustomer, portalAccess } from './pages.js';
 import { quotaBar, quotaLeft } from './contracts.js';
 import { dateBadge } from './tickets.js';
+import { projectBar } from './projects.js';
 const { html, icon, api, state, can, hours, day, when, oops } = c;
 
 const late = (t) => t.due && t.due < c.isoDay(new Date());
@@ -25,6 +26,7 @@ export function onTicketActions(el, list) {
 export async function customer(page, { params, title }) {
   const d = await api('GET', `/customers/${params[0]}/overview`), x = d.customer, address = [x.street, `${x.zip} ${x.city}`.trim()].filter(Boolean).join(', ');
   title(x.name);
+  const running = await api('GET', `/projects?customer=${x.id}`);
   const phone = x.phone.replace(/[^\d+]/g, '');
   page.innerHTML = html`<div class="pk-pagehead"><div><a class="pk-back" href="/customers">${icon('back')} Kunden</a><h1>${x.name} ${x.archived ? html`<span class="pk-badge">Archiviert</span>` : ''}</h1><p>${[x.number, d.open.length === 1 ? 'ein offenes Ticket' : `${d.open.length} offene Tickets`].filter(Boolean).join(' · ')}</p></div>
       <div class="pk-actions">${can('work', 'plan') && !x.archived ? html`<button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}${can('catalog') ? html`<button type="button" class="pk-btn pk-btn--plain" data-edit>${icon('pencil')} Bearbeiten</button><button type="button" class="pk-btn pk-btn--plain" data-portal>${icon('key')} Portal</button>` : ''}</div></div>
@@ -38,6 +40,7 @@ export async function customer(page, { params, title }) {
       <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Kontakt</h2></div><dl class="pk-kv">${x.contact ? html`<div><dt>Name</dt><dd>${x.contact}</dd></div>` : ''}${x.phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone}">${x.phone}</a></dd></div>` : ''}${x.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(x.email).replace('%40', '@')}">${x.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}${x.note ? html`<div><dt>Notiz</dt><dd class="tk-text">${x.note}</dd></div>` : ''}</dl>
         ${x.contact || x.phone || x.email || address || x.note ? '' : html`<p class="pk-muted">Noch nichts eingetragen.</p>`}</section>
       ${d.appointments.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Nächste Termine</h2></div>${d.appointments.map((a) => html`<div><b>${c.weekday(a.day)}, ${day(a.day)}</b> ${dateBadge(a)}<br><small>${a.start} bis ${c.endOf(a.start, a.minutes)} Uhr, ${a.user}</small><br><a class="pk-link" href="/tickets/${a.ticket_id}">${a.title}</a></div>`)}</section>` : ''}
+      ${running.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Projekte</h2></div>${running.map((p) => html`<div><a class="pk-link" href="/projects/${p.id}">${p.title}</a>${projectBar(p)}</div>`)}</section>` : ''}
       ${d.quota ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Kontingent</h2></div>${quotaBar(d.quota)}<p class="pk-help">${hours(d.quota.used)} von ${hours(d.quota.minutes)} bis ${day(d.quota.to)}, ${quotaLeft(d.quota)}</p></section>` : ''}
       ${d.plans.length ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Wartung</h2></div>${d.plans.map((p) => html`<div>${p.title}<br><small>nächste Fälligkeit ${day(p.next)}</small></div>`)}</section>` : ''}
     </div></div>`;

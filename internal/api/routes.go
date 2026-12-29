@@ -31,6 +31,7 @@ import (
 	"pk95ticket/internal/billing"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/notify"
+	"pk95ticket/internal/roads"
 	"pk95ticket/internal/store"
 )
 
@@ -96,9 +97,9 @@ func (s *Server) routes() {
 	s.handle("GET /api/times.csv", staff, s.timesCSV)
 	s.handle("POST /api/tickets/{id}/accept", planners, s.accept)
 	s.handle("GET /api/appointments", staff, s.appointments)
-	s.handle("POST /api/tickets/{id}/appointments", planners, s.saveAppointment)
-	s.handle("PUT /api/appointments/{id}", planners, s.saveAppointment)
-	s.handle("DELETE /api/appointments/{id}", planners, s.deleteAppointment)
+	s.handle("POST /api/tickets/{id}/appointments", workers, s.saveAppointment)
+	s.handle("PUT /api/appointments/{id}", workers, s.saveAppointment)
+	s.handle("DELETE /api/appointments/{id}", workers, s.deleteAppointment)
 	s.handle("GET /api/billing", billers, s.billing)
 	s.handle("POST /api/tickets/{id}/charge", judges, s.judge)
 	s.handle("GET /api/handovers", billers, func(r *request) (any, error) { return s.Store.Handovers(r.Context(), r.number("customer")) })
@@ -145,6 +146,9 @@ func (s *Server) routes() {
 	s.fasterRoutes()
 	s.portalRoutes()
 	s.dayRoutes()
+	s.projectRoutes()
+	s.roadRoutes()
+	s.workdayRoutes()
 
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		s.fail(w, bad(http.StatusNotFound, "Diese Adresse gibt es nicht."))
@@ -231,7 +235,7 @@ func (s *Server) session(r *request) (any, error) {
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
 	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
-		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "ai_chat_note": s.Demo || assist.On(set, store.AIChatNote), "ai_call": s.callOn(set), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn}
+		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "ai_chat_note": s.Demo || assist.On(set, store.AIChatNote), "ai_call": s.callOn(set), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn, "map_on": set.MapOn}
 	return out, err
 }
 
@@ -1259,8 +1263,12 @@ func (s *Server) settings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	mapKey, err := s.Store.Secret(r.Context(), store.MapKey)
+	if err != nil {
+		return nil, err
+	}
 	telegram, err := s.Store.Secret(r.Context(), store.TelegramToken)
-	return object{"ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
+	return object{"map_key_set": mapKey != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
 }
 
 // settingsInput are the settings with new secrets; an empty secret keeps the stored one.
@@ -1272,6 +1280,7 @@ type settingsInput struct {
 
 	NtfyToken     string `json:"ntfy_token"`
 	TelegramToken string `json:"telegram_token"`
+	MapKey        string `json:"map_key"`
 }
 
 // Characters of instructions for the AI, sent with every call.
@@ -1325,6 +1334,18 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
 	checkHours(c, &in.Settings)
 	c.add(in.RemindDays >= 1 && in.RemindDays <= 90, "remind_days", "Bitte 1 bis 90 Tage eingeben.")
+	in.MapURL, in.MapStart = strings.TrimRight(c.limit("map_url", in.MapURL, 300), "/"), c.limit("map_start", in.MapStart, 300)
+	c.add(in.MapURL == "" || roads.ValidURL(in.MapURL), "map_url", "Bitte eine Adresse mit https:// eingeben.")
+	if in.MapKey = strings.TrimSpace(in.MapKey); in.MapKey == "" && old.MapURL == in.MapURL {
+		if in.MapKey, err = s.Store.Secret(r.Context(), store.MapKey); err != nil {
+			return nil, err
+		}
+	}
+	if in.MapOn {
+		c.add(in.MapURL != "", "map_url", "Bitte die Adresse des Dienstes eingeben.")
+		c.add(in.MapKey != "" || in.MapURL != "https://api.heigit.org", "map_key", "Bitte den Schlüssel eingeben. Nach einer Änderung der Adresse ist er noch einmal nötig.")
+		c.add(startOf(in.Settings) != "", "map_start", "Bitte eintragen, wo eure Fahrten beginnen.")
+	}
 	c.add(in.AIKeep >= 0 && in.AIKeep <= 365, "ai_keep", "Bitte 0 bis 365 Tage eingeben.")
 	in.PortalText = c.limit("portal_text", in.PortalText, 2000)
 	in.AIInfo = c.limit("ai_info", in.AIInfo, maxRules)
@@ -1421,10 +1442,13 @@ func (s *Server) saveSettings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Demo && (in.MailOn || in.SMTPOn || in.AIOn || in.NtfyOn || in.TelegramOn) {
+	if s.Demo && (in.MailOn || in.SMTPOn || in.AIOn || in.NtfyOn || in.TelegramOn || in.MapKey != "") {
 		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach und keiner KI.")
 	}
 	if err := s.Store.SetSecret(r.Context(), store.MailPassword, in.MailPassword); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.MapKey, in.MapKey); err != nil {
 		return nil, err
 	}
 	if err := s.Store.SetSecret(r.Context(), store.NtfyToken, in.NtfyToken); err != nil {

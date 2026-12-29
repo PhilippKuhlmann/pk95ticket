@@ -129,6 +129,9 @@ func TestPortalKeepsSecrets(t *testing.T) {
 		}
 	}
 
+	project := admin.id("POST", "/api/projects", object{"title": "SECRET project", "customer_id": mine})
+	tech.do("PUT", fmt.Sprintf("/api/tickets/%d/project", ticket), object{"project": project}, 200)
+	tech.do("POST", fmt.Sprintf("/api/tickets/%d/appointments", ticket), object{"kind": "work", "user_id": 2, "day": "2031-03-04", "start": "09:00", "end": "10:00", "note": "SECRET block"}, 200)
 	chat, err := admin.st.StartChat(ctx, ticket, "KI", store.ChatMessage{Text: "SECRET step"})
 	if err == nil {
 		err = admin.st.AddToChat(ctx, chat, "Technik", "SECRET answer", upload, store.ChatMessage{Text: "SECRET next step"})
@@ -138,7 +141,7 @@ func TestPortalKeepsSecrets(t *testing.T) {
 	}
 
 	_, raw := boss.raw(path)
-	if strings.Contains(raw, "SECRET") || strings.Contains(raw, "vertrag") || !strings.Contains(raw, "Hello customer") || !strings.Contains(raw, "plan.txt") {
+	if strings.Contains(raw, "SECRET") || strings.Contains(raw, "vertrag") || strings.Contains(raw, "2031-03-04") || !strings.Contains(raw, "Hello customer") || !strings.Contains(raw, "plan.txt") {
 		t.Errorf("what the customer gets: %s", raw)
 	}
 	for id, want := range map[int]int{1: 404, 2: 404, 3: 200, 4: 404} { // uploaded inside, sent to a supplier, sent to them, shown to the AI

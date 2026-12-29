@@ -58,13 +58,17 @@ func (s *Store) StartWatch(ctx context.Context, user, ticket, position int64) er
 		if err := unlocked(ctx, tx, ticket); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO watches (user_id, ticket_id, position_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", user, ticket, null(position)); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO watch_spans (watch_id, start) SELECT id, ? FROM watches w WHERE user_id = ? AND ticket_id = ?
-			AND NOT EXISTS (SELECT 1 FROM watch_spans p WHERE p.watch_id = w.id AND p.end IS NULL)`, s.now().Unix(), user, ticket)
-		return err
+		return s.startWatch(ctx, tx, user, ticket, position)
 	})
+}
+
+func (s *Store) startWatch(ctx context.Context, tx *sql.Tx, user, ticket, position int64) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO watches (user_id, ticket_id, position_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", user, ticket, null(position)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO watch_spans (watch_id, start) SELECT id, ? FROM watches w WHERE user_id = ? AND ticket_id = ?
+		AND NOT EXISTS (SELECT 1 FROM watch_spans p WHERE p.watch_id = w.id AND p.end IS NULL)`, s.now().Unix(), user, ticket)
+	return err
 }
 
 // PauseWatch pauses a stopwatch.

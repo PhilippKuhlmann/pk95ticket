@@ -12,6 +12,7 @@ import (
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
+	"pk95ticket/internal/worktime"
 )
 
 // The login of the demo, the same in all PK95 apps.
@@ -47,11 +48,12 @@ func Seed(ctx context.Context, st *store.Store) error {
 	ok(err)
 	set.Company, set.CompanyAddress, set.CompanyContact = "Beispiel IT-Service", "Musterweg 1\n12345 Musterstadt", "Tel. 030 5550100\nsupport@example.com"
 	set.Grouping, set.Signature = "day", "Mit freundlichen Grüßen\nBeispiel IT-Service\nTel. 030 5550100"
+	set.MapOn, set.MapURL = true, "https://maps.example.com"
 	set.SLAOn, set.PortalOn, set.PortalText = true, true, "In dringenden Fällen rufen Sie uns bitte an: 030 5550100"
 	ok(st.SaveSettings(ctx, set))
 
 	muster := id(st.SaveCustomer(ctx, store.Customer{Name: "Muster GmbH", Number: "K-1001", Contact: "Erika Muster", Email: "erika@muster.example", Phone: "030 5550110",
-		Street: "Industriestraße 12", Zip: "12345", City: "Musterstadt", MailMatch: "muster.example", Quota: 5 * 60, QuotaPeriod: "month"}))
+		Street: "Industriestraße 12", Zip: "12345", City: "Musterstadt", MailMatch: "muster.example", Quota: 15 * 60, QuotaPeriod: "month"}))
 	praxis := id(st.SaveCustomer(ctx, store.Customer{Name: "Praxis Dr. Sommer", Number: "K-1002", Contact: "Petra Klein", Email: "empfang@praxis-sommer.example", Phone: "030 5550120",
 		Street: "Am Markt 3", Zip: "12345", City: "Musterstadt", MailMatch: "praxis-sommer.example", Interval: 5, Grouping: "entry", Note: "Vertrag: 5-Minuten-Takt",
 		Quota: 30, QuotaPeriod: "month", SLA: &store.SLA{Minutes: map[string]int{"urgent": 30, "high": 120, "normal": 240}, Always: true}}))
@@ -227,6 +229,43 @@ func Seed(ctx context.Context, st *store.Store) error {
 		Description: "Die alte Firewall bekommt keine Updates mehr. Das neue Gerät ist bestellt."}, "Max Beispiel"))
 	ok(st.Snooze(ctx, t, day(-9), "Gerät ist bestellt, kommt Anfang der Woche", "Max Beispiel"))
 	id(st.SaveAppointment(ctx, store.Appointment{TicketID: 1, UserID: max, Day: day(3), Start: "13:00", Minutes: 45, Note: "Besichtigung der Halle"}, "Dora Disposition"))
+
+	// a larger job, and the ways to the customers
+	server := id(st.SaveProject(ctx, store.Project{CustomerID: muster, Title: "Neuer Server", Description: "Der alte Server fällt Ende Januar aus der Wartung. Umstellung an einem Wochenende, damit niemand warten muss.", LeadID: max, Due: day(-30)}))
+	steps, err := st.AddProjectTickets(ctx, server, []store.Ticket{
+		{Title: "Server bestellen und vorbereiten", Status: "open", Priority: "normal", AssigneeID: max, Planned: 120, Accepted: true},
+		{Title: "Server einrichten", Status: "open", Priority: "normal", AssigneeID: anna, Planned: 360, Accepted: true},
+		{Title: "Datenübernahme", Status: "waiting", Priority: "normal", AssigneeID: anna, Planned: 480, Accepted: true},
+		{Title: "Arbeitsplätze umstellen", Status: "waiting", Priority: "normal", Planned: 240, AssigneeID: max, Accepted: true},
+	}, remote, "Dora Disposition")
+	ok(err)
+	if len(steps) == 4 {
+		for i, w := range []struct {
+			back, minutes int
+			start, note   string
+		}{{4, 105, "10:00", "Server ausgewählt, bestellt und Lieferung geprüft"}, {1, 300, "13:00", "Betriebssystem installiert, Netzwerk und Rollen eingerichtet"}} {
+			d, err := st.Detail(ctx, steps[i])
+			if err != nil || len(d.Positions) == 0 {
+				ok(err)
+				continue
+			}
+			record(d.Positions[0], []int64{max, anna}[i], w.back, w.start, w.minutes, w.note)
+			if i == 0 {
+				d.Status = "done"
+				ok(st.UpdateTicket(ctx, d.Ticket, "Max Beispiel"))
+				ok(st.Judge(ctx, steps[i], store.Decision{Charge: store.ChargeYes}, "Arne Abrechnung"))
+			}
+		}
+		id(st.SaveAppointment(ctx, store.Appointment{Kind: store.Work, TicketID: steps[1], UserID: anna, Day: day(-1), Start: "08:00", Minutes: 60, Note: "Rest der Einrichtung"}, "Anna Techniker"))
+		id(st.SaveAppointment(ctx, store.Appointment{Kind: store.Work, TicketID: steps[3], UserID: max, Day: day(-2), Start: "09:00", Minutes: 240}, "Dora Disposition"))
+	}
+	// when they work, and a day in the office
+	early := worktime.Shift{From: "08:00", To: "17:00", BreakFrom: "12:00", BreakTo: "12:30"}
+	for _, u := range []int64{max, anna} {
+		ok(st.SetHours(ctx, u, store.Week{early, early, early, early, {From: "08:00", To: "14:00"}}))
+	}
+	id(st.SaveOtherTime(ctx, store.OtherTime{UserID: max, Day: day(1), Start: "08:00", Minutes: 60, Note: "Besprechung", Work: true}))
+	ok(seedRoads(ctx, st, "Musterweg 1, 12345 Musterstadt", []string{"Industriestraße 12, 12345 Musterstadt", "Am Markt 3, 12345 Musterstadt", "Ziegelhof 7, 12349 Musterstadt"}))
 
 	// the calls behind these mails
 	prices := set.AIPrices

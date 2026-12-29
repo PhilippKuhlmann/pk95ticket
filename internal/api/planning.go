@@ -96,7 +96,8 @@ func (s *Server) appointments(r *request) (any, error) {
 
 func (s *Server) saveAppointment(r *request) (any, error) {
 	in, err := decode[struct {
-		UserID int64 `json:"user_id"`
+		UserID int64  `json:"user_id"`
+		Kind   string // visit or work
 		Day    string
 		Start  string
 		End    string
@@ -106,13 +107,19 @@ func (s *Server) saveAppointment(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := store.Appointment{TicketID: r.id(), UserID: in.UserID, Day: in.Day, Start: in.Start}
+	a := store.Appointment{Kind: kindOf(in.Kind), TicketID: r.id(), UserID: in.UserID, Day: in.Day, Start: in.Start}
 	if r.Method == http.MethodPut {
 		old, err := s.Store.Appointment(r.Context(), r.id())
 		if err != nil {
 			return nil, err
 		}
-		a.ID, a.TicketID = old.ID, old.TicketID
+		if err := r.mayPlan(*old); err != nil {
+			return nil, err
+		}
+		a.ID, a.TicketID, a.Kind = old.ID, old.TicketID, old.Kind
+	}
+	if err := r.mayPlan(a); err != nil {
+		return nil, err
 	}
 	c := checks{}
 	a.Note = c.limit("note", in.Note, 1000)
@@ -144,7 +151,7 @@ func (s *Server) saveAppointment(r *request) (any, error) {
 		}
 		if len(other) > 0 {
 			o := other[0]
-			return nil, &problem{Status: http.StatusConflict, Text: u.Name + " hat da schon einen Termin: " + o.Start + " bis " + o.End() + " Uhr, " + o.Number + " " + o.Title, Fields: checks{"overlap": "1"}}
+			return nil, &problem{Status: http.StatusConflict, Text: u.Name + " hat da schon etwas vor: " + o.Start + " bis " + o.End() + " Uhr, " + o.Number + " " + o.Title, Fields: checks{"overlap": "1"}}
 		}
 	}
 	return created(s.Store.SaveAppointment(r.Context(), a, r.user.Name))
@@ -153,6 +160,9 @@ func (s *Server) saveAppointment(r *request) (any, error) {
 func (s *Server) deleteAppointment(r *request) (any, error) {
 	a, err := s.Store.Appointment(r.Context(), r.id())
 	if err != nil {
+		return nil, err
+	}
+	if err := r.mayPlan(*a); err != nil {
 		return nil, err
 	}
 	return done(s.Store.DeleteAppointment(r.Context(), *a, r.user.Name))

@@ -61,6 +61,8 @@
 .tk-date small { color: var(--pk-muted); font-size: var(--pk-text-small); }
 .tk-date small:empty { display: none; }
 .tk-date .pk-iconbtn { position: absolute; top: 4px; right: 4px; }
+.tk-date .pk-iconbtn[data-gone] { top: 34px; }
+.tk-date--work { border-style: dashed; border-left: 3px dashed var(--pk-muted); background: none; }
 @media (max-width: 900px) {
   .tk-week { grid-template-columns: minmax(0, 1fr); }
   .tk-week > section { min-height: 0; border-left: 0; border-top: 1px solid var(--pk-line-soft); }
@@ -219,4 +221,56 @@ button.tk-away { cursor: pointer; }
   .pk-topbar .pk-brand > span { display: none; }
   #bell .pk-menu__box { position: fixed; top: 60px; right: 8px; left: 8px; width: auto; }
   .pk-topbar:has(#watches:not([hidden])) [data-pk-theme] { display: none; }
+}
+
+/* The way to a customer */
+.tk-way { position: relative; display: block; width: 100%; height: 210px; padding: 0; overflow: hidden; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel-2); cursor: zoom-in; }
+.tk-way--large { height: min(60vh, 520px); cursor: default; }
+.tk-way img { position: absolute; max-width: none; }
+.tk-way svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tk-way polyline { fill: none; stroke: #1f73d6; stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
+.tk-way .tk-way__edge { stroke: #fff; stroke-width: 8; }
+.tk-way circle { fill: #fff; stroke: #1f73d6; stroke-width: 3; }
+.tk-way .tk-way__end { fill: #c62828; stroke: #fff; }
+.tk-way__by { position: absolute; right: 0; bottom: 0; padding: 1px 6px; background: rgb(255 255 255 / .85); color: #333; font-size: 11px; }
+.tk-way__by a { color: #1b4d8e; }
+.tk-nowrap { white-space: nowrap; }
+[data-road] .tk-way { margin: 8px 0 4px; }
+
+/* The week as it was recorded */
+.tk-weeksum { margin-left: auto; }
+.tk-hoursweek { display: grid; grid-template-columns: 52px repeat(var(--tk-days), minmax(120px, 1fr)); overflow-x: auto; padding-bottom: 16px; }
+.tk-hoursweek > section { padding: var(--pk-space-3) 6px 0; border-left: 1px solid var(--pk-line-soft); }
+.tk-hoursweek h3 { font-weight: 600; white-space: nowrap; }
+.tk-hoursweek h3 small { margin-left: 6px; color: var(--pk-muted); font-weight: 400; }
+.tk-daysum { height: 24px; color: var(--pk-muted); font-size: var(--pk-text-small); white-space: nowrap; }
+.tk-axis { position: relative; margin-top: 58px; color: var(--pk-muted); font-size: 11px; }
+.tk-axis span { position: absolute; right: 6px; transform: translateY(-50%); }
+.tk-blocks { position: relative; height: var(--tk-full); background: repeating-linear-gradient(to bottom, var(--pk-line-soft) 0 1px, transparent 1px 66px); }
+.tk-block { position: absolute; top: var(--tk-top); left: calc(100% / var(--tk-lanes, 1) * var(--tk-lane, 0)); display: block; width: calc(100% / var(--tk-lanes, 1)); height: var(--tk-height); overflow: hidden; padding: 0 6px; border: 0; border-left: 3px solid var(--pk-blue); border-radius: var(--pk-radius); background: var(--pk-blue-soft); color: var(--pk-ink); font: inherit; font-size: 11px; line-height: 14px; text-align: left; text-decoration: none; overflow-wrap: anywhere; }
+.tk-block small { display: block; color: var(--pk-muted); font-size: 11px; }
+.tk-block--other { border-left-color: var(--pk-muted); background: var(--pk-gray-bg); cursor: pointer; }
+div.tk-block--other { cursor: default; }
+.tk-block--break { border-left-color: transparent; background: repeating-linear-gradient(135deg, var(--pk-gray-bg) 0 5px, transparent 5px 10px); color: var(--pk-muted); }
+.tk-block--gap { border: 1px dashed var(--pk-yellow-ink); background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
+.tk-block--gap small { color: inherit; }
+.tk-block--gap > button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tk-block--gap > [data-fill]::after { content: ''; position: absolute; inset: 0; }
+.tk-block--gap > .pk-link { position: absolute; top: 0; right: 4px; z-index: 1; padding-left: 8px; background: var(--pk-yellow-bg); font-size: 11px; line-height: 14px; text-decoration: underline; }
+.tk-block--gap { line-height: 13px; }
+button.tk-block { display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; }
+.tk-missing { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tk-missing li { display: flex; justify-content: space-between; gap: 12px; }
+.tk-shift { display: grid; grid-template-columns: 100px repeat(4, minmax(0, 1fr)); align-items: end; gap: var(--pk-space-2); }
+.tk-shift > b { padding-bottom: 10px; font-weight: 600; }
+.tk-shift span { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+@media (max-width: 700px) {
+  .tk-hoursweek { grid-template-columns: minmax(0, 1fr); }
+  .tk-axis { display: none; }
+  .tk-hoursweek > section { padding: var(--pk-space-3); border-left: 0; border-top: 1px solid var(--pk-line-soft); }
+  .tk-blocks { display: grid; gap: 6px; height: auto; background: none; }
+  .tk-block { position: relative; top: 0; left: 0; width: 100%; height: auto; min-height: 36px; padding: 8px 10px; font-size: 14px; line-height: 20px; }
+  .tk-block--gap > .pk-link { top: 8px; right: 10px; font-size: 14px; line-height: 20px; }
+  .tk-shift { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tk-shift > b { grid-column: 1 / -1; padding: 8px 0 0; }
 }

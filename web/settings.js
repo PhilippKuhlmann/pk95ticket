@@ -2,10 +2,11 @@
 import * as c from './core.js';
 import { reload } from './tickets.js';
 import { slaFields, slaValues } from './pages.js';
+import { editHours } from './week.js';
 import { passkeyProblem, createPasskey, deviceName } from './passkey.js';
 const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
 
-const areas = [['', 'cog', 'Allgemein', general, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+const areas = [['', 'cog', 'Allgemein', general, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['map', 'rocket', 'Fahrweg', roads, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
 
 export async function page(el, { params, title }) {
   const name = params[0] || (isAdmin() ? '' : 'account');
@@ -216,6 +217,20 @@ async function portal(el) {
   c.onSubmit(el.querySelector('form'), async (f) => { await save(f); reload(); });
 }
 
+async function roads(el) {
+  const { settings: s, map_key_set: isSet } = await api('GET', '/settings');
+  el.innerHTML = html`${panel('Fahrweg', html`<p class="pk-muted pk-form__wide">Im Ticket stehen dann Strecke, Fahrzeit und eine Karte, im Einsatzplan und unter „Mein Tag“, wann es loszufahren gilt.</p>
+      ${check('map_on', 'Fahrweg anzeigen', s.map_on)}
+      ${field('Start der Fahrten', input('map_start', s.map_start, { placeholder: s.company_address.replace(/\n+/g, ', ') || 'Straße 1, 12345 Ort' }), { wide: true, help: 'Leer heißt: die Anschrift deiner Firma. Bei mehreren Terminen am Tag zählt der Kunde davor.' })}
+      ${secret('map_key', 'Schlüssel', isSet, html`Kostenlos bei <a class="pk-link" href="https://account.heigit.org/" target="_blank" rel="noopener">openrouteservice</a> vom HeiGIT in Heidelberg, bis zu 2.000 Wege am Tag.`)}${field('Adresse des Dienstes', input('map_url', s.map_url, { type: 'url' }), { help: 'Ein eigener openrouteservice geht auch, dann ohne Schlüssel.' })}
+      ${check('map_tiles', 'Karte einblenden', s.map_tiles, 'Die Kartenbilder lädt der Browser direkt bei OpenStreetMap, das dabei die IP-Adresse sieht. Ohne Häkchen erscheint nur die Linie des Wegs.')}
+      <div class="pk-note pk-note--yellow pk-form__wide"><div><b>Was an den Kartendienst geht</b>Nur die Anschriften, ohne Namen und nie der Standort eurer Leute. Personenbezogene Daten verbietet der Dienst, und einen Vertrag zur Auftragsverarbeitung bietet er nicht an. Setz deshalb bei Privatkunden im Kundenformular das Häkchen „Privatkunde“.</div></div>`,
+  html`<button type="button" class="pk-btn pk-btn--plain" data-test>Prüfen</button>`)}`;
+  const form = el.querySelector('form'), read = () => ({ ...c.values(form), map_key: form.elements.map_key.value });
+  tester(form, '/settings/check-map', read, (r) => r.exact ? { text: `Der Dienst antwortet und kennt den Start: ${r.start}` } : { bad: true, text: html`<b>Der Dienst antwortet, findet aber nur den Ort</b>Prüfe Straße und Hausnummer: ${r.start}` });
+  c.onSubmit(form, async () => { await save(read()); reload(); });
+}
+
 async function users(el) {
   const [list, all] = await Promise.all([api('GET', '/users'), api('GET', '/roles')]);
   const edit = (u) => dialog({
@@ -227,8 +242,10 @@ async function users(el) {
     save: async (f, d) => { await api(u ? 'PUT' : 'POST', u ? `/users/${u.id}` : '/users', { name: f.name, login: f.login, active: f.active, roles: all.map((r) => r.id).filter((id) => f[`role:${id}`]), password: d.querySelector('[name=password]').value }); toast('Gespeichert.'); },
   });
   el.innerHTML = html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Benutzer</h2><button type="button" class="pk-btn pk-btn--small" data-id="">${icon('plus')} Neuer Benutzer</button></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Name</th><th>Rolle</th><th>Status</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-    ${list.map((u) => html`<tr class="${u.active ? '' : 'pk-table__off'}"><td><b>${u.name}</b><small>${u.login}</small></td><td data-label="Rollen">${u.role_names.join(', ')}</td><td data-label="Status">${u.active ? html`<span class="pk-badge pk-badge--green">Aktiv</span>` : html`<span class="pk-badge">Gesperrt</span>`}</td><td class="pk-table__act"><button type="button" class="pk-iconbtn" data-id="${u.id}" aria-label="${u.name} bearbeiten">${icon('pencil')}</button></td></tr>`)}</tbody></table></div></section>`;
+    ${list.map((u) => html`<tr class="${u.active ? '' : 'pk-table__off'}"><td><b>${u.name}</b><small>${u.login}</small></td><td data-label="Rollen">${u.role_names.join(', ')}</td><td data-label="Status">${u.active ? html`<span class="pk-badge pk-badge--green">Aktiv</span>` : html`<span class="pk-badge">Gesperrt</span>`}</td><td class="pk-table__act"><button type="button" class="pk-iconbtn" data-work="${u.id}" aria-label="Arbeitszeiten von ${u.name}" data-pk-tip="Arbeitszeiten">${icon('clock')}</button><button type="button" class="pk-iconbtn" data-id="${u.id}" aria-label="${u.name} bearbeiten">${icon('pencil')}</button></td></tr>`)}</tbody></table></div></section>`;
   el.addEventListener('click', async (e) => {
+    const w = e.target.closest('[data-work]');
+    if (w) { try { await editHours(list.find((u) => String(u.id) === w.dataset.work)); } catch (error) { oops(error); } return; }
     const b = e.target.closest('[data-id]');
     if (b) try { if (await edit(list.find((u) => String(u.id) === b.dataset.id))) reload(); } catch (error) { oops(error); }
   });

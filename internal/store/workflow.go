@@ -58,6 +58,12 @@ func (s *Store) Merge(ctx context.Context, from, into int64, author string) erro
 		run("DELETE FROM suggestions WHERE ticket_id IN (?,?)", from, into)
 		run("UPDATE OR IGNORE no_times SET ticket_id = ? WHERE ticket_id = ?", into, from)
 		run("DELETE FROM no_times WHERE ticket_id = ?", from)
+		run("UPDATE trips SET ticket_id = ? WHERE ticket_id = ?", into, from)
+		if b.ProjectID == 0 && a.ProjectID != 0 {
+			run("UPDATE tickets SET project_id = ?, project_rank = (SELECT project_rank FROM tickets WHERE id = ?) WHERE id = ?", a.ProjectID, from, into)
+		}
+		run("UPDATE tickets SET planned = ? WHERE id = ?", a.Planned+b.Planned, into)
+		run("UPDATE tickets SET project_id = NULL, project_rank = 0, planned = 0 WHERE id = ?", from)
 		if a.Snooze == "" && a.Status != StatusDone { // one of them needs attention now
 			run("UPDATE tickets SET snooze = '', snooze_note = '' WHERE id = ?", into)
 		}
@@ -280,7 +286,7 @@ func (s *Store) AnswerAppointment(ctx context.Context, k *Contact, ticket, appoi
 		if err := unlocked(ctx, tx, ticket); err != nil {
 			return err
 		}
-		a, err := one(ctx, tx, scanAppointment, appointmentSelect+"WHERE a.id = ? AND a.ticket_id = ? AND a.day >= ?", appointment, ticket, s.now().Format(time.DateOnly))
+		a, err := one(ctx, tx, scanAppointment, appointmentSelect+"WHERE a.id = ? AND a.ticket_id = ? AND a.day >= ? AND a.kind = 'visit'", appointment, ticket, s.now().Format(time.DateOnly))
 		if err != nil {
 			return err
 		}

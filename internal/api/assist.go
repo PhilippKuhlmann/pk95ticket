@@ -83,7 +83,7 @@ func (s *Server) reply(r *request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if a.TicketID != t.ID {
+		if a.TicketID != t.ID || a.Kind != store.Visit {
 			return nil, store.ErrNotFound
 		}
 		in.files = append(in.files, invitation(set, a))

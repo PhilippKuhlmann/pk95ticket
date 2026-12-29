@@ -301,6 +301,9 @@ func (s *Server) calendarFeed(w http.ResponseWriter, hr *http.Request) {
 		if all {
 			e.Summary = a.User + ", " + e.Summary
 		}
+		if a.Kind == store.Work {
+			e.Location, e.Description = "", e.Description+"\nEingeplante Arbeitszeit"
+		}
 		if a.Note != "" {
 			e.Description += "\n" + a.Note
 		}

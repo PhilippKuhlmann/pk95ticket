@@ -45,6 +45,14 @@ Features and rules for users: `README.md` (German, keep current).
 - `AddNoteTo` finds who is addressed by @Name (`Mentioned`) and tells them (`mentions`). `Search` (`store/search.go`) looks through
   all texts; a new table with texts of a ticket belongs into `everything`. `fold()` is ours: SQLite's LIKE does not know ä/Ä.
 - A call (`web/call.js`, `api/day.go`) stays in the browser (`localStorage`) until it is saved with `AddCall`; the draft stores nothing.
+- A project (`store/projects.go`) is for us only: the portal knows nothing of it. All its tickets belong to its customer; who
+  changes the customer of a ticket takes it out (`leaveProject`).
+- `appointments.kind`: `visit` (agreed with the customer) or `work` (reserved time). Work never reaches the portal, a mail or
+  the AI and is no reaction. Who does not plan may only reserve own time (`mayPlan`).
+- `users.hours` (`store/workdays.go`): the working hours with a break. `Workdays` compares them with the times; only the past has
+  gaps. `other_times` explain a gap without a ticket: never charged, never seen by a customer. Gaps of others: `RightJudge`.
+- `internal/roads` is the only way to the map service: addresses, no names, never where somebody is; customers with `no_map`
+  not at all (its terms forbid personal data). Answers are kept in `places` and `drives`.
 - No device lists, inventories or guides here, by decision of the owner: they belong into the documentation.
 - Response times: `respond_by` is set when a ticket is made, `respond` notes the first reaction; business hours are
   `internal/worktime`. `internal/routine` runs what is due by the clock.

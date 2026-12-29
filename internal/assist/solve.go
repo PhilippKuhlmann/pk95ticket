@@ -198,6 +198,9 @@ func (s *Service) Summary(ctx context.Context, user int64, d *store.Detail) (tex
 		}
 	}
 	for _, a := range d.Appointments {
+		if a.Kind != store.Visit {
+			continue
+		}
 		dates = append(dates, fmt.Sprintf("%s, %s bis %s", a.Day, a.Start, a.End()))
 	}
 	q := Conversation(set, d)

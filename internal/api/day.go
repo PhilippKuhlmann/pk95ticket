@@ -58,6 +58,18 @@ func (s *Server) day(r *request) (any, error) {
 		return nil, err
 	}
 
+	// the days of the last week with working hours nobody knows anything about
+	missing := []object{}
+	week, err := s.Store.Workdays(ctx, me, now.AddDate(0, 0, -7).Format(time.DateOnly), today)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range week {
+		if w.Gap > 0 {
+			missing = append(missing, object{"day": w.Day, "minutes": w.Gap})
+		}
+	}
+
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
 	first, waiting, rest := []store.Ticket{}, []store.Ticket{}, []store.Ticket{}
 	for _, t := range mine {
@@ -71,7 +83,7 @@ func (s *Server) day(r *request) (any, error) {
 			rest = append(rest, t)
 		}
 	}
-	return object{"first": first, "open": rest, "waiting": waiting, "resting": resting, "appointments": dates, "times": times, "gaps": gaps, "mentions": mentions,
+	return object{"first": first, "open": rest, "waiting": waiting, "resting": resting, "appointments": dates, "times": times, "gaps": gaps, "missing": missing, "mentions": mentions,
 		"today": counts.Today, "week": counts.Week, "unassigned": counts.Unassigned}, nil
 }
 

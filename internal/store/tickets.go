@@ -76,6 +76,9 @@ type Ticket struct {
 	SnoozeNote  string `json:"snooze_note"`
 	Woken       int64  `json:"woken"`        // when it last came back
 	SuggestKind string `json:"suggest_kind"` // of the mail that is ready, "" = none
+	Planned     int    `json:"planned"`      // minutes it should take, 0 = nobody said
+	ProjectID   int64  `json:"project_id"`
+	Project     string `json:"project"`
 }
 
 const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''), t.title, t.description, t.status, t.priority,
@@ -85,13 +88,13 @@ const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''
 	EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id), t.accepted, t.charge, t.charge_note, COALESCE(t.handover_id,0),
 	COALESCE(t.plan_id,0), COALESCE(t.contact_id,0), t.hidden, COALESCE(t.respond_by,0), COALESCE(t.responded,0),
 	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id), COALESCE(t.merged_into,0), t.snooze, t.snooze_note, t.woken,
-	COALESCE((SELECT g.kind FROM suggestions g WHERE g.ticket_id = t.id),'')
+	COALESCE((SELECT g.kind FROM suggestions g WHERE g.ticket_id = t.id),''), t.planned, COALESCE(t.project_id,0), COALESCE((SELECT p.title FROM projects p WHERE p.id = t.project_id),'')
 	FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id `
 
 func scanTicket(row func(...any) error, t *Ticket) error {
 	err := row(&t.ID, &t.CustomerID, &t.Customer, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Assignee,
 		&t.Contact, &t.Email, &t.Phone, &t.Due, &t.Source, &t.Created, &t.Updated, &t.Done, &t.Billed, &t.Minutes, &t.Suggested, &t.Accepted, &t.Charge, &t.ChargeNote, &t.HandoverID,
-		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto, &t.Snooze, &t.SnoozeNote, &t.Woken, &t.SuggestKind)
+		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto, &t.Snooze, &t.SnoozeNote, &t.Woken, &t.SuggestKind, &t.Planned, &t.ProjectID, &t.Project)
 	t.Number = Number(t.ID)
 	return err
 }
@@ -342,6 +345,11 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 		}
 		if t.Status != old.Status || t.CustomerID != old.CustomerID {
 			if _, err := tx.ExecContext(ctx, "UPDATE tickets SET charge = '', charge_note = '' WHERE id = ?", t.ID); err != nil {
+				return err
+			}
+		}
+		if t.CustomerID != old.CustomerID && old.ProjectID != 0 {
+			if err := s.leaveProject(ctx, tx, t.ID, author); err != nil {
 				return err
 			}
 		}
@@ -784,6 +792,7 @@ type Detail struct {
 	Reports      []Report         `json:"reports"`
 	Bill         billing.Result   `json:"bill"`
 	Appointments []Appointment    `json:"appointments"`
+	Reserved     int              `json:"reserved"` // minutes in the calendar that are still to come
 	Checklist    []Task           `json:"checklist"`
 	Quota        *Quota           `json:"quota"` // of the customer, null = none
 	Links        []Link           `json:"links"`
@@ -857,6 +866,12 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 	}
 	if d.Appointments, err = list(ctx, q, scanAppointment, appointmentSelect+"WHERE a.ticket_id = ? ORDER BY a.day, a.start", id); err != nil {
 		return nil, err
+	}
+	now := s.now().Format("2006-01-02 15:04")
+	for _, a := range d.Appointments {
+		if a.Day+" "+a.Start > now {
+			d.Reserved += a.Minutes
+		}
 	}
 	if d.Checklist, err = list(ctx, q, scanTask, taskSelect+"WHERE ticket_id = ? ORDER BY id", id); err != nil {
 		return nil, err

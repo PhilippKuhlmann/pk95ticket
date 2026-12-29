@@ -44,6 +44,12 @@ func (c Calendar) open(t time.Time) (from, to time.Time, ok bool) {
 	return at(s.From), at(s.To), true
 }
 
+// Open returns the business hours of a day, false if it is closed.
+func (c Calendar) Open(day time.Time) (Span, bool) {
+	from, to, ok := c.open(day)
+	return Span{From: from.Format("15:04"), To: to.Format("15:04")}, ok
+}
+
 func next(t time.Time) time.Time {
 	y, m, d := t.Date()
 	return time.Date(y, m, d+1, 0, 0, 0, 0, t.Location())

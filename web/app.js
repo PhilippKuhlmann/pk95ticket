@@ -11,6 +11,8 @@ import { customer } from './customer.js';
 import { templates } from './templates.js';
 import { loadWatches } from './watch.js';
 import { myDay } from './day.js';
+import { projects, project } from './projects.js';
+import { recorded } from './week.js';
 import { search } from './search.js';
 import { setMentions } from './mentions.js';
 import { resumeCall, dropCall } from './call.js';
@@ -24,9 +26,12 @@ const routes = [
   [/^\/tickets$/, 'tickets', 'Tickets', tickets.list],
   [/^\/tickets\/(\d+)$/, 'tickets', 'Ticket', tickets.detail],
   [/^\/tickets\/(\d+)\/report$/, 'tickets', 'Arbeitsbericht', report.preview],
+  [/^\/projects$/, 'projects', 'Projekte', projects],
+  [/^\/projects\/(\d+)$/, 'projects', 'Projekt', project],
   [/^\/reports\/(\d+)$/, 'tickets', 'Arbeitsbericht', report.signed],
   [/^\/dispatch$/, 'dispatch', 'Disposition', planning.dispatch, ['plan']],
   [/^\/calendar$/, 'calendar', 'Einsatzplan', planning.calendar],
+  [/^\/calendar\/times$/, 'calendar', 'Erfasste Zeiten', recorded],
   [/^\/times$/, 'times', 'Zeiten', pages.times],
   [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox, ['plan']],
   [/^\/billing$/, 'billing', 'Abrechnung', billing, ['judge', 'handover']],
@@ -41,7 +46,7 @@ const routes = [
   [/^\/settings(?:\/([a-z-]+))?$/, 'settings', 'Einstellungen', settings.page],
 ];
 const nav = [
-  ['/day', 'day', 'sun', 'Mein Tag', ['work']], ['/overview', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
+  ['/day', 'day', 'sun', 'Mein Tag', ['work']], ['/overview', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/projects', 'projects', 'rocket', 'Projekte'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
   ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/contracts', 'contracts', 'sync', 'Verträge'], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']], ['/stats', 'stats', 'chart', 'Auswertung', ['plan', 'judge', 'handover']],
   'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']], ['/templates', 'templates', 'copy', 'Vorlagen', ['catalog']],
   ['Verwaltung', ['admin']], ['/ai', 'ai', 'sparkles', 'KI-Protokoll', ['admin']], ['/settings', 'settings', 'cog', 'Einstellungen', ['admin']],

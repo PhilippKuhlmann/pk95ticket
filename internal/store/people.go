@@ -175,15 +175,16 @@ type Customer struct {
 	SLA         *SLA   `json:"sla"`          // null = general
 	Open        int    `json:"open"`         // open tickets
 	Alerts      bool   `json:"alerts"`       // PK95 Monitoring may report here
+	NoMap       bool   `json:"no_map"`       // a private person: the address does not go to the map service
 }
 
 const customerColumns = `id, name, number, contact, email, phone, street, zip, city, mail_match, interval, grouping, note, archived, quota, quota_period, sla,
-	(SELECT COUNT(*) FROM tickets t WHERE t.customer_id = customers.id AND t.status IN ('new','open','waiting')), alert_hash <> ''`
+	(SELECT COUNT(*) FROM tickets t WHERE t.customer_id = customers.id AND t.status IN ('new','open','waiting')), alert_hash <> '', no_map`
 
 func scanCustomer(row func(...any) error, c *Customer) error {
 	var sla string
 	err := row(&c.ID, &c.Name, &c.Number, &c.Contact, &c.Email, &c.Phone, &c.Street, &c.Zip, &c.City, &c.MailMatch,
-		&c.Interval, &c.Grouping, &c.Note, &c.Archived, &c.Quota, &c.QuotaPeriod, &sla, &c.Open, &c.Alerts)
+		&c.Interval, &c.Grouping, &c.Note, &c.Archived, &c.Quota, &c.QuotaPeriod, &sla, &c.Open, &c.Alerts, &c.NoMap)
 	if err != nil {
 		return err
 	}
@@ -220,13 +221,13 @@ func (s *Store) SaveCustomer(ctx context.Context, c Customer) (int64, error) {
 	if c.QuotaPeriod == "" {
 		c.QuotaPeriod = "month"
 	}
-	args := []any{c.Name, c.Number, c.Contact, c.Email, c.Phone, c.Street, c.Zip, c.City, c.MailMatch, c.Interval, c.Grouping, c.Note, c.Archived, c.Quota, c.QuotaPeriod, sla}
+	args := []any{c.Name, c.Number, c.Contact, c.Email, c.Phone, c.Street, c.Zip, c.City, c.MailMatch, c.Interval, c.Grouping, c.Note, c.Archived, c.Quota, c.QuotaPeriod, sla, c.NoMap}
 	if c.ID == 0 {
 		return inserted(s.db.ExecContext(ctx, `INSERT INTO customers (name, number, contact, email, phone, street, zip, city, mail_match,
-			interval, grouping, note, archived, quota, quota_period, sla) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...))
+			interval, grouping, note, archived, quota, quota_period, sla, no_map) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args...))
 	}
 	return c.ID, changed(s.db.ExecContext(ctx, `UPDATE customers SET name=?, number=?, contact=?, email=?, phone=?, street=?, zip=?, city=?,
-		mail_match=?, interval=?, grouping=?, note=?, archived=?, quota=?, quota_period=?, sla=? WHERE id=?`, append(args, c.ID)...))
+		mail_match=?, interval=?, grouping=?, note=?, archived=?, quota=?, quota_period=?, sla=?, no_map=? WHERE id=?`, append(args, c.ID)...))
 }
 
 // CustomerByMail finds the customer an address belongs to: first the exact address, then its

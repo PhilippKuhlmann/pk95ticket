@@ -27,6 +27,15 @@ SQLite, Oberfläche im PK95-Design.
   bei diesem Kunden sonst noch offen ist; ein Klick übernimmt es oder startet dort die Stoppuhr.
 - **Mein Tag:** Termine, was zuerst dran ist, Erwähnungen und fehlende Zeiten. Techniker beginnen damit, alle anderen mit der
   Übersicht.
+- **Projekte** wie „Neuer Server“ mit eigenen Tickets darunter: Fortschritt, geplanter und gebrauchter Aufwand, Reihenfolge.
+  Ein Projekt lässt sich als Vorlage für das nächste kopieren.
+- **Zeit einplanen:** Disposition oder Techniker legen den Aufwand eines Tickets fest und reservieren dafür Zeit im
+  Einsatzplan. Die App schlägt freie Zeiten vor, lange Arbeiten verteilt sie auf mehrere Tage.
+- **Arbeitszeiten und Lücken:** Für jeden Benutzer stehen Beginn, Ende und Pause je Wochentag fest. Der Kalender „Erfasst“ im
+  Einsatzplan zeigt, was eingetragen ist, und markiert die Lücken. Ein Klick trägt die Zeit nach; Büro oder Besprechung
+  lassen sich ohne Ticket festhalten. Die Lücken anderer sieht nur, wer die Abrechnung prüft.
+- **Fahrweg** im Ticket: Strecke, Dauer und Karte ab dem Büro, dazu wann es loszufahren gilt. „Losfahren“ und „Angekommen“
+  erfassen die Fahrzeit, siehe unten.
 - **Anruf annehmen:** Ein Knopf startet die Uhr, du tippst Stichworte mit. Die KI macht daraus ein Ticket mit Zeit, das du
   vor dem Anlegen prüfst. Gehört der Anruf zu einem offenen Ticket, kommt er dort hinein.
 - **Suche über alles** (Taste `/`): Tickets, Verlauf, E-Mails, Gespräche mit der KI, Tätigkeiten, Dateinamen und Kunden.
@@ -55,6 +64,14 @@ SQLite, Oberfläche im PK95-Design.
 - **KI-Protokoll:** jeder Aufruf mit Zweck, Ticket, Modell, Tokens und Kosten, mit Summen und als CSV. Frage und Antwort
   sind dort nachzulesen.
 
+## Fahrweg und Datenschutz
+
+Strecke und Dauer kommen von [openrouteservice](https://openrouteservice.org) (HeiGIT, Heidelberg). Den kostenlosen Schlüssel
+trägst du unter Einstellungen → Fahrweg ein, ein eigener Server geht auch. Dorthin gehen nur Anschriften, keine Namen und nie
+der Standort eurer Leute. Der Dienst verbietet personenbezogene Daten und bietet keinen Vertrag zur Auftragsverarbeitung an:
+Setz deshalb bei Privatkunden das Häkchen „Privatkunde“ im Kundenformular. Die Karte lädt der Browser direkt bei
+OpenStreetMap. Jeder Weg wird 180 Tage aufgehoben und so lange nicht noch einmal gefragt.
+
 ## Ausprobieren
 
 ```bash
@@ -64,7 +81,7 @@ make demo
 Dann <http://localhost:8097> öffnen, Anmeldung `demo` / `pk95-demo-2026`. Das Kundenportal steht unter
 <http://localhost:8097/portal>, Anmeldung `erika@muster.example`. Mit demselben Passwort zeigen `anna` (Techniker),
 `dora` (Disposition) und `arne` (Abrechnung) die anderen Rollen. Die Demo beginnt bei jedem Start von vorn
-und verbindet sich mit keinem Postfach und keiner KI.
+und verbindet sich mit keinem Postfach, keiner KI und keinem Kartendienst; nur die Bilder der Karte kommen von OpenStreetMap.
 
 ## Betreiben
 

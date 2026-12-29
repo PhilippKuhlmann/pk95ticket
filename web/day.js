@@ -3,6 +3,7 @@ import * as c from './core.js';
 import { ticketTable, editTicket, recordTime, reload } from './tickets.js';
 import { mentionList, seen } from './mentions.js';
 import { openCall } from './call.js';
+import { fillDrives } from './roads.js';
 const { html, icon, api, state, can, hours, day, toast, oops } = c;
 
 /** A part with nothing in it takes one line. */
@@ -12,7 +13,7 @@ const more = (title, list, text) => list.length ? html`<details class="pk-panel 
 export async function myDay(page) {
   const d = await api('GET', '/day'), today = c.isoDay(new Date()), works = can('work', 'plan');
   const now = d.appointments.filter((a) => a.day === today), next = d.appointments.filter((a) => a.day > today);
-  const date = (a) => html`<li><time>${a.day === today ? '' : html`${c.weekday(a.day).slice(0, 2)}, ${day(a.day).slice(0, 6)}<br>`}${a.start}–${c.endOf(a.start, a.minutes)}</time><div><a class="pk-link" href="/tickets/${a.ticket_id}">${a.customer || a.title}</a><small>${a.customer ? a.title : a.number}</small><small>${a.address}${a.note ? ` · ${a.note}` : ''}</small></div></li>`;
+  const date = (a) => html`<li><time>${a.day === today ? '' : html`${c.weekday(a.day).slice(0, 2)}, ${day(a.day).slice(0, 6)}<br>`}${a.start}–${c.endOf(a.start, a.minutes)}</time><div><a class="pk-link" href="/tickets/${a.ticket_id}">${a.customer || a.title}</a><small>${a.customer ? a.title : a.number}</small><small>${a.kind === 'work' ? 'Eingeplante Arbeitszeit' : a.address}${a.note ? ` · ${a.note}` : ''}</small>${a.kind === 'work' ? '' : html`<small data-drive="${a.id}" data-start="${a.start}" hidden></small>`}</div></li>`;
   page.innerHTML = html`<div class="pk-pagehead"><div><h1>Mein Tag</h1><p>${c.weekday(today)}, ${day(today)} · heute ${hours(d.today)}, diese Woche ${hours(d.week)} erfasst</p></div>
       <div class="pk-actions">${works ? html`<button type="button" class="pk-btn pk-btn--plain" data-phone>${icon('phone')} Anruf annehmen</button><button type="button" class="pk-btn pk-btn--plain" data-time>${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}</div></div>
     <div class="tk-ticket"><div class="pk-stack">
@@ -23,9 +24,11 @@ export async function myDay(page) {
     </div><div class="pk-stack">
       ${now.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Termine heute</h2><a class="pk-link" href="/calendar?user=${state.user.id}">Einsatzplan</a></div><ul class="pk-list">${now.map(date)}</ul></section>` : none('Termine heute', 'Keine')}
       ${next.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Nächste Termine</h2><a class="pk-link" href="/calendar?user=${state.user.id}">Einsatzplan</a></div><ul class="pk-list">${next.slice(0, 3).map(date)}</ul></section>` : ''}
+      ${d.missing.length && works ? html`<section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Lücken in deiner Arbeitszeit</h2><a class="pk-link" href="/calendar/times">Kalender</a></div><ul class="tk-missing">${d.missing.slice().reverse().map((x) => html`<li><a class="pk-link" href="/calendar/times?week=${x.day}">${x.day === today ? 'Heute' : `${c.weekday(x.day)}, ${day(x.day).slice(0, 6)}`}</a><b class="tk-num">${hours(x.minutes)}</b></li>`)}</ul></section>` : ''}
       ${d.gaps.length && works ? html`<section class="pk-panel pk-stack" data-gaps><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Fehlt hier eine Zeit? <span class="pk-count pk-count--yellow">${d.gaps.length}</span></h2></div>${d.gaps.slice(0, 8).map((g, i) => html`<div class="tk-other"><a class="pk-link" href="/tickets/${g.ticket_id}">${g.title}</a><small>${g.start ? `Termin am ${day(g.day).slice(0, 6)}, ${g.start} Uhr` : `Erledigt am ${day(g.day).slice(0, 6)}`}${g.customer ? ` · ${g.customer}` : ''}</small><span class="pk-actions tk-do"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-fill="${i}">Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-none="${i}">Keine Zeit</button></span></div>`)}</section>` : ''}
       ${d.times.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Heute erfasst</h2><a class="pk-link" href="/times">Zeiten</a></div><ul class="pk-list">${d.times.slice().reverse().map((x) => html`<li><time>${x.start}–${c.until(x)}</time><div><a class="pk-link" href="/tickets/${x.ticket_id}">${x.ticket}</a><small>${hours(x.minutes)} · ${x.note || x.service}</small></div></li>`)}</ul></section>` : none('Heute erfasst', 'Noch keine Zeit')}
     </div></div>`;
+  fillDrives(page);
   const on = (name, run) => page.querySelectorAll(`[data-${name}]`).forEach((b) => b.addEventListener('click', async () => { try { if (await run(d.gaps[Number(b.dataset[name])])) reload(); } catch (error) { oops(error); } }));
   on('phone', () => { openCall(); });
   on('new', () => { editTicket().catch(oops); });

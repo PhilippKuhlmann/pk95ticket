@@ -312,6 +312,9 @@ func (s *Server) portalTicket(v *visit) (any, error) {
 	}{portalRowOf(d.Ticket), thread, []object{}, []object{}}
 	out.Updated = 0
 	for _, a := range d.Appointments {
+		if a.Kind != store.Visit { // what we reserve for ourselves
+			continue
+		}
 		out.Appointments = append(out.Appointments, object{"id": a.ID, "day": a.Day, "start": a.Start, "minutes": a.Minutes, "user": a.User, "answer": a.Answer,
 			"open": !out.Closed && a.Day >= time.Now().Format(time.DateOnly)})
 	}

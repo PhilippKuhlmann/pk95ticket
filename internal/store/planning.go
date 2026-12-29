@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"pk95ticket/internal/billing"
+	"pk95ticket/internal/worktime"
 )
 
 // --- dispatch ---
@@ -29,8 +30,15 @@ func (s *Store) AcceptTicket(ctx context.Context, id int64, author string) error
 	})
 }
 
-// Appointment is a time agreed with a customer.
+// Kinds of appointments.
+const (
+	Visit = "visit" // agreed with the customer
+	Work  = "work"  // reserved for working on a ticket: the customer does not know of it
+)
+
+// Appointment is a time agreed with a customer, or reserved for work.
 type Appointment struct {
+	Kind     string `json:"kind"`
 	ID       int64  `json:"id"`
 	TicketID int64  `json:"ticket_id"`
 	Number   string `json:"number"`
@@ -49,12 +57,12 @@ type Appointment struct {
 	Wish     string `json:"wish"`   // what they wrote
 }
 
-const appointmentSelect = `SELECT a.id, a.ticket_id, t.title, COALESCE(c.name,''), TRIM(COALESCE(c.street || ', ' || c.zip || ' ' || c.city,''), ', '),
+const appointmentSelect = `SELECT a.kind, a.id, a.ticket_id, t.title, COALESCE(c.name,''), TRIM(COALESCE(c.street || ', ' || c.zip || ' ' || c.city,''), ', '),
 	a.user_id, u.name, a.day, a.start, a.minutes, a.note, t.status = 'done', COALESCE(a.told,0), a.answer, a.answer_note
 	FROM appointments a JOIN tickets t ON t.id = a.ticket_id JOIN users u ON u.id = a.user_id LEFT JOIN customers c ON c.id = t.customer_id `
 
 func scanAppointment(row func(...any) error, a *Appointment) error {
-	err := row(&a.ID, &a.TicketID, &a.Title, &a.Customer, &a.Address, &a.UserID, &a.User, &a.Day, &a.Start, &a.Minutes, &a.Note, &a.Done, &a.Told, &a.Answer, &a.Wish)
+	err := row(&a.Kind, &a.ID, &a.TicketID, &a.Title, &a.Customer, &a.Address, &a.UserID, &a.User, &a.Day, &a.Start, &a.Minutes, &a.Note, &a.Done, &a.Told, &a.Answer, &a.Wish)
 	a.Number = Number(a.TicketID)
 	return err
 }
@@ -72,7 +80,7 @@ func (s *Store) Appointments(ctx context.Context, from, to string, user int64) (
 
 // CustomerAppointments are those with a customer that are still to come.
 func (s *Store) CustomerAppointments(ctx context.Context, customer int64) ([]Appointment, error) {
-	return list(ctx, s.db, scanAppointment, appointmentSelect+"WHERE t.customer_id = ? AND a.day >= ? ORDER BY a.day, a.start LIMIT 10", customer, s.now().Format(time.DateOnly))
+	return list(ctx, s.db, scanAppointment, appointmentSelect+"WHERE t.customer_id = ? AND a.kind = 'visit' AND a.day >= ? ORDER BY a.day, a.start LIMIT 10", customer, s.now().Format(time.DateOnly))
 }
 
 // Appointment returns one.
@@ -103,11 +111,17 @@ func (s *Store) SaveAppointment(ctx context.Context, a Appointment, author strin
 		if err := tx.QueryRowContext(ctx, "SELECT name FROM users WHERE id = ?", a.UserID).Scan(&name); err != nil {
 			return err
 		}
-		text := "Termin: "
+		if a.Kind == "" {
+			a.Kind = Visit
+		}
+		text, again := "Termin: ", "Termin geändert: "
+		if a.Kind == Work {
+			text, again = "Zeit eingeplant: ", "Eingeplante Zeit geändert: "
+		}
 		if id = a.ID; id == 0 {
-			id, err = inserted(tx.ExecContext(ctx, "INSERT INTO appointments (ticket_id, user_id, day, start, minutes, note, created) VALUES (?,?,?,?,?,?,?)", a.TicketID, a.UserID, a.Day, a.Start, a.Minutes, a.Note, s.now().Unix()))
+			id, err = inserted(tx.ExecContext(ctx, "INSERT INTO appointments (kind, ticket_id, user_id, day, start, minutes, note, created) VALUES (?,?,?,?,?,?,?,?)", a.Kind, a.TicketID, a.UserID, a.Day, a.Start, a.Minutes, a.Note, s.now().Unix()))
 		} else {
-			text = "Termin geändert: "
+			text = again
 			err = changed(tx.ExecContext(ctx, `UPDATE appointments SET told = CASE WHEN day = ?2 AND start = ?3 AND minutes = ?4 THEN told END,
 				answer = CASE WHEN day = ?2 AND start = ?3 AND minutes = ?4 THEN answer ELSE '' END, user_id = ?1, day = ?2, start = ?3, minutes = ?4, note = ?5
 				WHERE id = ?6 AND ticket_id = ?7`, a.UserID, a.Day, a.Start, a.Minutes, a.Note, a.ID, a.TicketID))
@@ -118,8 +132,10 @@ func (s *Store) SaveAppointment(ctx context.Context, a Appointment, author strin
 		if _, err := tx.ExecContext(ctx, "UPDATE tickets SET assignee_id = ? WHERE id = ? AND assignee_id IS NULL", a.UserID, a.TicketID); err != nil {
 			return err
 		}
-		if err := s.respond(ctx, tx, a.TicketID); err != nil {
-			return err
+		if a.Kind == Visit { // nobody has told the customer about reserved time
+			if err := s.respond(ctx, tx, a.TicketID); err != nil {
+				return err
+			}
 		}
 		return s.addEvent(ctx, tx, a.TicketID, Event{Kind: "event", Author: author, Text: fmt.Sprintf("%s%s, %s bis %s, %s", text, germanDay(a.Day), a.Start, a.End(), name)})
 	})
@@ -132,8 +148,116 @@ func (s *Store) DeleteAppointment(ctx context.Context, a Appointment, author str
 		if err := changed(tx.ExecContext(ctx, "DELETE FROM appointments WHERE id = ?", a.ID)); err != nil {
 			return err
 		}
-		return s.addEvent(ctx, tx, a.TicketID, Event{Kind: "event", Author: author, Text: fmt.Sprintf("Termin abgesagt: %s, %s, %s", germanDay(a.Day), a.Start, a.User)})
+		text := "Termin abgesagt"
+		if a.Kind == Work {
+			text = "Eingeplante Zeit entfernt"
+		}
+		return s.addEvent(ctx, tx, a.TicketID, Event{Kind: "event", Author: author, Text: fmt.Sprintf(text+": %s, %s, %s", germanDay(a.Day), a.Start, a.User)})
 	})
+}
+
+// Plan notes how long a ticket should take, 0 = nobody knows.
+func (s *Store) Plan(ctx context.Context, ticket int64, minutes int, author string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := unlocked(ctx, tx, ticket); err != nil {
+			return err
+		}
+		var old int
+		if err := tx.QueryRowContext(ctx, "SELECT planned FROM tickets WHERE id = ?", ticket).Scan(&old); err != nil || old == minutes {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tickets SET planned = ? WHERE id = ?", minutes, ticket); err != nil {
+			return err
+		}
+		text := fmt.Sprintf("Geplanter Aufwand: %d:%02d Std.", minutes/60, minutes%60)
+		if minutes == 0 {
+			text = "Geplanter Aufwand entfernt"
+		}
+		return s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: text})
+	})
+}
+
+// Slot is a stretch of a day in which somebody is free.
+type Slot struct {
+	Day     string `json:"day"`
+	Start   string `json:"start"`
+	Minutes int    `json:"minutes"`
+}
+
+const (
+	slotDays = 45 // to look ahead
+	slotStep = 15 // minutes: nobody begins at 9:07
+)
+
+// Free lists when a user has nothing to do in the own working hours, or without any in the business
+// hours, from a day on, at least that many
+// minutes in one piece. It leaves out absences and what is planned.
+func (s *Store) Free(ctx context.Context, user int64, from string, least int) ([]Slot, error) {
+	set, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	first, err := time.ParseInLocation(time.DateOnly, from, now.Location())
+	if err != nil {
+		return nil, err
+	}
+	until := first.AddDate(0, 0, slotDays).Format(time.DateOnly)
+	busy, err := s.Appointments(ctx, from, until, user)
+	if err != nil {
+		return nil, err
+	}
+	away, err := s.Absences(ctx, from, until, user)
+	if err != nil {
+		return nil, err
+	}
+	own, err := s.Hours(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	hours, out, minute := set.calendar(false), []Slot{}, worktime.Minute
+	if own.Set() { // open whenever somebody is there; holidays and days off stay
+		for i, v := range own {
+			hours.Week[i] = worktime.Span{From: v.From, To: v.To}
+		}
+	}
+	for i := range slotDays {
+		date := first.AddDate(0, 0, i)
+		day := date.Format(time.DateOnly)
+		open, ok := hours.Open(date)
+		if !ok || slices.ContainsFunc(away, func(a Absence) bool { return a.From <= day && a.To >= day }) {
+			continue
+		}
+		at, end := minute(open.From), minute(open.To)
+		if day < now.Format(time.DateOnly) {
+			continue
+		}
+		if day == now.Format(time.DateOnly) {
+			at = max(at, now.Hour()*60+now.Minute())
+		}
+		add := func(to int) {
+			at = (at + slotStep - 1) / slotStep * slotStep
+			if to-at >= least {
+				out = append(out, Slot{Day: day, Start: fmt.Sprintf("%02d:%02d", at/60, at%60), Minutes: to - at})
+			}
+		}
+		var taken []worktime.Range
+		for _, b := range busy {
+			if b.Day == day && !b.Done {
+				taken = append(taken, worktime.Range{From: minute(b.Start), To: minute(b.Start) + b.Minutes})
+			}
+		}
+		if v := own[(int(date.Weekday())+6)%7]; v.BreakFrom != "" {
+			taken = append(taken, worktime.Range{From: minute(v.BreakFrom), To: minute(v.BreakTo)})
+		}
+		slices.SortFunc(taken, func(a, b worktime.Range) int { return a.From - b.From })
+		for _, b := range taken {
+			add(min(b.From, end))
+			at = max(at, b.To)
+		}
+		add(end)
+	}
+	return out, nil
 }
 
 // --- deciding what is charged ---

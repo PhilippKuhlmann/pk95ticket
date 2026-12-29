@@ -279,6 +279,31 @@ CREATE TABLE no_times (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
   day TEXT NOT NULL, PRIMARY KEY (user_id, ticket_id, day));
 CREATE INDEX no_times_ticket ON no_times(ticket_id);
+`, `
+CREATE TABLE projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER REFERENCES customers(id), title TEXT NOT NULL, description TEXT NOT NULL,
+  lead_id INTEGER REFERENCES users(id), due TEXT NOT NULL, done INTEGER, created INTEGER NOT NULL);
+CREATE INDEX projects_customer ON projects(customer_id);
+ALTER TABLE tickets ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL;
+ALTER TABLE tickets ADD COLUMN project_rank INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN planned INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX tickets_project ON tickets(project_id);
+ALTER TABLE appointments ADD COLUMN kind TEXT NOT NULL DEFAULT 'visit';
+ALTER TABLE customers ADD COLUMN no_map INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE places (address TEXT PRIMARY KEY, lon REAL NOT NULL, lat REAL NOT NULL, exact INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE drives (
+  start TEXT NOT NULL, target TEXT NOT NULL, meters INTEGER NOT NULL, seconds INTEGER NOT NULL, line TEXT NOT NULL,
+  created INTEGER NOT NULL, PRIMARY KEY (start, target));
+CREATE TABLE trips (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  start INTEGER NOT NULL);
+CREATE INDEX trips_ticket ON trips(ticket_id);
+`, `
+ALTER TABLE users ADD COLUMN hours TEXT NOT NULL DEFAULT '';
+CREATE TABLE other_times (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, start TEXT NOT NULL,
+  minutes INTEGER NOT NULL, note TEXT NOT NULL, work INTEGER NOT NULL);
+CREATE INDEX other_times_day ON other_times(user_id, day);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -426,6 +451,11 @@ type Settings struct {
 	Holidays bool             `json:"holidays"`
 	DaysOff  []string         `json:"days_off"` // YYYY-MM-DD
 
+	MapOn    bool   `json:"map_on"`    // the way to a customer, from a map service
+	MapURL   string `json:"map_url"`   // of openrouteservice
+	MapStart string `json:"map_start"` // where the ways begin, "" = the address of the company
+	MapTiles bool   `json:"map_tiles"` // the browser shows a map of OpenStreetMap
+
 	PortalOn   bool   `json:"portal_on"` // customers may sign in under /portal
 	PortalText string `json:"portal_text"`
 
@@ -523,7 +553,7 @@ func DefaultSettings() Settings {
 		SLA: map[string]int{"urgent": 60, "high": 240, "normal": 540, "low": 1080}, SLAWarn: 30, Hours: [7]worktime.Span{day, day, day, day, day}, Holidays: true, DaysOff: []string{}, NotifyLate: true,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30, RemindDays: 5,
-		SMTPPort: 465, SMTPSecurity: "tls",
+		SMTPPort: 465, SMTPSecurity: "tls", MapURL: "https://api.heigit.org", MapTiles: true,
 		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
 		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
@@ -577,6 +607,7 @@ const (
 	AIToken       = "secret.ai_token"
 	NtfyToken     = "secret.ntfy_token"
 	TelegramToken = "secret.telegram_token"
+	MapKey        = "secret.map_key"
 )
 
 // Secret returns a stored secret, "" if there is none.
