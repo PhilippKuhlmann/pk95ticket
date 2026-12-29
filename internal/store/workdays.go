@@ -96,8 +96,9 @@ type Block struct {
 	Title    string `json:"title"`
 	Customer string `json:"customer"`
 	Note     string `json:"note"`
-	Locked   bool   `json:"locked"` // handed over
-	Work     bool   `json:"work"`   // of an other time
+	Locked   bool   `json:"locked"`          // handed over
+	Work     bool   `json:"work"`            // of an other time
+	Hints    []Hint `json:"hints,omitempty"` // of a gap
 
 	Date     *Appointment `json:"date,omitempty"` // of a plan
 	Recorded bool         `json:"recorded"`       // the plan has its time by now

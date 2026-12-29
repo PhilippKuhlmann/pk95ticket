@@ -4,14 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"pk95ticket/internal/ai"
 	"pk95ticket/internal/assist"
+	"pk95ticket/internal/backup"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/notify"
 	"pk95ticket/internal/store"
@@ -54,7 +60,100 @@ func (s *Server) backups(r *request) (any, error) {
 		return nil, err
 	}
 	state, err := s.Store.BackupState(r.Context())
-	return object{"items": list, "dir": s.Backup.Dir, "error": state.Error}, err
+	if err != nil {
+		return nil, err
+	}
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	outside, err := s.Store.OutsideState(r.Context())
+	return object{"items": list, "dir": s.Backup.Dir, "error": state.Error, "outside": outside, "fingerprint": backup.Fingerprint(set.OutsideKey)}, err
+}
+
+const shortestCipher = 12
+
+// readOutside checks where the copies of the backups go. The password of that server stays with it: another
+// address, user or key needs it again.
+func (s *Server) readOutside(r *request, c checks, in *settingsInput, old store.Settings) error {
+	in.OutsideHost, in.OutsideUser = c.limit("outside_host", in.OutsideHost, 200), c.limit("outside_user", in.OutsideUser, 200)
+	in.OutsideDir = strings.TrimRight(c.limit("outside_dir", in.OutsideDir, 300), "/")
+	c.add(!strings.ContainsAny(in.OutsideHost, "/: ") || net.ParseIP(in.OutsideHost) != nil, "outside_host", "Nur der Name des Servers, zum Beispiel u12345.your-storagebox.de")
+	c.add(in.OutsidePort > 0 && in.OutsidePort < 65536, "outside_port", "Bitte einen Port von 1 bis 65535 eingeben.")
+	c.add(in.OutsideKeep >= 1 && in.OutsideKeep <= 1000, "outside_keep", "Bitte 1 bis 1000 eingeben.")
+	c.add(!strings.ContainsFunc(in.OutsideDir, unicode.IsControl) && !slices.Contains(strings.Split(in.OutsideDir, "/"), ".."), "outside_dir", "Diesen Ordner gibt es nicht.")
+	c.add(in.OutsideKey == "" || (len(in.OutsideKey) < 5000 && backup.ValidHostKey(in.OutsideKey)), "outside_host", "Bitte die Verbindung noch einmal prüfen.")
+	var err error
+	if in.OutsidePassword == "" && old.OutsideHost == in.OutsideHost && old.OutsidePort == in.OutsidePort && old.OutsideUser == in.OutsideUser && (old.OutsideKey == in.OutsideKey || old.OutsideKey == "") {
+		if in.OutsidePassword, err = s.Store.Secret(r.Context(), store.OutsidePassword); err != nil {
+			return err
+		}
+	}
+	if in.OutsideCipher == "" {
+		if in.OutsideCipher, err = s.Store.Secret(r.Context(), store.OutsideCipher); err != nil {
+			return err
+		}
+	} else {
+		c.add(len([]rune(in.OutsideCipher)) >= shortestCipher && strings.TrimSpace(in.OutsideCipher) == in.OutsideCipher, "outside_cipher", fmt.Sprintf("Bitte mindestens %d Zeichen, ohne Leerzeichen am Rand.", shortestCipher))
+	}
+	return nil
+}
+
+// outsideReady is what it takes to switch the copies on. To try the connection less is enough.
+func outsideReady(in *settingsInput) error {
+	c := checks{}
+	if in.OutsideOn {
+		c.add(in.BackupOn, "backup_on", "Ohne die nächtliche Sicherung gibt es nichts zu kopieren.")
+		c.add(in.OutsideHost != "", "outside_host", "Bitte den Server eingeben.")
+		c.add(in.OutsideUser != "", "outside_user", "Bitte den Benutzernamen eingeben.")
+		c.add(in.OutsidePassword != "", "outside_password", "Bitte das Passwort eingeben. Nach einer Änderung am Server ist es noch einmal nötig.")
+		c.add(in.OutsideCipher != "", "outside_cipher", "Bitte ein Passwort festlegen. Unverschlüsselt geht nichts nach draußen.")
+		c.add(in.OutsideHost == "" || in.OutsideKey != "", "outside_host", "Bitte zuerst die Verbindung prüfen und den Server bestätigen.")
+	}
+	return c.err()
+}
+
+// checkOutside tries the connection. A server nobody has confirmed only says who it is; it does not get the password.
+func (s *Server) checkOutside(r *request) (any, error) {
+	in, err := s.readSettings(r)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	c.add(in.OutsideHost != "", "outside_host", "Bitte den Server eingeben.")
+	c.add(in.OutsideUser != "", "outside_user", "Bitte den Benutzernamen eingeben.")
+	c.add(in.OutsidePassword != "", "outside_password", "Bitte das Passwort eingeben. Nach einer Änderung am Server ist es noch einmal nötig.")
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem anderen Server.")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	err = backup.Outside{Host: in.OutsideHost, Port: in.OutsidePort, User: in.OutsideUser, Password: in.OutsidePassword, Dir: in.OutsideDir, HostKey: in.OutsideKey}.Check(ctx)
+	var unknown *backup.NewServer
+	if errors.As(err, &unknown) {
+		return object{"ok": false, "key": unknown.HostKey, "fingerprint": unknown.Fingerprint}, nil
+	}
+	if err != nil {
+		slog.Warn("backup: check of the server outside", "error", errors.Unwrap(err))
+		return nil, bad(http.StatusBadGateway, err.Error())
+	}
+	return object{"ok": true}, nil
+}
+
+// copyOutside brings the latest backup outside now.
+func (s *Server) copyOutside(r *request) (any, error) {
+	if s.Demo {
+		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem anderen Server.")
+	}
+	err := s.Backup.CopyOut(context.WithoutCancel(r.Context()))
+	var known *backup.Error
+	if errors.As(err, &known) {
+		return nil, bad(http.StatusBadGateway, known.Text)
+	}
+	return done(err)
 }
 
 func (s *Server) makeBackup(r *request) (any, error) {

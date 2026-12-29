@@ -87,6 +87,25 @@ const record = async (date, b) => {
 };
 
 const span = (b) => `${clock(b.from)}–${clock(b.to)}`;
+const traces = (h) => `${clock(h.at)} ${h.what}${h.more ? ` und ${h.more === 1 ? 'eine weitere Spur' : `${h.more} weitere Spuren`}` : ''}`;
+/** Records the time of a hint: everything is filled in, a person looks at it and saves it. */
+export const recordHint = async (date, h) => recordTime({ ticket: await api('GET', `/tickets/${h.ticket_id}`), preset: { day: date, start: clock(h.from), end: typed(h.to), note: h.note } });
+export const hintLine = (h, button, date) => html`<div class="tk-hint"><div><b>${h.title}</b><small>${date ? `${c.weekday(date).slice(0, 2)}, ${day(date).slice(0, 6)}, ` : ''}${span(h)} Uhr</small><small>${[h.number, h.customer, traces(h)].filter(Boolean).join(' · ')}</small></div>${button}</div>`;
+
+/** A gap: what the own traces say it was, or something else. */
+async function fill(date, b) {
+  if (!b.hints?.length) return record(date, b);
+  let chosen = null;
+  await dialog({
+    title: `Was war am ${c.weekday(date)}, ${span(b)}?`,
+    body: html`<div class="pk-form__wide pk-stack"><p class="pk-muted">In dieser Zeit hast du in ${b.hints.length === 1 ? 'einem Ticket' : 'diesen Tickets'} etwas gemacht. Von und Bis sind geschätzt, du kannst sie gleich noch ändern.</p>
+      ${b.hints.map((h, i) => hintLine(h, html`<button type="button" class="pk-btn pk-btn--small" data-hint="${i}" aria-label="${span(h)} auf ${h.title} eintragen">Eintragen</button>`))}</div>
+      <div class="pk-actions pk-form__wide"><button type="button" class="pk-btn pk-btn--plain" data-hint="ticket">Anderes Ticket</button><button type="button" class="pk-btn pk-btn--plain" data-hint="none">Kein Ticket</button></div>`,
+    ready: (el) => el.addEventListener('click', (e) => { const x = e.target.closest('[data-hint]')?.dataset.hint; if (x) { chosen = x; el.close(); } }),
+  });
+  if (chosen === null) return false;
+  return chosen === 'ticket' ? record(date, b) : chosen === 'none' ? otherTime(date, b) : recordHint(date, b.hints[Number(chosen)]);
+}
 const sure = (title, text, button) => window.pk95ui.confirm({ title, text, button });
 
 /** Everything about one entry, and what can be done with it. Resolves to true if something changed. */
@@ -145,7 +164,7 @@ export async function calendar(page, { query }) {
   const draw = (d, b, i, n) => {
     const id = `${d.day}:${i}`, time = html`<b class="tk-num">${span(b)}</b>`, missing = b.minutes < 30 ? '' : html`<small>${hours(b.minutes)} fehlen</small>`; // a short one has room for one line only
     if (b.kind === 'break') return html`<div class="tk-block tk-block--break" style="${place(b)}">${time} Pause</div>`;
-    if (b.kind === 'gap') return writes ? html`<div class="tk-block tk-block--gap" style="${place(b)}"><button type="button" data-fill="${id}" aria-label="Lücke ${span(b)} füllen, ${hours(b.minutes)}">${time}${missing}</button><button type="button" class="pk-link" data-other="${id}" aria-label="${span(b)} ohne Ticket festhalten">Kein Ticket</button></div>` : html`<div class="tk-block tk-block--gap" style="${place(b)}">${time}${missing}</div>`;
+    if (b.kind === 'gap') return writes ? html`<div class="tk-block tk-block--gap" style="${place(b)}"><button type="button" data-fill="${id}" aria-label="Lücke ${span(b)} füllen, ${hours(b.minutes)}${b.hints?.length ? `, Vorschlag: ${b.hints[0].title}` : ''}">${time}${missing}${b.hints?.length && b.minutes >= 45 ? html`<small class="tk-guess">War das ${b.hints[0].title}?</small>` : ''}</button><button type="button" class="pk-link" data-other="${id}" aria-label="${span(b)} ohne Ticket festhalten">Kein Ticket</button></div>` : html`<div class="tk-block tk-block--gap" style="${place(b)}">${time}${missing}</div>`;
     if (b.kind === 'other') { const inside = html`<span>${time} ${b.note}</span>`; return mine ? html`<button type="button" class="tk-block tk-block--other" data-change="${id}" style="${place(b, n)}">${inside}</button>` : html`<div class="tk-block tk-block--other" style="${place(b, n)}">${inside}</div>`; }
     if (settled(d, b)) return html`<span class="tk-planbar" style="${place(b)}" title="Geplant ${span(b)}: ${b.title}"></span>`; // the recorded time says it in words
     return html`<button type="button" class="tk-block ${b.kind === 'plan' ? b.open ? 'tk-block--open' : 'tk-block--plan' : ''}" data-show="${id}" style="${place(b, n)}"><span>${time} ${b.customer || b.title}</span>${all ? html`<small><b>${b.date.user}</b></small>` : ''}<small>${b.kind === 'plan' ? b.open ? 'Geplant, noch keine Zeit' : b.date.kind === 'work' ? 'Eingeplant' : 'Termin' : ''}${b.kind === 'plan' && b.customer ? ' · ' : ''}${b.customer ? b.title : ''}${b.kind === 'time' && b.note ? ` · ${b.note}` : ''}</small>
@@ -156,7 +175,7 @@ export async function calendar(page, { query }) {
   page.innerHTML = html`<div class="pk-pagehead"><div><h1>Einsatzplan</h1><p>${all ? 'Alle Kollegen' : mine ? 'Deine Woche' : person.name}</p></div><div class="pk-actions">
       ${plan ? html`<button type="button" class="pk-btn pk-btn--plain" data-everybody>${icon('clock')} Arbeitszeiten</button>` : ''}
       <details class="pk-menu"><summary class="pk-btn">${icon('plus')} Eintragen ${icon('chevron-down')}</summary><div class="pk-menu__box">${can('work', 'plan', 'judge') ? html`<button type="button" data-add="time">${icon('clock')} Gearbeitete Zeit</button>` : ''}${works ? html`<button type="button" data-add="plan">${icon('calendar')} Zeit einplanen</button>` : ''}${plan ? html`<button type="button" data-add="date">${icon('user')} Termin beim Kunden</button>` : ''}<button type="button" data-add="other">${icon('briefcase')} Zeit ohne Ticket</button><hr><button type="button" data-away="">${icon('sun')} Urlaub oder Abwesenheit</button></div></details></div></div>
-    ${gaps || late ? html`<div class="pk-note pk-note--yellow"><div><b>${gaps ? `${hours(gaps)} fehlen in dieser Woche` : late === 1 ? 'Zu einem geplanten Eintrag fehlt die Zeit' : `Zu ${late} geplanten Einträgen fehlt die Zeit`}</b>${writes ? 'Klick auf etwas Gelbes und trag die Zeit ein, auf ein vorhandenes oder ein neues Ticket. War es keine Arbeit an einem Ticket, wähle „Kein Ticket“.' : 'So viel Arbeitszeit ist noch nicht erklärt.'}</div></div>` : ''}
+    ${gaps || late ? html`<div class="pk-note pk-note--yellow"><div><b>${gaps ? `${hours(gaps)} fehlen in dieser Woche` : late === 1 ? 'Zu einem geplanten Eintrag fehlt die Zeit' : `Zu ${late} geplanten Einträgen fehlt die Zeit`}</b>${writes ? 'Klick auf etwas Gelbes. Wenn du in der Zeit in einem Ticket etwas gemacht hast, schlägt es dir die App vor. War es keine Arbeit an einem Ticket, wähle „Kein Ticket“.' : 'So viel Arbeitszeit ist noch nicht erklärt.'}</div></div>` : ''}
     ${!set && !plans ? html`<div class="pk-note"><div><b>Noch keine Arbeitszeiten eingetragen</b>${plan ? `Trag ein, wann ${mine ? 'du arbeitest' : `${person.name} arbeitet`}. Dann zeigt der Kalender auch die Lücken dazwischen.` : 'Die Disposition trägt sie ein. Dann zeigt der Kalender dir auch die Lücken dazwischen.'}</div>${plan ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-hours>Eintragen</button>` : ''}</div>` : ''}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><nav class="tk-weeks" aria-label="Woche wählen">
           <a class="pk-btn pk-btn--plain" href="${link(shift(-7))}" data-step="ArrowLeft" title="Woche davor (Taste ←)" aria-label="Woche davor">${icon('back')}</a><b>${day(shift(0)).slice(0, 6)} – ${day(shift(6))}<small>KW ${weekNumber(first)}</small></b><a class="pk-btn pk-btn--plain" href="${link(shift(7))}" data-step="ArrowRight" title="Woche danach (Taste →)" aria-label="Woche danach">${icon('arrow-right')}</a>
@@ -182,7 +201,7 @@ export async function calendar(page, { query }) {
     b.closest('details')?.removeAttribute('open');
     const x = b.dataset;
     try {
-      const done = blank ? await empty(b, e.clientY) : 'hours' in x ? await editHours(person) : 'everybody' in x ? await allHours(users) : x.add ? await add[x.add]() : 'away' in x ? await editAbsence(users, away.find((a) => String(a.id) === x.away)) : x.show ? await show(...found(x.show), mine) : x.fill ? await record(...found(x.fill)) : await otherTime(...found(x.other || x.change));
+      const done = blank ? await empty(b, e.clientY) : 'hours' in x ? await editHours(person) : 'everybody' in x ? await allHours(users) : x.add ? await add[x.add]() : 'away' in x ? await editAbsence(users, away.find((a) => String(a.id) === x.away)) : x.show ? await show(...found(x.show), mine) : x.fill ? await fill(...found(x.fill)) : await otherTime(...found(x.other || x.change));
       if (done) reload();
     } catch (error) { oops(error); }
   });

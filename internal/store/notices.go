@@ -217,3 +217,22 @@ func (s *Store) BackupState(ctx context.Context) (b BackupState, err error) {
 func (s *Store) SetBackupState(ctx context.Context, b BackupState) error {
 	return s.setValue(ctx, s.db, "backup.state", b)
 }
+
+// OutsideState is what came of the last copy outside.
+type OutsideState struct {
+	Name  string `json:"name"` // of the last backup that arrived
+	Size  int64  `json:"size"`
+	At    int64  `json:"at"`
+	Error string `json:"error"`
+}
+
+// OutsideState reads what came of the last copy.
+func (s *Store) OutsideState(ctx context.Context) (o OutsideState, err error) {
+	_, err = s.value(ctx, "backup.outside", &o)
+	return o, err
+}
+
+// SetOutsideState notes what came of a copy.
+func (s *Store) SetOutsideState(ctx context.Context, o OutsideState) error {
+	return s.setValue(ctx, s.db, "backup.outside", o)
+}

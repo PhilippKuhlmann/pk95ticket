@@ -418,3 +418,11 @@ summary.tk-card__head > .pk-icon { width: 18px; height: 18px; flex: none; color:
 .tk-cc [data-copy] small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); font-weight: 400; }
 .tk-cc > small { flex: 1 0 100%; margin-top: -4px; color: var(--pk-muted); font-size: var(--pk-text-small); }
 .tk-cc > small[hidden] { display: none; }
+
+.tk-hint { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--pk-line-soft); }
+.tk-hint b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.tk-hint small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); overflow-wrap: anywhere; }
+.tk-hint > .pk-btn { flex: none; }
+.tk-guess { font-weight: 600; }
+.tk-suggest { align-self: start; margin-top: 26px; }
+.pk-table td small > .pk-icon { width: 12px; height: 12px; vertical-align: -1px; }

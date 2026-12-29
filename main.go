@@ -3,10 +3,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -20,6 +22,8 @@ import (
 	"time"
 	_ "time/tzdata" // the container has no time zones of its own
 
+	"golang.org/x/term"
+
 	"pk95ticket/internal/api"
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/backup"
@@ -30,7 +34,7 @@ import (
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
-var version = "0.12.0"
+var version = "0.13.0"
 
 //go:embed web
 var web embed.FS
@@ -48,7 +52,14 @@ func main() {
 			}
 			return
 		}
-		fmt.Fprintln(os.Stderr, "Aufruf: pk95ticket [version | reset-login <Benutzername>]\nEinstellungen kommen aus Umgebungsvariablen, siehe README.")
+		if os.Args[1] == "decrypt" && len(os.Args) == 3 {
+			if err := decrypt(os.Args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, "Fehler:", err)
+				os.Exit(1)
+			}
+			return
+		}
+		fmt.Fprintln(os.Stderr, "Aufruf: pk95ticket [version | reset-login <Benutzername> | decrypt <Sicherung.zip.age>]\nEinstellungen kommen aus Umgebungsvariablen, siehe README.")
 		os.Exit(2)
 	}
 	if err := run(); err != nil {
@@ -70,6 +81,31 @@ func resetLogin(login string) error {
 	}
 	fmt.Printf("Neues Passwort für %s: %s\nBitte nach der Anmeldung ändern.\n", login, password)
 	return nil
+}
+
+// decrypt opens a copy of a backup that lay outside. It needs nothing but the file and its password.
+func decrypt(name string) error {
+	fmt.Fprint(os.Stderr, "Passwort der Sicherung: ")
+	var password string
+	if in := int(os.Stdin.Fd()); term.IsTerminal(in) {
+		raw, err := term.ReadPassword(in)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return err
+		}
+		password = string(raw)
+	} else {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		password = strings.TrimRight(line, "\r\n")
+	}
+	file, err := backup.DecryptFile(name, password)
+	if err == nil {
+		fmt.Println("Entschlüsselt:", file)
+	}
+	return err
 }
 
 func env(name, def string) string {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
@@ -23,6 +25,8 @@ import (
 
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
+
+	"golang.org/x/crypto/ssh"
 )
 
 var b64u = base64.RawURLEncoding.EncodeToString
@@ -324,5 +328,50 @@ func TestPolish(t *testing.T) {
 	calls, _ := admin.st.AICalls(context.Background(), store.AIFilter{To: 1 << 40}, 5)
 	if len(calls) != 1 || calls[0].Task != store.AIPolish || calls[0].TicketID != 1 {
 		t.Errorf("log: %+v", calls)
+	}
+}
+
+// The password of the server outside stays with the server somebody has confirmed.
+func TestOutsideSettings(t *testing.T) {
+	admin, tech := newServer(t)
+	key := func() string {
+		_, k, _ := ed25519.GenerateKey(rand.Reader)
+		s, _ := ssh.NewSignerFromKey(k)
+		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
+	}
+	mine := key()
+	full := func(change object) object {
+		o := object{"outside_on": true, "outside_host": "nas.example.com", "outside_port": 23, "outside_user": "ticket", "outside_dir": "sicherung/", "outside_keep": 30, "outside_key": mine}
+		maps.Copy(o, change)
+		return o
+	}
+	secrets := object{"outside_password": "geheim", "outside_cipher": "ein langes Passwort"}
+	for name, change := range map[string]object{
+		"outside_password": {"outside_cipher": "ein langes Passwort"},
+		"outside_cipher":   {"outside_password": "geheim", "outside_cipher": "kurz"},
+		"outside_host":     {"outside_password": "geheim", "outside_cipher": "ein langes Passwort", "outside_key": ""},
+		"outside_dir":      {"outside_password": "geheim", "outside_cipher": "ein langes Passwort", "outside_dir": "../andere"},
+		"backup_on":        {"outside_password": "geheim", "outside_cipher": "ein langes Passwort", "backup_on": false},
+	} {
+		if d := admin.do("PUT", "/api/settings", full(change), 422); d["fields"].(map[string]any)[name] == nil {
+			t.Errorf("%s: %v", name, d)
+		}
+	}
+	// trying comes first: switched on already, with nothing confirmed and no password for the copies yet
+	admin.do("POST", "/api/settings/check-outside", full(object{"outside_password": "geheim", "outside_key": "", "outside_host": "127.0.0.1", "outside_port": 1}), 502)
+	admin.do("PUT", "/api/settings", full(secrets), 200)
+	d := admin.do("GET", "/api/settings", nil, 200)
+	if raw := fmt.Sprint(d); d["outside_password_set"] != true || d["outside_cipher_set"] != true || strings.Contains(raw, "geheim") || strings.Contains(raw, "langes Passwort") {
+		t.Errorf("told that they are there, not what they are: %v", d)
+	}
+	admin.do("PUT", "/api/settings", full(object{"outside_keep": 10}), 200)
+	for name, v := range map[string]any{"outside_host": "evil.example.net", "outside_port": 22, "outside_user": "x", "outside_key": key()} {
+		admin.do("PUT", "/api/settings", full(object{name: v}), 422)
+		admin.do("POST", "/api/settings/check-outside", full(object{name: v}), 422)
+	}
+	tech.do("POST", "/api/settings/check-outside", object{}, 403)
+	tech.do("POST", "/api/backups/outside", nil, 403)
+	if b := admin.do("GET", "/api/backups", nil, 200); b["outside"] == nil {
+		t.Errorf("state: %v", b)
 	}
 }

@@ -3,10 +3,14 @@ package demo
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	_ "embed"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/ssh"
 
 	"pk95ticket/internal/ai"
 	"pk95ticket/internal/assist"
@@ -50,6 +54,16 @@ func Seed(ctx context.Context, st *store.Store) error {
 	set.Grouping, set.Signature = "day", "Mit freundlichen Grüßen\nBeispiel IT-Service\nTel. 030 5550100"
 	set.MapOn, set.MapMail = true, "support@example.com"
 	set.SLAOn, set.PortalOn, set.PortalText = true, true, "In dringenden Fällen rufen Sie uns bitte an: 030 5550100"
+	// a copy of the backups outside, as it looks when it works; the demo never connects
+	key, _, err := ed25519.GenerateKey(rand.Reader)
+	ok(err)
+	if public, err := ssh.NewPublicKey(key); err != nil {
+		ok(err)
+	} else {
+		set.OutsideOn, set.OutsideHost, set.OutsideUser, set.OutsideKey = true, "nas.example.com", "ticket", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))
+	}
+	ok(st.SetSecret(ctx, store.OutsidePassword, "demo"))
+	ok(st.SetSecret(ctx, store.OutsideCipher, "demo"))
 	ok(st.SaveSettings(ctx, set))
 
 	muster := id(st.SaveCustomer(ctx, store.Customer{Name: "Muster GmbH", Number: "K-1001", Contact: "Erika Muster", Email: "erika@muster.example", Phone: "030 5550110",
@@ -243,8 +257,8 @@ func Seed(ctx context.Context, st *store.Store) error {
 	steps, err := st.AddProjectTickets(ctx, server, []store.Ticket{
 		{Title: "Server bestellen und vorbereiten", Status: "open", Priority: "normal", AssigneeID: max, Planned: 120, Accepted: true},
 		{Title: "Server einrichten", Status: "open", Priority: "normal", AssigneeID: anna, Planned: 360, Accepted: true},
-		{Title: "Datenübernahme", Status: "waiting", Priority: "normal", AssigneeID: anna, Planned: 480, Accepted: true},
-		{Title: "Arbeitsplätze umstellen", Status: "waiting", Priority: "normal", Planned: 240, AssigneeID: max, Accepted: true},
+		{Title: "Datenübernahme", Status: "new", Priority: "normal", AssigneeID: anna, Planned: 480, Accepted: true},
+		{Title: "Arbeitsplätze umstellen", Status: "new", Priority: "normal", Planned: 240, AssigneeID: max, Accepted: true},
 	}, remote, "Dora Disposition")
 	ok(err)
 	if len(steps) == 4 {
@@ -264,6 +278,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 				ok(st.Judge(ctx, steps[i], store.Decision{Charge: store.ChargeYes}, "Arne Abrechnung"))
 			}
 		}
+		ok(st.Sequence(ctx, server, steps[1:], false, "Dora Disposition"))
 		id(st.SaveAppointment(ctx, store.Appointment{Kind: store.Work, TicketID: steps[1], UserID: anna, Day: day(-1), Start: "08:00", Minutes: 60, Note: "Rest der Einrichtung"}, "Anna Techniker"))
 		id(st.SaveAppointment(ctx, store.Appointment{Kind: store.Work, TicketID: steps[3], UserID: max, Day: day(-2), Start: "09:00", Minutes: 240}, "Dora Disposition"))
 	}
@@ -273,6 +288,16 @@ func Seed(ctx context.Context, st *store.Store) error {
 		ok(st.SetHours(ctx, u, store.Week{early, early, early, early, {From: "08:00", To: "14:00"}}))
 	}
 	id(st.SaveOtherTime(ctx, store.OtherTime{UserID: max, Day: day(1), Start: "08:00", Minutes: 60, Note: "Besprechung", Work: true}))
+	// what was done yesterday, and forgotten to write down
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location()).AddDate(0, 0, -1)
+	ok(st.SetOutsideState(ctx, store.OutsideState{Name: "pk95ticket-" + yesterday.Format("20060102") + "-020007.zip", Size: 48_317_952, At: yesterday.Add(-7*time.Hour + 2*time.Minute).Unix()}))
+	for _, v := range []struct {
+		after  time.Duration
+		ticket int64
+		text   string
+	}{{75 * time.Minute, 1, "Access Point im Lager neu gestartet, Empfang ist wieder da."}, {100 * time.Minute, 1, "Zweiter Access Point ist bestellt."}, {5*time.Hour + 20*time.Minute, 5, "Mit dem Hersteller telefoniert, Rückruf morgen."}} {
+		ok(st.AsOf(yesterday.Add(v.after), func() error { return st.AddNote(ctx, v.ticket, "Max Beispiel", v.text) }))
+	}
 	ok(seedRoads(ctx, st, "Musterweg 1, 12345 Musterstadt", []string{"Industriestraße 12, 12345 Musterstadt", "Am Markt 3, 12345 Musterstadt", "Ziegelhof 7, 12349 Musterstadt"}))
 
 	// the calls behind these mails

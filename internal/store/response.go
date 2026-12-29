@@ -26,9 +26,9 @@ func (set Settings) calendar(always bool) worktime.Calendar {
 }
 
 // respondBy is until when somebody has to react to a ticket, 0 = no such time. Maintenance has a due
-// date instead: nobody waits for an answer.
+// date instead, and the tickets of a project we have planned ourselves: nobody waits for an answer.
 func (s *Store) respondBy(ctx context.Context, q querier, t Ticket, created int64) (int64, error) {
-	if t.Source == "plan" {
+	if t.Source == "plan" || t.Source == "project" {
 		return 0, nil
 	}
 	set, err := s.settings(ctx, q)

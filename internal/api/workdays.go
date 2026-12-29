@@ -54,6 +54,9 @@ func (s *Server) workdays(r *request) (any, error) {
 		return nil, err
 	}
 	days, err := s.Store.Workdays(r.Context(), user, from, to)
+	if err == nil && user == r.user.ID { // what others did when is nobody's business
+		err = s.Store.Hints(r.Context(), *r.user, days)
+	}
 	return object{"days": days, "away": away, "set": hours.Set(), "plans": false}, err
 }
 

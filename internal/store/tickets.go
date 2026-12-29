@@ -389,7 +389,7 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 				}
 			}
 		}
-		return nil
+		return s.follow(ctx, tx) // what comes after it may be due now
 	})
 }
 

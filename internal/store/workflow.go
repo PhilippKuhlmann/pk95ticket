@@ -59,6 +59,10 @@ func (s *Store) Merge(ctx context.Context, from, into int64, author string) erro
 		run("UPDATE OR IGNORE no_times SET ticket_id = ? WHERE ticket_id = ?", into, from)
 		run("DELETE FROM no_times WHERE ticket_id = ?", from)
 		run("UPDATE trips SET ticket_id = ? WHERE ticket_id = ?", into, from)
+		run("UPDATE OR IGNORE ticket_after SET after_id = ?1 WHERE after_id = ?2 AND ticket_id <> ?1", into, from) // what waited for it waits for the other
+		run("DELETE FROM ticket_after WHERE ticket_id = ?1 OR after_id = ?1", from)
+		run(`WITH RECURSIVE up(id) AS (SELECT after_id FROM ticket_after WHERE ticket_id = ?1 UNION SELECT a.after_id FROM ticket_after a JOIN up ON a.ticket_id = up.id)
+			DELETE FROM ticket_after WHERE after_id = ?1 AND ticket_id IN (SELECT id FROM up)`, into) // never two that wait for each other
 		if b.ProjectID == 0 && a.ProjectID != 0 {
 			run("UPDATE tickets SET project_id = ?, project_rank = (SELECT project_rank FROM tickets WHERE id = ?) WHERE id = ?", a.ProjectID, from, into)
 		}
@@ -105,7 +109,10 @@ func (s *Store) Merge(ctx context.Context, from, into int64, author string) erro
 				return err
 			}
 		}
-		return s.addEvent(ctx, tx, from, Event{Kind: "event", Author: author, Text: "Zusammengeführt mit " + b.Number})
+		if err := s.addEvent(ctx, tx, from, Event{Kind: "event", Author: author, Text: "Zusammengeführt mit " + b.Number}); err != nil {
+			return err
+		}
+		return s.follow(ctx, tx)
 	})
 }
 

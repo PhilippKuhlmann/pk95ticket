@@ -91,6 +91,16 @@ func TestProjectRoutes(t *testing.T) {
 	if list[1].(map[string]any)["title"] != "Daten" || list[0].(map[string]any)["accepted"] != false || d["project"].(map[string]any)["planned"] != 120.0 {
 		t.Errorf("project: %v", d)
 	}
+	one, two := int64(list[0].(map[string]any)["id"].(float64)), int64(list[1].(map[string]any)["id"].(float64))
+	admin.do("PUT", path+"/sequence", object{"ids": []int64{one, two}}, 200)
+	admin.do("PUT", ticketPath(one)+"/after", object{"after": []int64{two}}, 409)
+	if d := tech.do("GET", path, nil, 200); fmt.Sprint(d["after"]) != fmt.Sprintf("map[%d:[%d]]", two, one) || d["tickets"].([]any)[1].(map[string]any)["snooze"] != "after" {
+		t.Errorf("order: %v", d["after"])
+	}
+	admin.do("PUT", ticketPath(two)+"/after", object{"after": []int64{}}, 200)
+	if d := tech.do("GET", ticketPath(two), nil, 200); d["snooze"] != "" {
+		t.Errorf("waits for nothing: %v", d["snooze"])
+	}
 	foreign := admin.id("POST", "/api/tickets", object{"title": "x", "customer_id": b})
 	tech.do("PUT", ticketPath(foreign)+"/project", object{"project": p}, 409)
 	admin.do("PUT", path, object{"title": "Neuer Server", "customer_id": b}, 409)

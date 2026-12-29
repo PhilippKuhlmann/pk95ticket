@@ -64,9 +64,16 @@ func (s *Server) day(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.Store.Hints(ctx, *r.user, week); err != nil {
+		return nil, err
+	}
 	for _, w := range week {
 		if w.Gap > 0 {
-			missing = append(missing, object{"day": w.Day, "minutes": w.Gap})
+			hints := []store.Hint{}
+			for _, b := range w.Blocks {
+				hints = append(hints, b.Hints...)
+			}
+			missing = append(missing, object{"day": w.Day, "minutes": w.Gap, "hints": hints})
 		}
 	}
 

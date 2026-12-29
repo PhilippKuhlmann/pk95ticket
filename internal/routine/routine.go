@@ -37,6 +37,9 @@ func Step(ctx context.Context, st *store.Store) {
 	if err := st.WakeTickets(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("routine: tickets that rest", "error", err)
 	}
+	if err := st.Follow(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("routine: tickets that wait for others", "error", err)
+	}
 	if err := st.DropAITexts(ctx); err != nil && ctx.Err() == nil {
 		slog.Error("routine: texts of the AI", "error", err)
 	}

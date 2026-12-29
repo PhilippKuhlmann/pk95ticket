@@ -23,6 +23,8 @@ func (s *Server) projectRoutes() {
 	s.handle("DELETE /api/projects/{id}", planners, func(r *request) (any, error) { return done(s.Store.DeleteProject(r.Context(), r.id())) })
 	s.handle("PUT /api/projects/{id}/done", planners, s.endProject)
 	s.handle("PUT /api/projects/{id}/order", planners, s.orderProject)
+	s.handle("PUT /api/projects/{id}/sequence", planners, s.sequence)
+	s.handle("PUT /api/tickets/{id}/after", planners, s.setAfter)
 	s.handle("POST /api/projects/{id}/copy", planners, s.saveProject)
 	s.handle("POST /api/projects/{id}/tickets", workers, s.addProjectTickets)
 	s.handle("PUT /api/tickets/{id}/project", workers, s.putIntoProject)
@@ -40,7 +42,11 @@ func (s *Server) project(r *request) (any, error) {
 		return nil, err
 	}
 	dates, err := s.Store.ProjectAppointments(r.Context(), p.ID)
-	return object{"project": p, "tickets": tickets, "appointments": dates}, err
+	if err != nil {
+		return nil, err
+	}
+	after, err := s.Store.ProjectOrder(r.Context(), p.ID)
+	return object{"project": p, "tickets": tickets, "appointments": dates, "after": after}, err
 }
 
 const otherCustomer = "Das Ticket gehört einem anderen Kunden als das Projekt."
@@ -98,7 +104,46 @@ func (s *Server) orderProject(r *request) (any, error) {
 	return done(s.Store.OrderProject(r.Context(), r.id(), in.IDs))
 }
 
+// orderError explains why a ticket cannot wait for another.
+func orderError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrCircle):
+		return bad(http.StatusConflict, "Das geht im Kreis: Die Tickets würden aufeinander warten.")
+	case errors.Is(err, store.ErrOtherProject):
+		return bad(http.StatusConflict, "Warten geht nur auf Tickets im selben Projekt.")
+	}
+	return err
+}
+
+// setAfter says which tickets come before one.
+func (s *Server) setAfter(r *request) (any, error) {
+	in, err := decode[struct{ After []int64 }](r)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.After) > maxWaits {
+		return nil, bad(http.StatusUnprocessableEntity, "Das sind zu viele.")
+	}
+	return done(orderError(s.Store.SetAfter(r.Context(), r.id(), in.After, r.user.Name)))
+}
+
+// sequence lets tickets of a project follow one another, or takes that back.
+func (s *Server) sequence(r *request) (any, error) {
+	in, err := decode[struct {
+		IDs []int64
+		Off bool
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.IDs) > maxWaits {
+		return nil, bad(http.StatusUnprocessableEntity, "Das sind zu viele Tickets auf einmal.")
+	}
+	return done(orderError(s.Store.Sequence(r.Context(), r.id(), in.IDs, in.Off, r.user.Name)))
+}
+
 const (
+	maxWaits          = 300
 	maxProjectTickets = 50
 	maxPlanned        = 1000 * 60 // minutes
 )

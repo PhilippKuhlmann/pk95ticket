@@ -96,16 +96,71 @@ async function general(el) {
   c.onSubmit(company, (f) => save(f));
 }
 
+/** The encrypted copy on another machine. */
+function outside({ settings: s, outside_password_set: passwordSet, outside_cipher_set: cipherSet }, b) {
+  const o = b.outside, note = !s.outside_on ? '' : o.error ? html`<div class="pk-note pk-note--red pk-form__wide" role="alert"><div><b>Die letzte Kopie hat nicht geklappt</b>${o.error} Der nächste Versuch läuft zur vollen Stunde.${o.at ? ` Draußen liegt noch die Sicherung vom ${c.when(o.at)}.` : ''}</div></div>` : o.at ? html`<div class="pk-note pk-note--green pk-form__wide"><div><b>Zuletzt kopiert: ${c.when(o.at)}</b><span class="pk-break--any">${o.name}.age</span>, ${c.fileSize(o.size)}</div></div>` : html`<div class="pk-note pk-form__wide"><div><b>Noch nichts kopiert</b>Die nächste Sicherung geht von selbst hinaus.</div></div>`;
+  return panel('Kopie nach draußen', html`<p class="pk-muted pk-form__wide" data-outside>Nach jeder Sicherung geht eine verschlüsselte Kopie per SFTP auf ein anderes Gerät, zum Beispiel ein NAS oder eine Hetzner Storage Box. Klappt es nicht, kommt eine Benachrichtigung.</p>${note}
+    ${check('outside_on', 'Sicherungen nach draußen kopieren', s.outside_on)}
+    ${field('Server', input('outside_host', s.outside_host, { placeholder: 'u12345.your-storagebox.de' }))}${field('Port', input('outside_port', s.outside_port, { type: 'number', min: 1, max: 65535 }), { help: 'Storage Box: 23. Die meisten NAS: 22.' })}
+    ${field('Benutzername', input('outside_user', s.outside_user, { autocomplete: 'off' }))}${secret('outside_password', 'Passwort des Servers', passwordSet)}
+    ${field('Ordner', input('outside_dir', s.outside_dir), { help: 'Wird angelegt. Jede Installation braucht einen eigenen.' })}${field('Behalten (Anzahl)', input('outside_keep', s.outside_keep, { type: 'number', min: 1, max: 1000 }), { help: 'Ältere Kopien werden dort gelöscht.' })}
+    <input type="hidden" name="outside_key" value="${s.outside_key}"><p class="pk-help pk-form__wide" data-known hidden>Bestätigter Server: <span class="pk-mono pk-break--any">${b.fingerprint}</span> <button type="button" class="pk-link" data-forget>Neu bestätigen</button></p>
+    <fieldset class="pk-group pk-form__wide"><legend>Verschlüsselung</legend><div class="pk-form">${secret('outside_cipher', 'Passwort der Sicherung', cipherSet, 'Mindestens 12 Zeichen. Ein neues gilt ab der nächsten Kopie, ältere behalten ihres.')}<div class="pk-actions tk-suggest"><button type="button" class="pk-btn pk-btn--plain" data-suggest>${icon('refresh')} Vorschlagen</button></div>
+      <div class="pk-form__wide" data-noted hidden>${check('outside_noted', 'Ich habe das Passwort woanders aufgeschrieben', false, 'Zum Beispiel in deinem Passwort-Tresor. Ohne dieses Passwort lässt sich keine Kopie öffnen, auch nicht von uns. PK95 Ticket zeigt es nicht noch einmal an.')}</div></div></fieldset>`,
+  html`${s.outside_on ? html`<button type="button" class="pk-btn pk-btn--plain" data-copy-now>Jetzt kopieren</button>` : ''}<button type="button" class="pk-btn pk-btn--plain" data-try>Verbindung prüfen</button>`);
+}
+
+function outsideForm(form) {
+  const f = form.elements, known = form.querySelector('[data-known]'), noted = form.querySelector('[data-noted]');
+  const read = () => { const v = c.values(form); delete v.outside_noted; return { ...v, outside_port: Number(v.outside_port), outside_keep: Number(v.outside_keep) }; };
+  const say = (tone, text) => { form.querySelector('[data-result]')?.remove(); if (text) form.insertAdjacentHTML('beforeend', html`<div class="pk-note pk-note--${tone} pk-form__wide" role="status" data-result><div>${text}</div></div>`); };
+  const forget = () => { f.outside_key.value = ''; known.hidden = true; };
+  known.hidden = !f.outside_key.value;
+  for (const k of ['outside_host', 'outside_port']) f[k].addEventListener('input', forget); // another server has to say who it is
+  form.querySelector('[data-forget]').addEventListener('click', () => { forget(); say('yellow', 'Gib das Passwort des Servers noch einmal ein und prüfe dann die Verbindung.'); f.outside_password.focus(); });
+  f.outside_cipher.addEventListener('input', () => { noted.hidden = !f.outside_cipher.value; });
+  form.querySelector('[data-suggest]').addEventListener('click', () => {
+    const letters = 'abcdefghjkmnpqrstuvwxyz23456789', pick = () => { const n = new Uint8Array(1); do crypto.getRandomValues(n); while (n[0] >= 256 - 256 % letters.length); return letters[n[0] % letters.length]; };
+    f.outside_cipher.value = [...Array(5)].map(() => [...Array(5)].map(pick).join('')).join('-');
+    f.outside_cipher.type = 'text';
+    f.outside_cipher.dispatchEvent(new Event('input', { bubbles: true }));
+    f.outside_cipher.select();
+  });
+  form.querySelector('[data-try]').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    form.querySelector('[data-note]')?.remove();
+    say();
+    try {
+      let r = await api('POST', '/settings/check-outside', read());
+      if (!r.ok) {
+        if (!await window.pk95ui.confirm({ title: 'Ist das dein Server?', text: `${f.outside_host.value} weist sich so aus: ${r.fingerprint}. Vergleiche das mit der Angabe deines NAS oder von Hetzner. Dein Passwort hat der Server noch nicht bekommen. PK95 Ticket merkt ihn sich und verbindet sich künftig nur mit ihm.`, button: 'Ja, das ist er', tone: 'blue' })) return;
+        f.outside_key.value = r.key;
+        r = await api('POST', '/settings/check-outside', read());
+      }
+      say('green', 'Die Verbindung klappt, eine Probedatei ließ sich schreiben, lesen und löschen. Jetzt noch speichern.');
+    } catch (error) { c.showProblem(form, error); } finally { b.disabled = false; }
+  });
+  form.querySelector('[data-copy-now]')?.addEventListener('click', async (e) => { const b = e.currentTarget; b.disabled = true; try { await api('POST', '/backups/outside'); toast('Kopiert.'); reload(); } catch (error) { oops(error); b.disabled = false; } });
+  c.onSubmit(form, async () => {
+    if (f.outside_cipher.value && !f.outside_noted.checked) throw new c.Problem('Schreib das Passwort der Sicherung zuerst woanders auf und setz dann das Häkchen.', { outside_noted: 'Schreib das Passwort zuerst woanders auf und setz dann das Häkchen.' });
+    await save(read());
+    reload();
+  });
+}
+
 async function backup(el) {
-  const [{ settings: s }, b] = await Promise.all([api('GET', '/settings'), api('GET', '/backups')]);
+  const [d, b] = await Promise.all([api('GET', '/settings'), api('GET', '/backups')]), s = d.settings;
   el.innerHTML = html`${b.error ? html`<div class="pk-note pk-note--red" role="alert"><div><b>Die letzte Sicherung ist fehlgeschlagen</b>${b.error}</div></div>` : ''}
-    ${panel('Nächtliche Sicherung', html`<p class="pk-muted pk-form__wide">Jede Nacht kommt alles in eine Datei: Datenbank, Dateien, E-Mails und der Schlüssel für die Passwörter. Der Ordner auf dem Server ist <span class="pk-mono pk-break--any">${b.dir}</span>. Am sichersten ist ein eingebundener Ordner eines anderen Geräts, zum Beispiel eines NAS. Wie das geht, steht in der README.</p>
+    ${panel('Nächtliche Sicherung', html`<p class="pk-muted pk-form__wide">Jede Nacht kommt alles in eine Datei: Datenbank, Dateien, E-Mails und der Schlüssel für die Passwörter. Der Ordner auf dem Server ist <span class="pk-mono pk-break--any">${b.dir}</span>. Damit auch etwas übrig bleibt, wenn dieser Server ausfällt, richte darunter die Kopie nach draußen ein.</p>
       ${check('backup_on', 'Jede Nacht sichern', s.backup_on)}${field('Ab (Uhr)', input('backup_hour', s.backup_hour, { type: 'number', min: 0, max: 23 }))}${field('Behalten (Anzahl)', input('backup_keep', s.backup_keep, { type: 'number', min: 1, max: 365 }), { help: 'Ältere werden gelöscht.' })}`,
   html`<button type="button" class="pk-btn pk-btn--plain" data-now>Jetzt sichern</button>`)}
+    ${outside(d, b)}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Vorhandene Sicherungen</h2></div>${b.items.length ? html`<ul class="pk-list">${b.items.map((f) => html`<li><time>${c.when(f.created)}</time><div class="pk-mono">${f.name}</div><span>${c.fileSize(f.size)}</span></li>`)}</ul>` : c.empty('archive', 'Noch keine Sicherung', 'Die erste entsteht heute Nacht, oder jetzt mit dem Knopf darüber.')}</section>`;
   const form = el.querySelector('form');
   c.onSubmit(form, async (f) => { await save({ backup_on: f.backup_on, backup_hour: Number(f.backup_hour), backup_keep: Number(f.backup_keep) }); reload(); });
   form.querySelector('[data-now]').addEventListener('click', async (e) => { e.target.disabled = true; try { await api('POST', '/backups'); toast('Gesichert.'); reload(); } catch (error) { oops(error); e.target.disabled = false; } });
+  outsideForm(el.querySelector('[data-outside]').closest('form'), b);
 }
 
 async function notifications(el) {

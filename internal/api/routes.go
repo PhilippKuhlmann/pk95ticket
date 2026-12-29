@@ -66,6 +66,8 @@ func (s *Server) routes() {
 	s.handle("POST /api/settings/check-notify", admins, s.checkNotify)
 	s.handle("GET /api/backups", admins, s.backups)
 	s.handle("POST /api/backups", admins, s.makeBackup)
+	s.handle("POST /api/backups/outside", admins, s.copyOutside)
+	s.handle("POST /api/settings/check-outside", admins, s.checkOutside)
 
 	s.handle("GET /api/overview", staff, s.overview)
 	s.handle("GET /api/tickets", staff, s.tickets)
@@ -1341,8 +1343,16 @@ func (s *Server) settings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	outside, err := s.Store.Secret(r.Context(), store.OutsidePassword)
+	if err != nil {
+		return nil, err
+	}
+	cipher, err := s.Store.Secret(r.Context(), store.OutsideCipher)
+	if err != nil {
+		return nil, err
+	}
 	next, err := s.Store.NextNumbers(r.Context())
-	return object{"number_next": next, "map_key_set": mapKey != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
+	return object{"number_next": next, "map_key_set": mapKey != "", "outside_password_set": outside != "", "outside_cipher_set": cipher != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
 }
 
 // settingsInput are the settings with new secrets; an empty secret keeps the stored one.
@@ -1355,6 +1365,9 @@ type settingsInput struct {
 	NtfyToken     string `json:"ntfy_token"`
 	TelegramToken string `json:"telegram_token"`
 	MapKey        string `json:"map_key"`
+
+	OutsidePassword string `json:"outside_password"`
+	OutsideCipher   string `json:"outside_cipher"`
 }
 
 // Characters of instructions for the AI, sent with every call.
@@ -1481,6 +1494,9 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	}
 	c.add(in.BackupHour >= 0 && in.BackupHour <= 23, "backup_hour", "Bitte eine Stunde von 0 bis 23 eingeben.")
 	c.add(in.BackupKeep >= 1 && in.BackupKeep <= 365, "backup_keep", "Bitte 1 bis 365 eingeben.")
+	if err := s.readOutside(r, c, &in, old); err != nil {
+		return nil, err
+	}
 	if in.NtfyToken = strings.TrimSpace(in.NtfyToken); in.NtfyToken == "" && old.NtfyURL == in.NtfyURL {
 		if in.NtfyToken, err = s.Store.Secret(r.Context(), store.NtfyToken); err != nil {
 			return nil, err
@@ -1533,8 +1549,11 @@ func (s *Server) saveSettings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := outsideReady(in); err != nil {
+		return nil, err
+	}
 	if s.Demo && (in.MailOn || in.SMTPOn || in.AIOn || in.NtfyOn || in.TelegramOn || in.MapKey != "") {
-		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach und keiner KI.")
+		return nil, bad(http.StatusForbidden, "Die Demo verbindet sich mit keinem Postfach, keiner KI und keinem anderen Server.")
 	}
 	if err := s.Store.SetSecret(r.Context(), store.MailPassword, in.MailPassword); err != nil {
 		return nil, err
@@ -1552,6 +1571,12 @@ func (s *Server) saveSettings(r *request) (any, error) {
 		return nil, err
 	}
 	if err := s.Store.SetSecret(r.Context(), store.AIToken, in.AIToken); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.OutsidePassword, in.OutsidePassword); err != nil {
+		return nil, err
+	}
+	if err := s.Store.SetSecret(r.Context(), store.OutsideCipher, in.OutsideCipher); err != nil {
 		return nil, err
 	}
 	if err := s.Store.SaveSettings(r.Context(), in.Settings); err != nil {

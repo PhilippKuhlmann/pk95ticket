@@ -119,7 +119,12 @@ func (s *Store) EndProject(ctx context.Context, id int64, done bool) error {
 
 // DeleteProject removes a project. Its tickets stay.
 func (s *Store) DeleteProject(ctx context.Context, id int64) error {
-	return changed(s.db.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id))
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := changed(tx.ExecContext(ctx, "DELETE FROM projects WHERE id = ?", id)); err != nil {
+			return err
+		}
+		return s.follow(ctx, tx)
+	})
 }
 
 const nextRank = "(SELECT COALESCE(MAX(project_rank),0) + 1 FROM tickets WHERE project_id = ?)"
@@ -176,7 +181,10 @@ func (s *Store) PutIntoProject(ctx context.Context, ticket, project int64, autho
 			if _, err := tx.ExecContext(ctx, "UPDATE tickets SET project_id = NULL, project_rank = 0 WHERE id = ?", ticket); err != nil {
 				return err
 			}
-			return s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: "Aus dem Projekt „" + t.Project + "“ genommen"})
+			if err := s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: "Aus dem Projekt „" + t.Project + "“ genommen"}); err != nil {
+				return err
+			}
+			return s.follow(ctx, tx)
 		}
 		p, err := one(ctx, tx, scanProject, s.projectSelect()+"WHERE p.id = ?", project)
 		if err != nil {
@@ -188,7 +196,10 @@ func (s *Store) PutIntoProject(ctx context.Context, ticket, project int64, autho
 		if _, err := tx.ExecContext(ctx, "UPDATE tickets SET customer_id = ?, project_id = ?, project_rank = "+nextRank+" WHERE id = ?", null(p.CustomerID), project, project, ticket); err != nil {
 			return err
 		}
-		return s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: "Gehört zum Projekt " + p.Number + " " + p.Title})
+		if err := s.addEvent(ctx, tx, ticket, Event{Kind: "event", Author: author, Text: "Gehört zum Projekt " + p.Number + " " + p.Title}); err != nil {
+			return err
+		}
+		return s.follow(ctx, tx)
 	})
 }
 
@@ -226,6 +237,7 @@ func (s *Store) CopyProject(ctx context.Context, from int64, p Project, accepted
 		if err != nil {
 			return err
 		}
+		copies := map[int64]int64{}
 		for i, t := range old {
 			made, err := s.insertTicket(ctx, tx, Ticket{CustomerID: p.CustomerID, Title: t.Title, Description: t.Description, Status: StatusNew, Priority: t.Priority, Contact: c.Contact, Email: c.Email, Phone: c.Phone, Source: "project", Accepted: accepted})
 			if err != nil {
@@ -245,6 +257,25 @@ func (s *Store) CopyProject(ctx context.Context, from int64, p Project, accepted
 				}
 			}
 			if err := s.addEvent(ctx, tx, made, Event{Kind: "event", Author: author, Text: "Angelegt im Projekt " + ProjectNumber(id) + " " + p.Title}); err != nil {
+				return err
+			}
+			copies[t.ID] = made
+		}
+		order, err := list(ctx, tx, func(row func(...any) error, v *[2]int64) error { return row(&v[0], &v[1]) },
+			"SELECT a.ticket_id, a.after_id FROM ticket_after a JOIN tickets t ON t.id = a.ticket_id WHERE t.project_id = ?", from)
+		if err != nil {
+			return err
+		}
+		for _, v := range order {
+			if copies[v[0]] == 0 || copies[v[1]] == 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO ticket_after (ticket_id, after_id) VALUES (?,?)", copies[v[0]], copies[v[1]]); err != nil {
+				return err
+			}
+		}
+		for _, t := range old {
+			if err := s.restAfter(ctx, tx, copies[t.ID], author); err != nil {
 				return err
 			}
 		}

@@ -52,11 +52,14 @@ Features and rules for users: `README.md` (German, keep current).
 - A call (`web/call.js`, `api/day.go`) stays in the browser (`localStorage`) until it is saved with `AddCall`; the draft stores nothing.
 - A project (`store/projects.go`) is for us only: the portal knows nothing of it. All its tickets belong to its customer; who
   changes the customer of a ticket takes it out (`leaveProject`).
+- `ticket_after` (`store/order.go`): what comes before a ticket of a project. Until that is done it rests with `snooze` = `after`, so all that
+  treats resting tickets does it right. `follow` alone wakes them and tidies up; call it wherever a ticket may end or leave its project.
 - `appointments.kind`: `visit` (agreed with the customer) or `work` (reserved time). Work never reaches the portal, a mail or
   the AI and is no reaction. Who does not plan may only reserve own time (`mayPlan`).
 - `users.hours` (`store/workdays.go`): the working hours with a break. `Workdays` compares them with the times; only the past has
   gaps. There is one calendar (`web/week.js`): plans, times and gaps together, a plan that has its time by now only as a mark.
   Of others one sees what is planned (`PlannedDays`). `other_times` explain a gap without a ticket: never charged, never seen by a customer. Gaps of others: `RightJudge`.
+- `Hints` (`store/hints.go`) explains gaps by the traces in the history. Only for the own days: never show anybody when others did what.
 - `internal/roads` is the only way to the map service: addresses, no names, never where somebody is; customers with `no_map`
   not at all (the terms forbid personal data). Answers are kept in `places` and `drives`, also "not found". Default is `osm`:
   Nominatim and OSRM of FOSSGIS, run by volunteers. Keep to their rules: `pace` (one a second, ten a minute), one question at a
@@ -68,6 +71,8 @@ Features and rules for users: `README.md` (German, keep current).
   A stored secret is never sent to a server other than the one it was entered for.
 - `internal/notify`: a notice is written in the transaction of what it is about, `Deliver` sends it. Without
   `notify_details` no title or customer leaves the house. `internal/backup`: its test restores one, keep it that way.
+- `internal/backup/outside.go`: an encrypted copy (format `age`) by SFTP. Nothing leaves unencrypted, and the password goes only to a server
+  whose key a person has confirmed (`outside_key`); a changed key stops it. There it removes only files with our names.
 - Passkeys: `internal/api/passkeys.go`, as in PK95 Monitoring. `passkey_only` is lifted only by a new password from an
   administrator or `reset-login`.
 - `POST /api/alerts` takes the JSON webhook of PK95 Monitoring; the token belongs to one customer.

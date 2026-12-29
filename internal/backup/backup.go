@@ -1,4 +1,5 @@
-// Package backup writes everything into one file every night: database, files, mails and the key.
+// Package backup writes everything into one file every night: database, files, mails and the key. On
+// request another machine gets an encrypted copy of it.
 package backup
 
 import (
@@ -23,7 +24,8 @@ type Runner struct {
 	Dir   string // where they go; best a mounted folder of another machine
 	Off   bool   // demo
 
-	mu sync.Mutex
+	mu  sync.Mutex
+	out sync.Mutex // a copy outside takes its time, a new backup does not wait for it
 }
 
 // File is a finished backup.
@@ -60,6 +62,7 @@ func (r *Runner) Run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		r.step(ctx, time.Now())
+		r.copyOut(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return

@@ -328,6 +328,12 @@ ALTER TABLE watches2 RENAME TO watches;
 ALTER TABLE watch_spans2 RENAME TO watch_spans;
 CREATE INDEX watch_spans_watch ON watch_spans(watch_id);
 CREATE INDEX watches_user ON watches(user_id, ticket_id);
+`, `
+CREATE TABLE ticket_after (
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, after_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  PRIMARY KEY (ticket_id, after_id));
+CREATE INDEX ticket_after_after ON ticket_after(after_id);
+CREATE INDEX events_created ON events(created);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -519,6 +525,14 @@ type Settings struct {
 	BackupHour int  `json:"backup_hour"`
 	BackupKeep int  `json:"backup_keep"`
 
+	OutsideOn   bool   `json:"outside_on"` // an encrypted copy goes to another machine
+	OutsideHost string `json:"outside_host"`
+	OutsidePort int    `json:"outside_port"`
+	OutsideUser string `json:"outside_user"`
+	OutsideDir  string `json:"outside_dir"`
+	OutsideKeep int    `json:"outside_keep"`
+	OutsideKey  string `json:"outside_key"` // the public key a person has confirmed
+
 	SMTPOn       bool   `json:"smtp_on"`
 	SMTPHost     string `json:"smtp_host"`
 	SMTPPort     int    `json:"smtp_port"`
@@ -589,7 +603,7 @@ func DefaultSettings() Settings {
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30, RemindDays: 5,
 		SMTPPort: 465, SMTPSecurity: "tls", MapKind: "osm", MapFind: "https://nominatim.openstreetmap.org", MapRoute: "https://routing.openstreetmap.de/routed-car", MapURL: "https://api.heigit.org", MapTiles: true,
 		AITasks:      map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
-		NumberFormat: DefaultNumber, ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
+		NumberFormat: DefaultNumber, ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14, OutsidePort: 23, OutsideDir: "pk95ticket", OutsideKeep: 30}
 }
 
 // Settings reads the settings.
@@ -642,6 +656,9 @@ const (
 	NtfyToken     = "secret.ntfy_token"
 	TelegramToken = "secret.telegram_token"
 	MapKey        = "secret.map_key"
+
+	OutsidePassword = "secret.outside_password"
+	OutsideCipher   = "secret.outside_cipher" // what the copies are encrypted with
 )
 
 // Secret returns a stored secret, "" if there is none.
@@ -652,6 +669,14 @@ func (s *Store) Secret(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	return s.box.Unseal(name, sealed)
+}
+
+// AsOf does something as if it were another time. Only for the sample data, before anybody else is there.
+func (s *Store) AsOf(at time.Time, do func() error) error {
+	now := s.now
+	defer func() { s.now = now }()
+	s.now = func() time.Time { return at }
+	return do()
 }
 
 // SetSecret stores a secret encrypted; "" removes it.

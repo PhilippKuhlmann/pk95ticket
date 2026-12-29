@@ -28,6 +28,7 @@ SQLite, Oberfläche im PK95-Design.
 - **Mein Tag:** Termine, was zuerst dran ist, Erwähnungen und fehlende Zeiten. Techniker beginnen damit, alle anderen mit der
   Übersicht.
 - **Projekte** wie „Neuer Server“ mit eigenen Tickets darunter: Fortschritt, geplanter und gebrauchter Aufwand, Reihenfolge.
+  Ein Ticket kann auf andere warten: Es ruht, bis sie erledigt sind, und ist dann von selbst dran.
   Ein Projekt lässt sich als Vorlage für das nächste kopieren.
 - **Zeit einplanen:** Disposition oder Techniker legen den Aufwand eines Tickets fest und reservieren dafür Zeit im
   Einsatzplan. Die App schlägt freie Zeiten vor, lange Arbeiten verteilt sie auf mehrere Tage.
@@ -35,6 +36,7 @@ SQLite, Oberfläche im PK95-Design.
   „Arbeitszeiten“ (Disposition oder Administrator). Der Einsatzplan zeigt
   in einem Kalender, was geplant und was erfasst ist, und markiert, was noch fehlt. Jeder sieht zuerst seine eigene Woche. Ein Klick trägt die Zeit nach, auch gleich mit einem neuen Ticket; Büro oder Besprechung
   lassen sich ohne Ticket festhalten. Die Lücken anderer sieht nur, wer die Abrechnung prüft.
+  Hast du in einer Lücke etwas in einem Ticket gemacht, schlägt die App es vor. Solche Vorschläge sieht jeder nur für sich selbst.
 - **Fahrweg** im Ticket: Strecke, Dauer und Karte ab dem Büro, dazu wann es loszufahren gilt. „Losfahren“ und „Angekommen“
   erfassen die Fahrzeit, siehe unten.
 - **Anruf annehmen:** Ein Knopf startet die Uhr, du tippst Stichworte mit. Die KI macht daraus ein Ticket mit Zeit, das du
@@ -135,8 +137,20 @@ Jede Nacht ab 2 Uhr schreibt PK95 Ticket alles in eine Datei: Datenbank, Dateien
 die gespeicherten Passwörter nicht lesen lassen. Uhrzeit und Anzahl stehen unter **Einstellungen → Sicherung**. Die Datei
 enthält alle Zugangsdaten, behandle sie wie ein Passwort.
 
-Auf demselben Gerät schützt sie nur vor Versehen. Binde besser einen Ordner eines anderen Geräts ein und nenne ihn in
-`PK95TICKET_BACKUP_DIR`. Läuft PK95 Ticket als systemd-Dienst mit `ProtectSystem=strict`, muss der Ordner dort zusätzlich
+**Kopie nach draußen:** Auf demselben Gerät schützt eine Sicherung nur vor Versehen. Unter **Einstellungen → Sicherung → Kopie nach
+draußen** geht nach jeder Sicherung eine verschlüsselte Kopie per SFTP auf ein NAS oder eine Hetzner Storage Box.
+
+- **Server bestätigen:** Beim ersten „Verbindung prüfen“ zeigt die App den Fingerabdruck des Servers. Erst nach deiner Bestätigung bekommt
+  er das Passwort. Weist er sich später anders aus, bricht die App ab und meldet es.
+- **Passwort der Sicherung:** Damit wird verschlüsselt, mindestens 12 Zeichen. Schreib es außerhalb von PK95 Ticket auf. Ohne dieses
+  Passwort lässt sich keine Kopie öffnen.
+- **Eigener Ordner:** Jede Installation braucht ihren eigenen. Dort werden nur die eigenen Kopien aufgeräumt, andere Dateien bleiben liegen.
+- **Klappt es nicht,** kommt eine Benachrichtigung, danach versucht es die App jede Stunde wieder.
+
+**Eine Kopie öffnen:** `pk95ticket decrypt pk95ticket-20260101-020007.zip.age` fragt nach dem Passwort und legt die Zip-Datei daneben. Das Format
+ist [age](https://age-encryption.org), es geht also auch ohne PK95 Ticket: `age -d -o sicherung.zip pk95ticket-20260101-020007.zip.age`.
+
+Ein Ordner eines anderen Geräts lässt sich auch einbinden und in `PK95TICKET_BACKUP_DIR` nennen. Läuft PK95 Ticket als systemd-Dienst mit `ProtectSystem=strict`, muss der Ordner dort zusätzlich
 unter `ReadWritePaths=` stehen.
 
 **Zurückspielen:** Dienst anhalten, den Datenordner beiseitelegen, die Datei in einen neuen Datenordner entpacken, dem
