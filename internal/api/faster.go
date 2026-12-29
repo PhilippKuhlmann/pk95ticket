@@ -48,6 +48,8 @@ func (s *Server) fasterRoutes() {
 	s.handle("POST /api/tickets/{id}/solve", workers, s.solve)
 	s.handle("POST /api/tickets/{id}/summary", workers, s.summary)
 	s.handle("POST /api/events/{id}/chat", workers, s.goOn)
+	s.handle("POST /api/events/{id}/note", workers, s.chatNote)
+	s.handle("PUT /api/events/{id}/solved", workers, s.solveChat)
 	s.handle("DELETE /api/events/{id}", workers, func(r *request) (any, error) { return done(s.Store.DeleteAIEntry(r.Context(), r.id())) })
 }
 
@@ -419,18 +421,51 @@ func (s *Server) solve(r *request) (any, error) {
 	return created(s.Store.StartChat(context.WithoutCancel(r.Context()), d.ID, "KI, gefragt von "+r.user.Name, first))
 }
 
-const maxChat = 300 // lines of one conversation
+const (
+	maxChat      = 300 // lines of one conversation
+	maxChatFiles = 4   // with one message
+)
+
+// readChat reads what somebody says to the AI: JSON, or a form if files go along. What the AI cannot
+// read is refused here, so nobody waits for an answer to something it never saw.
+func (s *Server) readChat(r *request) (text string, files []store.Upload, err error) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		var fields map[string]string
+		fields, files, err = readForm(r, maxReplyFiles, "Die Anhänge sind zusammen größer als 20 MB.")
+		text = fields["text"]
+	} else {
+		var in struct{ Text string }
+		in, err = decode[struct{ Text string }](r)
+		text = in.Text
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	c := checks{}
+	if text = c.limit("text", text, 4000); len(files) == 0 {
+		text = c.require("text", text, 4000, "Schreib, was herauskam oder was du wissen willst.")
+	}
+	c.add(len(files) <= maxChatFiles, "files", fmt.Sprintf("Bitte höchstens %d Anhänge auf einmal.", maxChatFiles))
+	for _, f := range files {
+		picture, words := ai.Read(f.Data)
+		c.add(picture != nil || words != "", "files", "„"+f.Name+"“ kann die KI nicht lesen. Sie versteht Bilder (PNG und JPEG, bis 5 MB) und Textdateien wie Protokolle. Von allem anderen hilft ein Screenshot.")
+		if picture == nil {
+			continue
+		}
+		sees, model, err := s.AI.Sees(r.Context())
+		if err != nil {
+			return "", nil, err
+		}
+		c.add(sees, "files", "Das Modell „"+model+"“ kann keine Bilder lesen. Beschreib, was darauf steht, oder lass unter Einstellungen → KI ein anderes Modell eintragen.")
+	}
+	return text, files, c.err()
+}
 
 // goOn answers a technician who tried the suggestion. Question and answer are stored together: if the
 // AI fails, the question is still in the browser.
 func (s *Server) goOn(r *request) (any, error) {
-	in, err := decode[struct{ Text string }](r)
+	text, files, err := s.readChat(r)
 	if err != nil {
-		return nil, err
-	}
-	c := checks{}
-	in.Text = c.require("text", in.Text, 4000, "Schreib, was herauskam oder was du wissen willst.")
-	if err := c.err(); err != nil {
 		return nil, err
 	}
 	ticket, talk, err := s.Store.Chat(r.Context(), r.id())
@@ -444,19 +479,51 @@ func (s *Server) goOn(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var turns []ai.Turn
-	for _, m := range talk {
-		turns = append(turns, ai.Turn{Own: m.Own, Text: m.Text})
-	}
-	answer, err := s.suggest(r, d, append(turns, ai.Turn{Own: true, Text: in.Text}))
+	answer, err := s.suggest(r, d, s.AI.Turns(talk, text, files))
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Store.AddToChat(context.WithoutCancel(r.Context()), r.id(), r.user.Name, in.Text, answer); err != nil {
+	if err := s.Store.AddToChat(context.WithoutCancel(r.Context()), r.id(), r.user.Name, text, files, answer); err != nil {
 		return nil, err
 	}
 	_, talk, err = s.Store.Chat(r.Context(), r.id())
 	return talk, err
+}
+
+// chatNote sums up a conversation for the history.
+func (s *Server) chatNote(r *request) (any, error) {
+	ticket, talk, err := s.Store.Chat(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.openTicket(r, ticket)
+	if err != nil {
+		return nil, err
+	}
+	var solved int64
+	for _, e := range d.Events {
+		if e.ID == r.id() {
+			solved = e.Solved
+		}
+	}
+	last := talk[len(talk)-1].ID
+	if last == 0 || (len(talk) < 3 && solved == 0) {
+		return nil, bad(http.StatusConflict, "In diesem Gespräch gibt es noch nichts zusammenzufassen.")
+	}
+	text, err := s.AI.ChatNote(r.Context(), r.user.ID, d, assist.Talk(talk), solved != 0)
+	if err != nil {
+		return nil, aiProblem(err, "Die Kurzfassung der Lösungssuche ist ausgeschaltet.")
+	}
+	stored, err := s.Store.SumUpChat(context.WithoutCancel(r.Context()), r.id(), last, solved, text)
+	return object{"text": text, "last": last, "stored": stored}, err
+}
+
+func (s *Server) solveChat(r *request) (any, error) {
+	in, err := decode[struct{ Solved bool }](r)
+	if err != nil {
+		return nil, err
+	}
+	return done(s.Store.SolveChat(r.Context(), r.id(), in.Solved))
 }
 
 func (s *Server) summary(r *request) (any, error) {

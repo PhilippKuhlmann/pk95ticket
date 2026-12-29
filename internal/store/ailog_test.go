@@ -97,7 +97,7 @@ func TestOldSuggestionGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddToChat(ctx, old, "Max", "Er läuft.", ChatMessage{Text: "Dann das Netz.", Options: []string{"Ja", "Nein"}}); err != nil {
+	if err := st.AddToChat(ctx, old, "Max", "Er läuft.", nil, ChatMessage{Text: "Dann das Netz.", Options: []string{"Ja", "Nein"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, talk, err := st.Chat(ctx, old)
@@ -107,5 +107,55 @@ func TestOldSuggestionGoesOn(t *testing.T) {
 	summary, _ := st.AddAIEntry(ctx, ticket, "KI", "Zusammenfassung der KI\n\nText")
 	if _, _, err := st.Chat(ctx, summary); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a summary is no conversation: %v", err)
+	}
+}
+
+// What helped in a conversation is work that similar tickets learn from; what did not is not.
+func TestSolvedChatHelpsLater(t *testing.T) {
+	st, _ := open(t, "2027-01-04 08:00")
+	ctx := context.Background()
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ticket, err := st.AddTicket(ctx, Ticket{Title: "x", Status: StatusOpen, Priority: "normal"}, "x")
+	ok(err)
+	chat, err := st.StartChat(ctx, ticket, "KI", ChatMessage{Text: "Kabel prüfen"})
+	ok(err)
+	_, talk, err := st.Chat(ctx, chat)
+	ok(err)
+	sum := func(solved int64) bool {
+		t.Helper()
+		stored, err := st.SumUpChat(ctx, chat, talk[0].ID, solved, "Das Kabel war lose.")
+		ok(err)
+		return stored
+	}
+	if !sum(0) {
+		t.Error("not stored")
+	}
+	v, err := st.Ticket(ctx, ticket)
+	ok(err)
+	v.Status = StatusDone
+	ok(st.UpdateTicket(ctx, *v, "x"))
+	work := func() string {
+		t.Helper()
+		list, err := st.Solved(ctx, 10)
+		ok(err)
+		return list[0].Work
+	}
+	if work() != "" {
+		t.Errorf("nobody said that it helped: %q", work())
+	}
+	ok(st.SolveChat(ctx, chat, true))
+	if sum(0) || work() != "" {
+		t.Error("a summary from before it was solved is out of date")
+	}
+	if !sum(talk[0].ID) {
+		t.Error("not stored")
+	}
+	if work() != "Das Kabel war lose." {
+		t.Errorf("work: %q", work())
 	}
 }

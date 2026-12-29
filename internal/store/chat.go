@@ -18,6 +18,7 @@ type ChatMessage struct {
 	Text    string   `json:"text"`
 	Created int64    `json:"created"`
 	Options []string `json:"options"` // short answers to click on
+	Files   []File   `json:"files"`   // what was shown to the AI with it
 }
 
 func scanChat(row func(...any) error, m *ChatMessage) error {
@@ -29,6 +30,18 @@ func scanChat(row func(...any) error, m *ChatMessage) error {
 }
 
 const chatSelect = "SELECT m.id, m.event_id, m.own, m.author, m.text, m.created, m.options FROM chat m "
+
+// withFiles hands every message its files.
+func withFiles(talk []ChatMessage, files []File) {
+	for i := range talk {
+		talk[i].Files = []File{}
+		for _, f := range files {
+			if f.ChatID != 0 && f.ChatID == talk[i].ID {
+				talk[i].Files = append(talk[i].Files, f)
+			}
+		}
+	}
+}
 
 func addChat(ctx context.Context, q querier, m ChatMessage) error {
 	options, err := json.Marshal(append([]string{}, m.Options...))
@@ -83,18 +96,34 @@ func chat(ctx context.Context, q querier, event int64) (ticket int64, out []Chat
 	if err != nil {
 		return 0, nil, err
 	}
-	if out, err = list(ctx, q, scanChat, chatSelect+"WHERE m.event_id = ? ORDER BY m.id", event); err != nil || len(out) > 0 {
+	if out, err = list(ctx, q, scanChat, chatSelect+"WHERE m.event_id = ? ORDER BY m.id", event); err != nil {
+		return 0, nil, err
+	}
+	if len(out) > 0 {
+		files, err := list(ctx, q, scanFile, fileSelect+"WHERE event_id = ? ORDER BY id", event)
+		withFiles(out, files)
 		return ticket, out, err
 	}
 	head, first, _ := strings.Cut(text, "\n\n")
 	if head != oldChatHead {
 		return 0, nil, ErrNotFound // a summary
 	}
-	return ticket, []ChatMessage{{EventID: event, Author: "KI", Text: first, Created: created}}, nil
+	return ticket, []ChatMessage{{EventID: event, Author: "KI", Text: first, Created: created, Files: []File{}}}, nil
 }
 
-// AddToChat adds a question and its answer.
-func (s *Store) AddToChat(ctx context.Context, event int64, author, question string, answer ChatMessage) error {
+// AddToChat adds a question with its files, and the answer.
+func (s *Store) AddToChat(ctx context.Context, event int64, author, question string, uploads []Upload, answer ChatMessage) error {
+	files, err := s.writeFiles(uploads)
+	if err == nil {
+		err = s.addToChat(ctx, event, author, question, files, answer)
+	}
+	if err != nil {
+		s.dropFiles(pathsOf(files))
+	}
+	return err
+}
+
+func (s *Store) addToChat(ctx context.Context, event int64, author, question string, files []File, answer ChatMessage) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		ticket, old, err := chat(ctx, tx, event)
 		if err != nil {
@@ -113,7 +142,80 @@ func (s *Store) AddToChat(ctx context.Context, event int64, author, question str
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE tickets SET updated = ? WHERE id = ?", now, ticket)
-		return err
+		for _, f := range files {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO files (ticket_id, event_id, chat_id, name, mime, size, path, created)
+				VALUES (?,?,(SELECT MAX(id) FROM chat WHERE event_id = ? AND own = 1),?,?,?,?,?)`, ticket, event, event, f.Name, f.Mime, f.Size, f.Path, now); err != nil {
+				return err
+			}
+		}
+		// whoever goes on asking has not solved it yet
+		return s.chatChanged(ctx, tx, event, ticket, "chat_solved = 0")
 	})
+}
+
+func (s *Store) chatChanged(ctx context.Context, tx *sql.Tx, event, ticket int64, set string, args ...any) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE events SET "+set+" WHERE id = ?", append(args, event)...); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE tickets SET updated = ? WHERE id = ?", s.now().Unix(), ticket)
+	return err
+}
+
+// SumUpChat stores what came of a conversation up to its message last. If somebody has said
+// meanwhile that it is solved, or no longer, the text is out of date and not stored.
+func (s *Store) SumUpChat(ctx context.Context, event, last, solved int64, text string) (stored bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		ticket, _, err := chat(ctx, tx, event)
+		if err != nil {
+			return err
+		}
+		if err := unlocked(ctx, tx, ticket); err != nil {
+			return err
+		}
+		var now int64
+		if err := tx.QueryRowContext(ctx, "SELECT chat_solved FROM events WHERE id = ?", event).Scan(&now); err != nil || now != solved {
+			return err
+		}
+		stored = true
+		return s.chatChanged(ctx, tx, event, ticket, "text = ?, chat_summed = ?", ChatHead+"\n\n"+text, last)
+	})
+	return stored && err == nil, err
+}
+
+// SolveChat notes that the latest answer of the AI solved the problem, or takes that back. The
+// summary then says something else, so it is out of date.
+func (s *Store) SolveChat(ctx context.Context, event int64, solved bool) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		ticket, talk, err := chat(ctx, tx, event)
+		if err != nil {
+			return err
+		}
+		if err := unlocked(ctx, tx, ticket); err != nil {
+			return err
+		}
+		if len(talk) == 1 && talk[0].ID == 0 {
+			if err := addChat(ctx, tx, talk[0]); err != nil {
+				return err
+			}
+			if _, talk, err = chat(ctx, tx, event); err != nil {
+				return err
+			}
+		}
+		var last int64
+		for _, m := range talk {
+			if solved && !m.Own {
+				last = m.ID
+			}
+		}
+		return s.chatChanged(ctx, tx, event, ticket, "chat_solved = ?, chat_summed = 0", last)
+	})
+}
+
+// chatNote is the summary in the text of an entry, "" if there is none.
+func chatNote(text string) string {
+	head, note, _ := strings.Cut(text, "\n\n")
+	if head != ChatHead {
+		return ""
+	}
+	return strings.TrimSpace(note)
 }

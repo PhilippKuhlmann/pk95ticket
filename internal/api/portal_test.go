@@ -129,11 +129,19 @@ func TestPortalKeepsSecrets(t *testing.T) {
 		}
 	}
 
+	chat, err := admin.st.StartChat(ctx, ticket, "KI", store.ChatMessage{Text: "SECRET step"})
+	if err == nil {
+		err = admin.st.AddToChat(ctx, chat, "Technik", "SECRET answer", upload, store.ChatMessage{Text: "SECRET next step"})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	_, raw := boss.raw(path)
 	if strings.Contains(raw, "SECRET") || strings.Contains(raw, "vertrag") || !strings.Contains(raw, "Hello customer") || !strings.Contains(raw, "plan.txt") {
 		t.Errorf("what the customer gets: %s", raw)
 	}
-	for id, want := range map[int]int{1: 404, 2: 404, 3: 200} { // uploaded inside, sent to a supplier, sent to them
+	for id, want := range map[int]int{1: 404, 2: 404, 3: 200, 4: 404} { // uploaded inside, sent to a supplier, sent to them, shown to the AI
 		if code, body := boss.raw(fmt.Sprintf("%s/files/%d", path, id)); code != want || strings.Contains(body, "SECRET") {
 			t.Errorf("file %d: %d %s", id, code, body)
 		}

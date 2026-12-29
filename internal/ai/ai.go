@@ -60,12 +60,36 @@ type Prompt struct {
 	Schema any // the response_format, nil for plain text
 	Images []Image
 	Turns  []Turn // what was said after User, the first of them by the model
+	Blind  bool   // the model cannot read pictures: none goes along
 }
 
 // Turn is a further line of a conversation.
 type Turn struct {
-	Own  bool // of a person
-	Text string
+	Own    bool // of a person
+	Text   string
+	Files  string  // the text of attached files, ready to read
+	Images []Image // attached pictures
+}
+
+// said is the text of a turn. A picture that does not go along is named: else the model guesses.
+func (t Turn) said(images bool) string {
+	text := strings.TrimSpace(t.Text + t.Files)
+	if !images && len(t.Images) > 0 {
+		text += "\n[Du siehst das Bild dazu nicht, es ließ sich nicht übertragen. Sag das, statt zu raten.]"
+	}
+	return text
+}
+
+// Pictures counts what goes along.
+func (p Prompt) Pictures() int {
+	n := len(p.Images)
+	for _, t := range p.Turns {
+		n += len(t.Images)
+	}
+	if p.Blind {
+		return 0
+	}
+	return n
 }
 
 // Asked is everything the model is asked, for the log.
@@ -76,7 +100,7 @@ func (p Prompt) Asked() string {
 		if t.Own {
 			who = "Techniker"
 		}
-		text += "\n\n[" + who + "]\n" + t.Text
+		text += "\n\n[" + who + "]\n" + t.said(!p.Blind)
 	}
 	return text
 }
@@ -99,7 +123,7 @@ func (c *Client) Chat(ctx context.Context, p Prompt) (string, Usage, error) {
 	}
 	text, usage, err := c.chat(ctx, body)
 	var e *Error
-	if len(p.Images) > 0 && errors.As(err, &e) && refusesImages(e.Code) {
+	if p.Pictures() > 0 && errors.As(err, &e) && refusesImages(e.Code) {
 		// the text alone is better than nothing
 		body["messages"] = p.messages(false)
 		text, usage, err = c.chat(ctx, body)

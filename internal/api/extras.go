@@ -313,41 +313,39 @@ func readReply(r *request) (replyInput, error) {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		return decode[replyInput](r)
 	}
-	var in replyInput
+	fields, files, err := readForm(r, maxReplyFiles, "Die Anhänge sind zusammen größer als 20 MB. So große E-Mails nehmen viele Server nicht an.")
+	in := replyInput{To: fields["to"], Subject: fields["subject"], Text: fields["text"], files: files}
+	in.Appointment, _ = strconv.ParseInt(fields["appointment"], 10, 64)
+	return in, err
+}
+
+// readForm reads the fields and files of a form. limit is for all files together.
+func readForm(r *request, limit int, tooLarge string) (map[string]string, []store.Upload, error) {
 	parts, err := r.MultipartReader()
 	if err != nil {
-		return in, bad(http.StatusBadRequest, "Die Anfrage war nicht lesbar.")
+		return nil, nil, bad(http.StatusBadRequest, "Die Anfrage war nicht lesbar.")
 	}
-	size := 0
+	fields, files, size := map[string]string{}, []store.Upload{}, 0
 	for {
 		p, err := parts.NextPart()
 		if errors.Is(err, io.EOF) {
-			return in, nil
+			return fields, files, nil
 		}
 		if err != nil {
-			return in, err
+			return nil, nil, err
 		}
 		data, err := io.ReadAll(p)
 		if err != nil {
-			return in, err
+			return nil, nil, err
 		}
-		if p.FileName() != "" {
-			if size += len(data); size > maxReplyFiles {
-				return in, bad(http.StatusRequestEntityTooLarge, "Die Anhänge sind zusammen größer als 20 MB. So große E-Mails nehmen viele Server nicht an.")
-			}
-			in.files = append(in.files, inbox.Upload(p.FileName(), p.Header.Get("Content-Type"), data))
+		if p.FileName() == "" {
+			fields[p.FormName()] = string(data)
 			continue
 		}
-		switch p.FormName() {
-		case "to":
-			in.To = string(data)
-		case "subject":
-			in.Subject = string(data)
-		case "text":
-			in.Text = string(data)
-		case "appointment":
-			in.Appointment, _ = strconv.ParseInt(string(data), 10, 64)
+		if size += len(data); size > limit {
+			return nil, nil, bad(http.StatusRequestEntityTooLarge, tooLarge)
 		}
+		files = append(files, inbox.Upload(p.FileName(), p.Header.Get("Content-Type"), data))
 	}
 }
 

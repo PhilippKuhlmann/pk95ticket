@@ -30,7 +30,8 @@ SQLite, Oberfläche im PK95-Design.
 - **Einsatzplan als Kalender-Abo** auf Handy und Computer, mit Urlaub und Abwesenheiten. Termine gehen als Kalenderdatei
   mit in die E-Mail, im Portal sagen Kunden zu oder wünschen einen anderen.
 - **Hilfe der KI** auf Knopfdruck: Im Chatfenster grenzt sie den Fehler mit dir ein, eine Frage nach der anderen, einfache
-  Dinge zuerst. Dabei nutzt sie, was in ähnlichen Tickets geholfen hat. Lange Tickets fasst sie zusammen.
+  Dinge zuerst. Screenshots, Fotos und Protokolldateien hängst du dort an oder fügst sie ein. Dabei nutzt sie, was in ähnlichen Tickets geholfen hat. Danach
+  steht eine Kurzfassung im Verlauf; was das Problem gelöst hat, hakst du an. Lange Tickets fasst sie zusammen.
   Beides steht danach als „KI“ gekennzeichnet im Verlauf und lässt sich dort löschen. Kunden sehen es nicht.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige

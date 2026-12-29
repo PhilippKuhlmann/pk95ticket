@@ -3,7 +3,7 @@ import * as c from './core.js';
 import { watchOf, watchButtons, loadWatches, stopWatch } from './watch.js';
 import { editAppointment, appointmentText } from './dispatch.js';
 import { quotaBar, quotaLeft } from './contracts.js';
-import { solve, sumUp, entry, openChat, lastChat } from './helper.js';
+import { solve, sumUp, entry, openChat, lastChat, sumUpChat, setSolved } from './helper.js';
 import { ticketActions, onTicketActions } from './customer.js';
 const { html, icon, api, state, isAdmin, can, field, input, area, select, check, dialog, toast, oops, hours, amount, day, when } = c;
 
@@ -431,7 +431,8 @@ export async function detail(page, { params, title }) {
     start: async () => { await api('POST', `/tickets/${t.id}/watch`, {}); await loadWatches(); return true; },
     pause: async () => { await api('POST', `/watches/${watch.id}/pause`); await loadWatches(); return true; },
     stop: async () => { const services = await api('GET', '/services'), next = position(String(watch.position_id)) || nextService(t); return stopWatch(watchOf(t.id), serviceOptions(t, services, next ? `p${next.id}` : ''), planned(next), { button: polishButton, ready: polish }); },
-    chat: (id) => openChat(t, t.events.find((e) => String(e.id) === id)), 'drop-ai': (id) => remove('Eintrag der KI löschen?', `/events/${id}`)(),
+    'chat-note': (id) => { sumUpChat(Number(id)); },
+    chat: (id) => openChat(t, t.events.find((e) => String(e.id) === id)), 'drop-ai': (id) => remove('Eintrag der KI löschen?', `/events/${id}`, `${t.files.some((f) => f.chat_id && String(f.event_id) === id) ? 'Auch die Anhänge aus diesem Gespräch werden gelöscht. ' : ''}Das lässt sich nicht rückgängig machen.`)(),
     solve: () => solve(t), summary: (id, b) => sumUp(t, b),
     link: () => pickTicket(t, 'Mit Ticket verknüpfen', 'Verknüpfen', (id) => api('POST', `/tickets/${t.id}/links`, { ticket: id })), unlink: async (id) => { await api('DELETE', `/tickets/${t.id}/links/${id}`); return true; },
     merge: async () => { const into = await pickTicket(t, 'Zusammenführen mit', 'Zusammenführen', (id) => api('POST', `/tickets/${t.id}/merge`, { into: id }), true); if (into) { toast('Zusammengeführt.'); go(`/tickets/${into}`); } },
@@ -455,6 +456,12 @@ export async function detail(page, { params, title }) {
     try { if (await actions[b.dataset.act](b.dataset.id, b)) reload(); } catch (error) { oops(error); }
   });
   page.addEventListener('change', async (e) => {
+    const s = e.target.closest('[data-solved]');
+    if (s) {
+      const id = Number(s.dataset.solved);
+      try { await setSolved(id, s.checked); if (s.checked || t.events.find((x) => x.id === id).chat?.length > 2) sumUpChat(id); reload(); } catch (error) { s.checked = !s.checked; oops(error); }
+      return;
+    }
     const k = e.target.closest('[data-task]');
     if (!k) return;
     try { await api('PUT', `/tasks/${k.dataset.task}`, { done: k.checked }); reload(); } catch (error) { k.checked = !k.checked; oops(error); }
@@ -492,11 +499,12 @@ async function pickTicket(t, title, button, run, merge) {
 }
 
 /** What came or went with a mail: pictures as such, everything else by name. */
-export const attachments = (t, e) => {
-  const all = t.files.filter((f) => f.event_id === e.id), seen = all.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.mime)), rest = all.filter((f) => !seen.includes(f));
+export const attachments = (t, e) => shown(t.files.filter((f) => f.event_id === e.id && !f.chat_id)); // those stand at their message
+export const shown = (all) => {
+  const seen = all.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.mime)), rest = all.filter((f) => !seen.includes(f));
   return html`${seen.length ? html`<div class="tk-pictures">${seen.map((f) => html`<a href="/api/files/${f.id}" target="_blank" rel="noopener"><img src="/api/files/${f.id}" alt="${f.name}" loading="lazy"></a>`)}</div>` : ''}${rest.length ? html`<div class="pk-actions tk-files">${rest.map((f) => html`<a class="pk-link" href="/api/files/${f.id}" target="_blank" rel="noopener">${f.name}</a><small>${c.fileSize(f.size)}</small>`)}</div>` : ''}`;
 };
-const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}`;
+const fileLine = (f) => `${c.fileSize(f.size)}, ${when(f.created)}${f.chat_id ? ', aus dem Gespräch mit der KI' : ''}`;
 
 /** The address in "Name <address>". */
 const sender = (author) => author.match(/<([^<>]+)>$/)?.[1] || author;

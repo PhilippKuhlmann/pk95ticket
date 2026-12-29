@@ -78,6 +78,9 @@ var Tasks = []Task{
 	{ID: store.AISummary, Name: "Ticket zusammenfassen", Text: "Auf Knopfdruck im Ticket. Das Ergebnis steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Tätigkeiten, offene Punkte der Checkliste und Termine, keine internen Notizen.",
 		Hint:  "Höchstens vier Sätze.\nNenne immer den nächsten Schritt zuerst.",
 		Rules: ai.SummaryRules, Fixed: ai.SummaryFixed},
+	{ID: store.AIChatNote, Name: "Lösungssuche festhalten", Text: "Schreibt eine Kurzfassung in den Verlauf, wenn du das Chatfenster der Lösungssuche schließt. An die KI gehen der Titel des Tickets und das Gespräch.",
+		Hint:  "Höchstens vier Sätze.\nNenne die Lösung im ersten Satz.",
+		Rules: ai.ChatNoteRules, Fixed: ai.ChatNoteFixed},
 }
 
 // ErrOff: this use of the AI is switched off.
@@ -123,9 +126,10 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	if m := set.AITasks[job.Task].Model; m != "" {
 		model = m
 	}
-	if !set.AIImages || !ai.Sees(model) {
+	if !set.AIImages { // those of mails; what somebody attaches in a conversation is meant to be seen
 		p.Images = nil
 	}
+	p.Blind = !ai.Sees(model)
 	start := time.Now()
 	client := &ai.Client{URL: set.AIURL, Token: token, Model: model}
 	own := set.AITasks[job.Task]
@@ -140,7 +144,7 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	}
 	call := store.AICall{Task: job.Task, Model: model, UserID: job.UserID, TicketID: job.TicketID, MailID: job.MailID,
 		Input: usage.Input, Cached: usage.Cached, Output: usage.Output, Duration: time.Since(start).Milliseconds(), Cost: Cost(set.AIPrices, model, usage), Result: result,
-		Text: &store.AIText{Rules: p.System, Question: p.Asked(), Images: len(p.Images), Answer: answer}}
+		Text: &store.AIText{Rules: p.System, Question: p.Asked(), Images: p.Pictures(), Answer: answer}}
 	var failed *ai.Error
 	switch {
 	case errors.As(err, &failed):

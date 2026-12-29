@@ -315,12 +315,49 @@ func TestAIHelp(t *testing.T) {
 		}
 	}
 	tech.do("POST", fmt.Sprintf("/api/events/%d/chat", entry+1), object{"text": "x"}, 404) // the summary
+
+	// what came of it, and what solved it
+	note, solved := fmt.Sprintf("/api/events/%d/note", entry), fmt.Sprintf("/api/events/%d/solved", entry)
+	state := func() map[string]any {
+		t.Helper()
+		for _, x := range tech.do("GET", ticketPath(id), nil, 200)["events"].([]any) {
+			if e := x.(map[string]any); e["id"] == float64(entry) {
+				return e
+			}
+		}
+		return nil
+	}
+	text = "Der Dienst startete nicht."
+	tech.do("POST", note, nil, 200)
+	if e := state(); e["text"] != store.ChatHead+"\n\n"+text || e["summed"] != true || e["solved"] != 0.0 || len(e["chat"].([]any)) != 5 {
+		t.Errorf("summed up: %v", e)
+	}
+	if !strings.Contains(asked, "Er startet nicht.") || !strings.Contains(asked, "noch nicht als gel") || strings.Contains(asked, "INTERN") {
+		t.Errorf("what the AI sums up: %s", asked)
+	}
+	tech.do("PUT", solved, object{"solved": true}, 200)
+	e = state()
+	last := e["chat"].([]any)[4].(map[string]any)
+	if e["solved"] != last["id"] || e["summed"] != false {
+		t.Errorf("the latest answer solved it, the summary is out of date: %v", e)
+	}
+	tech.do("POST", note, nil, 200)
+	if !strings.Contains(asked, "letzte Vorschlag hat das Problem gel") {
+		t.Errorf("the AI knows that it is solved: %s", asked)
+	}
+	text = `{"message": "Noch was.", "next": "", "options": [], "steps": [], "cases": []}`
+	tech.do("POST", talk, object{"text": "Doch nicht"}, 200)
+	if e := state(); e["solved"] != 0.0 || e["summed"] != false {
+		t.Errorf("whoever goes on asking has not solved it: %v", e)
+	}
+	tech.do("POST", fmt.Sprintf("/api/events/%d/note", entry+1), nil, 404)
+	tech.do("PUT", fmt.Sprintf("/api/events/%d/solved", entry+1), object{"solved": true}, 404)
 	text = "Die Datenbank fällt aus."
 
 	// it is for us only
 	admin.portalOn()
 	boss := admin.contact(mine, "boss", true)
-	if _, raw := boss.raw(fmt.Sprintf("/api/portal/tickets/%d", id)); strings.Contains(raw, "KI") || strings.Contains(raw, "Datenbank fällt aus") || strings.Contains(raw, "Er startet nicht") {
+	if _, raw := boss.raw(fmt.Sprintf("/api/portal/tickets/%d", id)); strings.Contains(raw, "KI") || strings.Contains(raw, "Datenbank fällt aus") || strings.Contains(raw, "startet nicht") {
 		t.Errorf("the customer sees it: %s", raw)
 	}
 	// nonsense may go, but nothing else of the history

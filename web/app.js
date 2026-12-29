@@ -130,6 +130,8 @@ export function go(path, replace) {
 }
 document.addEventListener('tk-go', (e) => go(e.detail.path, e.detail.replace));
 document.addEventListener('tk-reload', () => show());
+// a page brought itself up to date: that is no news
+document.addEventListener('tk-seen', () => api('GET', '/pulse').then((p) => { rev = p.rev; }).catch(() => {}));
 window.addEventListener('popstate', () => { if (state.user) show(); });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');

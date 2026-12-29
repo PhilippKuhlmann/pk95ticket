@@ -257,6 +257,12 @@ CREATE TABLE chat (
 CREATE INDEX chat_event ON chat(event_id);
 `, `
 ALTER TABLE chat ADD COLUMN options TEXT NOT NULL DEFAULT '[]';
+`, `
+ALTER TABLE events ADD COLUMN chat_summed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN chat_solved INTEGER NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE files ADD COLUMN chat_id INTEGER REFERENCES chat(id) ON DELETE SET NULL;
+CREATE INDEX files_chat ON files(chat_id);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -469,13 +475,14 @@ type Price struct {
 
 // Uses of the AI. AICheck is the test in the settings.
 const (
-	AIMail    = "mail_ticket"
-	AIReply   = "reply_draft"
-	AIAsk     = "follow_up"
-	AIPolish  = "polish"
-	AISolve   = "solve"
-	AISummary = "summary"
-	AICheck   = "check"
+	AIMail     = "mail_ticket"
+	AIReply    = "reply_draft"
+	AIAsk      = "follow_up"
+	AIPolish   = "polish"
+	AISolve    = "solve"
+	AISummary  = "summary"
+	AIChatNote = "chat_note"
+	AICheck    = "check"
 )
 
 // hetznerPrices are those of https://www.hetzner.com/ai/inference-api in December 2026.
@@ -496,7 +503,7 @@ func DefaultSettings() Settings {
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30,
 		SMTPPort: 465, SMTPSecurity: "tls",
-		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}},
+		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}},
 		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
 

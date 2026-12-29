@@ -178,7 +178,11 @@ type Event struct {
 	Text    string `json:"text"`
 	Created int64  `json:"created"`
 
-	Chat []ChatMessage `json:"chat,omitempty"` // with the AI, further than its first answer
+	// a conversation with the AI
+	Chat   []ChatMessage `json:"chat,omitempty"`
+	Summed bool          `json:"summed"` // the text sums up all of it
+	Solved int64         `json:"solved"` // the message that solved the problem, 0 = none
+	summed int64
 }
 
 func (s *Store) addEvent(ctx context.Context, q querier, ticket int64, e Event) error {
@@ -212,8 +216,10 @@ func (s *Store) AddAIEntry(ctx context.Context, ticket int64, author, text strin
 }
 
 // DeleteAIEntry removes one again. Everything else in the history stays for good.
+// The files that were shown to the AI in it go too.
 func (s *Store) DeleteAIEntry(ctx context.Context, id int64) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	var files []File
+	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var ticket int64
 		err := tx.QueryRowContext(ctx, "SELECT ticket_id FROM events WHERE id = ? AND kind = 'ai'", id).Scan(&ticket)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -225,12 +231,22 @@ func (s *Store) DeleteAIEntry(ctx context.Context, id int64) error {
 		if err := unlocked(ctx, tx, ticket); err != nil {
 			return err
 		}
+		if files, err = list(ctx, tx, scanFile, fileSelect+"WHERE event_id = ?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM files WHERE event_id = ?", id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM events WHERE id = ?", id); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE tickets SET updated = ? WHERE id = ?", s.now().Unix(), ticket)
 		return err
 	})
+	if err == nil {
+		s.dropFiles(pathsOf(files))
+	}
+	return err
 }
 
 func (s *Store) insertTicket(ctx context.Context, q querier, t Ticket) (int64, error) {
@@ -632,6 +648,7 @@ type File struct {
 	ID       int64  `json:"id"`
 	TicketID int64  `json:"ticket_id"`
 	EventID  int64  `json:"event_id"` // the mail it came or went with, 0 = uploaded
+	ChatID   int64  `json:"chat_id"`  // the line of a conversation with the AI it belongs to
 	Name     string `json:"name"`
 	Mime     string `json:"mime"`
 	Size     int64  `json:"size"`
@@ -639,10 +656,10 @@ type File struct {
 	Created  int64  `json:"created"`
 }
 
-const fileSelect = "SELECT id, ticket_id, COALESCE(event_id,0), name, mime, size, path, created FROM files "
+const fileSelect = "SELECT id, ticket_id, COALESCE(event_id,0), COALESCE(chat_id,0), name, mime, size, path, created FROM files "
 
 func scanFile(row func(...any) error, f *File) error {
-	return row(&f.ID, &f.TicketID, &f.EventID, &f.Name, &f.Mime, &f.Size, &f.Path, &f.Created)
+	return row(&f.ID, &f.TicketID, &f.EventID, &f.ChatID, &f.Name, &f.Mime, &f.Size, &f.Path, &f.Created)
 }
 
 // Upload is a file on its way into a ticket.
@@ -788,8 +805,8 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 		return nil, err
 	}
 	if d.Events, err = list(ctx, q, func(row func(...any) error, e *Event) error {
-		return row(&e.ID, &e.Kind, &e.Author, &e.Text, &e.Created)
-	}, "SELECT id, kind, author, text, created FROM events WHERE ticket_id = ? ORDER BY id DESC", id); err != nil {
+		return row(&e.ID, &e.Kind, &e.Author, &e.Text, &e.Created, &e.summed, &e.Solved)
+	}, "SELECT id, kind, author, text, created, chat_summed, chat_solved FROM events WHERE ticket_id = ? ORDER BY id DESC", id); err != nil {
 		return nil, err
 	}
 	talk, err := list(ctx, q, scanChat, chatSelect+"JOIN events e ON e.id = m.event_id WHERE e.ticket_id = ? ORDER BY m.id", id)
@@ -800,11 +817,15 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 		for _, m := range talk {
 			if m.EventID == d.Events[i].ID {
 				d.Events[i].Chat = append(d.Events[i].Chat, m)
+				d.Events[i].Summed = d.Events[i].summed >= m.ID
 			}
 		}
 	}
 	if d.Files, err = list(ctx, q, scanFile, fileSelect+"WHERE ticket_id = ? ORDER BY id", id); err != nil {
 		return nil, err
+	}
+	for i := range d.Events {
+		withFiles(d.Events[i].Chat, d.Files)
 	}
 	if d.Reports, err = list(ctx, q, scanReport, "SELECT id, ticket_id, signer, created FROM reports WHERE ticket_id = ? ORDER BY id DESC", id); err != nil {
 		return nil, err
