@@ -279,15 +279,50 @@ func TestAIHelp(t *testing.T) {
 		t.Errorf("summary: %v, %s", e, asked)
 	}
 
+	// the conversation goes on where the suggestion failed
+	talk := fmt.Sprintf("/api/events/%d/chat", entry)
+	tech.do("POST", talk, object{"text": " "}, 422)
+	text = `{"assessment": "Dann fehlt ein Recht.", "steps": ["Konto pr\u00fcfen"], "cases": []}`
+	tech.do("POST", talk, object{"text": "Er startet nicht."}, 200)
+	first, own := strings.Index(asked, "Der Dienst steht."), strings.Index(asked, "Er startet nicht.")
+	if first < strings.Index(asked, "Server neu gestartet") || own < first || !strings.Contains(asked[:first], `"assistant"`) && !strings.Contains(asked, `"role":"assistant"`) {
+		t.Errorf("the AI gets the ticket, its suggestion and the answer, in this order: %s", asked)
+	}
+	text = "Schau in die Ereignisanzeige."
+	tech.do("POST", talk, object{"text": "Und nun?"}, 200) // plain words are fine too
+	status = 500
+	tech.do("POST", talk, object{"text": "VERLOREN"}, 502)
+	status = 200
+	for _, x := range tech.do("GET", ticketPath(id), nil, 200)["events"].([]any) {
+		e := x.(map[string]any)
+		if e["id"] != float64(entry) {
+			if e["chat"] != nil {
+				t.Errorf("only the suggestion is a conversation: %v", e)
+			}
+			continue
+		}
+		got := ""
+		for _, y := range e["chat"].([]any) {
+			m := y.(map[string]any)
+			got += fmt.Sprint(m["own"], " ", m["author"], ": ", m["text"], "|")
+		}
+		if want := "false KI: Der Dienst steht.\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + store.Number(old) + "|true Technik: Er startet nicht.|false KI: Dann fehlt ein Recht.\n\n- Konto prüfen|true Technik: Und nun?|false KI: Schau in die Ereignisanzeige.|"; got != want {
+			t.Errorf("conversation:\n%s\nwant\n%s", got, want)
+		}
+	}
+	tech.do("POST", fmt.Sprintf("/api/events/%d/chat", entry+1), object{"text": "x"}, 404) // the summary
+	text = "Die Datenbank fällt aus."
+
 	// it is for us only
 	admin.portalOn()
 	boss := admin.contact(mine, "boss", true)
-	if _, raw := boss.raw(fmt.Sprintf("/api/portal/tickets/%d", id)); strings.Contains(raw, "KI") || strings.Contains(raw, "Datenbank fällt aus") {
+	if _, raw := boss.raw(fmt.Sprintf("/api/portal/tickets/%d", id)); strings.Contains(raw, "KI") || strings.Contains(raw, "Datenbank fällt aus") || strings.Contains(raw, "Er startet nicht") {
 		t.Errorf("the customer sees it: %s", raw)
 	}
 	// nonsense may go, but nothing else of the history
 	tech.do("DELETE", fmt.Sprintf("/api/events/%d", entry), nil, 200)
 	tech.do("DELETE", fmt.Sprintf("/api/events/%d", entry), nil, 404)
+	tech.do("POST", talk, object{"text": "Noch da?"}, 404)
 	kinds := map[string]int{}
 	for _, x := range tech.do("GET", ticketPath(id), nil, 200)["events"].([]any) {
 		e := x.(map[string]any)

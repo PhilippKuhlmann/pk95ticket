@@ -56,8 +56,12 @@ Der Nachricht des Kunden liegen Bilder bei (%d), meist Screenshots oder Fotos vo
 // messages puts the question together, with its pictures or without.
 func (p Prompt) messages(images bool) []map[string]any {
 	system := map[string]any{"role": "system", "content": p.System}
+	var turns []map[string]any
+	for _, t := range p.Turns {
+		turns = append(turns, map[string]any{"role": map[bool]string{true: "user", false: "assistant"}[t.Own], "content": t.Text})
+	}
 	if !images || len(p.Images) == 0 {
-		return []map[string]any{system, {"role": "user", "content": p.User}}
+		return append([]map[string]any{system, {"role": "user", "content": p.User}}, turns...)
 	}
 	system["content"] = p.System + fmt.Sprintf(imageRules, len(p.Images))
 	parts := []map[string]any{{"type": "text", "text": p.User}}
@@ -65,5 +69,5 @@ func (p Prompt) messages(images bool) []map[string]any {
 		url := "data:" + i.Mime + ";base64," + base64.StdEncoding.EncodeToString(i.Data)
 		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}})
 	}
-	return []map[string]any{system, {"role": "user", "content": parts}}
+	return append([]map[string]any{system, {"role": "user", "content": parts}}, turns...)
 }

@@ -72,7 +72,7 @@ var Tasks = []Task{
 	{ID: store.AIPolish, Name: "Tätigkeit ausformulieren", Text: "Auf Knopfdruck beim Eintragen einer Zeit. An die KI gehen deine Stichworte und der Titel des Tickets.",
 		Hint:  "Nenne immer den Namen des Programms.\nHöchstens ein Satz.",
 		Rules: ai.PolishRules, Fixed: ai.PolishFixed},
-	{ID: store.AISolve, Name: "Lösung vorschlagen", Text: "Auf Knopfdruck im Ticket. Das Ergebnis steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, Bilder und was schon gemacht wurde, dazu Titel, Beschreibung und Tätigkeiten von bis zu vier ähnlichen erledigten Tickets, ohne deren Kunden zu nennen.",
+	{ID: store.AISolve, Name: "Lösung vorschlagen", Text: "Auf Knopfdruck im Ticket. Das Ergebnis steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, Bilder und was schon gemacht wurde, dazu Titel, Beschreibung und Tätigkeiten von bis zu vier ähnlichen erledigten Tickets, ohne deren Kunden zu nennen. Antwortest du im Chat, geht auch das Gespräch mit.",
 		Hint:  "Wir setzen überall Microsoft Defender ein.\nNenne bei Netzwerkproblemen zuerst unsere UniFi-Oberfläche.",
 		Rules: ai.SolveRules, Fixed: ai.SolveFixed},
 	{ID: store.AISummary, Name: "Ticket zusammenfassen", Text: "Auf Knopfdruck im Ticket. Das Ergebnis steht danach im Verlauf und lässt sich dort löschen. An die KI gehen Titel, Beschreibung, Schriftwechsel mit dem Kunden, die Tätigkeiten, offene Punkte der Checkliste und Termine, keine internen Notizen.",
@@ -140,7 +140,7 @@ func (s *Service) run(ctx context.Context, set store.Settings, token string, job
 	}
 	call := store.AICall{Task: job.Task, Model: model, UserID: job.UserID, TicketID: job.TicketID, MailID: job.MailID,
 		Input: usage.Input, Cached: usage.Cached, Output: usage.Output, Duration: time.Since(start).Milliseconds(), Cost: Cost(set.AIPrices, model, usage), Result: result,
-		Text: &store.AIText{Rules: p.System, Question: p.User, Images: len(p.Images), Answer: answer}}
+		Text: &store.AIText{Rules: p.System, Question: p.Asked(), Images: len(p.Images), Answer: answer}}
 	var failed *ai.Error
 	switch {
 	case errors.As(err, &failed):

@@ -250,6 +250,11 @@ ALTER TABLE users ADD COLUMN calendar_all INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE appointments ADD COLUMN told INTEGER;
 ALTER TABLE appointments ADD COLUMN answer TEXT NOT NULL DEFAULT '';
 ALTER TABLE appointments ADD COLUMN answer_note TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE chat (
+  id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, own INTEGER NOT NULL,
+  author TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX chat_event ON chat(event_id);
 `}
 
 // Open opens the database in dir and brings it up to date.

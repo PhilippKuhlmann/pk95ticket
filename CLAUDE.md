@@ -33,6 +33,8 @@ Features and rules for users: `README.md` (German, keep current).
 - A merged ticket stays as an empty row (`merged_into`): `unlocked` refuses it, lists and numbers leave it out, answers to its
   number go to the other. A new table with a `ticket_id` belongs into `Merge`.
 - `GET /api/calendar/{token}` is the only page of a user without a session: read only, a token of its own, only its hash is kept.
+- A conversation about a solution (`store/chat.go`) hangs on its `ai` entry of the history; question and answer are stored
+  together. The model gets it as turns after the ticket (`Prompt.Turns`), the first one its own suggestion.
 - Response times: `respond_by` is set when a ticket is made, `respond` notes the first reaction; business hours are
   `internal/worktime`. `internal/routine` runs what is due by the clock.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.

@@ -173,3 +173,15 @@ button.tk-away { cursor: pointer; }
 .tk-other .tk-do { margin-top: 6px; }
 .pk-table .tk-do { flex-wrap: nowrap; justify-content: flex-end; }
 @media (max-width: 700px) { .pk-table .tk-do { justify-content: flex-start; } }
+
+/* Conversation with the AI */
+.tk-chat { display: grid; gap: var(--pk-space-3); }
+.tk-bubble { justify-self: start; max-width: min(92%, 640px); padding: 10px 14px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel-2); }
+.tk-bubble--own { justify-self: end; border-color: transparent; background: var(--pk-blue-soft); }
+.tk-bubble small { display: block; margin-bottom: 2px; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-bubble .pk-btn { margin-top: 8px; }
+.tk-bubble .pk-spinner { display: inline-block; vertical-align: -3px; }
+.tk-chatbox .pk-dialog__body { height: min(56vh, 560px); }
+.tk-say { display: grid; flex: 1; min-width: 0; gap: var(--pk-space-2); }
+.tk-say .pk-actions { justify-content: flex-end; }
+.tk-say .pk-actions > :first-child { margin-right: auto; }

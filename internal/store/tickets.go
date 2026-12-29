@@ -177,6 +177,8 @@ type Event struct {
 	Author  string `json:"author"`
 	Text    string `json:"text"`
 	Created int64  `json:"created"`
+
+	Chat []ChatMessage `json:"chat,omitempty"` // with the AI, further than its first answer
 }
 
 func (s *Store) addEvent(ctx context.Context, q querier, ticket int64, e Event) error {
@@ -789,6 +791,17 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 		return row(&e.ID, &e.Kind, &e.Author, &e.Text, &e.Created)
 	}, "SELECT id, kind, author, text, created FROM events WHERE ticket_id = ? ORDER BY id DESC", id); err != nil {
 		return nil, err
+	}
+	talk, err := list(ctx, q, scanChat, chatSelect+"JOIN events e ON e.id = m.event_id WHERE e.ticket_id = ? ORDER BY m.id", id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range d.Events {
+		for _, m := range talk {
+			if m.EventID == d.Events[i].ID {
+				d.Events[i].Chat = append(d.Events[i].Chat, m)
+			}
+		}
 	}
 	if d.Files, err = list(ctx, q, scanFile, fileSelect+"WHERE ticket_id = ? ORDER BY id", id); err != nil {
 		return nil, err

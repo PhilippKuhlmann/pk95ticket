@@ -21,8 +21,9 @@ func work(d *store.Detail) (out []string) {
 	return out
 }
 
-// Solve suggests how to solve a ticket, with what helped in similar ones.
-func (s *Service) Solve(ctx context.Context, user int64, d *store.Detail, similar []store.Solved) (out *ai.Solution, err error) {
+// Solve suggests how to solve a ticket, with what helped in similar ones. turns is what was said since
+// the first suggestion, that one included; none for a new one.
+func (s *Service) Solve(ctx context.Context, user int64, d *store.Detail, similar []store.Solved, turns []ai.Turn) (out *ai.Solution, err error) {
 	job := Job{Task: store.AISolve, UserID: user, TicketID: d.ID}
 	if s.Demo {
 		out = &ai.Solution{Assessment: "Das Programm findet seine Datenbank nicht. Weil alle Arbeitsplätze betroffen sind, liegt es wahrscheinlich am Dienst auf dem Server und nicht an den einzelnen Geräten.",
@@ -30,6 +31,10 @@ func (s *Service) Solve(ctx context.Context, user int64, d *store.Detail, simila
 				"Von einem Arbeitsplatz aus prüfen, ob der Port der Datenbank erreichbar ist.", "Den Starttyp des Dienstes auf automatisch stellen und einen Neustart mit der Praxis abstimmen."}}
 		if len(similar) > 0 {
 			out.Cases = []int{0}
+		}
+		if len(turns) > 0 {
+			out = &ai.Solution{Assessment: "Dann ist der Dienst selbst nicht die Ursache, sondern etwas, das er beim Start braucht. Was steht zur Uhrzeit des letzten Startversuchs in der Ereignisanzeige?",
+				Steps: []string{"In der Ereignisanzeige unter Anwendung die Fehler des Dienstes öffnen und den genauen Text notieren.", "Prüfen, ob das Konto, unter dem der Dienst läuft, gesperrt oder sein Kennwort abgelaufen ist."}}
 		}
 		return out, s.demoLog(ctx, job, d.Title, out.Assessment)
 	}
@@ -43,8 +48,13 @@ func (s *Service) Solve(ctx context.Context, user int64, d *store.Detail, simila
 	}
 	q := Conversation(set, d)
 	q.Images = s.pictures(d)
-	err = s.run(ctx, set, token, job, ai.SolvePrompt(q, work(d), cases), func(answer string) (_ string, err error) {
+	err = s.run(ctx, set, token, job, ai.SolvePrompt(q, work(d), cases, turns), func(answer string) (_ string, err error) {
 		out, err = ai.ParseSolve(answer, len(cases))
+		if err != nil && len(turns) > 0 { // in a conversation plain words are fine too
+			if text, plain := ai.ParseReply(answer, false); plain == nil && !strings.HasPrefix(text, "{") {
+				out, err = &ai.Solution{Assessment: text}, nil
+			}
+		}
 		return "", err
 	})
 	return out, err

@@ -82,6 +82,7 @@ func TestRights(t *testing.T) {
 		{"DELETE", "/api/tickets/9/links/8", true, true, false, true},
 		{"POST", "/api/tickets/9/solve", true, true, false, true},
 		{"POST", "/api/tickets/9/summary", true, true, false, true},
+		{"POST", "/api/events/9/chat", true, true, false, true},
 		{"DELETE", "/api/events/9", true, true, false, true},
 		{"GET", "/api/snippets", true, true, true, true},
 		{"POST", "/api/snippets", false, true, true, true},

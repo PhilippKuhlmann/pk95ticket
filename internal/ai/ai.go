@@ -59,6 +59,26 @@ type Prompt struct {
 	User   string
 	Schema any // the response_format, nil for plain text
 	Images []Image
+	Turns  []Turn // what was said after User, the first of them by the model
+}
+
+// Turn is a further line of a conversation.
+type Turn struct {
+	Own  bool // of a person
+	Text string
+}
+
+// Asked is everything the model is asked, for the log.
+func (p Prompt) Asked() string {
+	text := p.User
+	for _, t := range p.Turns {
+		who := "KI"
+		if t.Own {
+			who = "Techniker"
+		}
+		text += "\n\n[" + who + "]\n" + t.Text
+	}
+	return text
 }
 
 // Usage is what a call used. Cached tokens are part of the input, reasoning is part of the output.

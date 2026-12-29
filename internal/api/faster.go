@@ -47,6 +47,7 @@ func (s *Server) fasterRoutes() {
 
 	s.handle("POST /api/tickets/{id}/solve", workers, s.solve)
 	s.handle("POST /api/tickets/{id}/summary", workers, s.summary)
+	s.handle("POST /api/events/{id}/chat", workers, s.goOn)
 	s.handle("DELETE /api/events/{id}", workers, func(r *request) (any, error) { return done(s.Store.DeleteAIEntry(r.Context(), r.id())) })
 }
 
@@ -356,8 +357,8 @@ func aiProblem(err error, off string) error {
 }
 
 // openTicket is a ticket the AI may still help with: nothing is asked for one that is closed for good.
-func (s *Server) openTicket(r *request) (*store.Detail, error) {
-	d, err := s.Store.Detail(r.Context(), r.id())
+func (s *Server) openTicket(r *request, id int64) (*store.Detail, error) {
+	d, err := s.Store.Detail(r.Context(), id)
 	switch {
 	case err != nil:
 		return nil, err
@@ -375,20 +376,17 @@ func (s *Server) noteAI(r *request, ticket int64, text string) (any, error) {
 	return created(s.Store.AddAIEntry(context.WithoutCancel(r.Context()), ticket, "KI, gefragt von "+r.user.Name, text))
 }
 
-func (s *Server) solve(r *request) (any, error) {
-	d, err := s.openTicket(r)
-	if err != nil {
-		return nil, err
-	}
+// suggest asks the AI how to solve a ticket and writes down the answer.
+func (s *Server) suggest(r *request, d *store.Detail, turns []ai.Turn) (string, error) {
 	cases, err := s.alike(r, d.Ticket, maxCases, func(v store.Solved) bool { return v.Work != "" })
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	v, err := s.AI.Solve(r.Context(), r.user.ID, d, cases)
+	v, err := s.AI.Solve(r.Context(), r.user.ID, d, cases, turns)
 	if err != nil {
-		return nil, aiProblem(err, "Lösungsvorschläge der KI sind ausgeschaltet.")
+		return "", aiProblem(err, "Lösungsvorschläge der KI sind ausgeschaltet.")
 	}
-	text := "Lösungsvorschlag der KI, bitte jeden Schritt prüfen\n\n" + strings.ReplaceAll(v.Assessment, "\n- ", "\n– ") // only steps begin like that
+	text := strings.ReplaceAll("\n"+v.Assessment, "\n- ", "\n– ")[1:] // only steps begin like that
 	if len(v.Steps) > 0 {
 		text += "\n\n- " + strings.Join(v.Steps, "\n- ")
 	}
@@ -399,11 +397,63 @@ func (s *Server) solve(r *request) (any, error) {
 	if len(used) > 0 {
 		text += "\n\nStützt sich auf " + strings.Join(used, ", ")
 	}
-	return s.noteAI(r, d.ID, text)
+	return strings.TrimSpace(text), nil
+}
+
+func (s *Server) solve(r *request) (any, error) {
+	d, err := s.openTicket(r, r.id())
+	if err != nil {
+		return nil, err
+	}
+	text, err := s.suggest(r, d, nil)
+	if err != nil {
+		return nil, err
+	}
+	return s.noteAI(r, d.ID, store.ChatHead+"\n\n"+text)
+}
+
+const maxChat = 100 // lines of one conversation
+
+// goOn answers a technician who tried the suggestion. Question and answer are stored together: if the
+// AI fails, the question is still in the browser.
+func (s *Server) goOn(r *request) (any, error) {
+	in, err := decode[struct{ Text string }](r)
+	if err != nil {
+		return nil, err
+	}
+	c := checks{}
+	in.Text = c.require("text", in.Text, 4000, "Schreib, was herauskam oder was du wissen willst.")
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	ticket, talk, err := s.Store.Chat(r.Context(), r.id())
+	if err != nil {
+		return nil, err
+	}
+	if len(talk) >= maxChat {
+		return nil, bad(http.StatusConflict, "Dieses Gespräch ist sehr lang geworden. Fang ein neues an.")
+	}
+	d, err := s.openTicket(r, ticket)
+	if err != nil {
+		return nil, err
+	}
+	var turns []ai.Turn
+	for _, m := range talk {
+		turns = append(turns, ai.Turn{Own: m.Own, Text: m.Text})
+	}
+	answer, err := s.suggest(r, d, append(turns, ai.Turn{Own: true, Text: in.Text}))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Store.AddToChat(context.WithoutCancel(r.Context()), r.id(), r.user.Name, in.Text, answer); err != nil {
+		return nil, err
+	}
+	_, talk, err = s.Store.Chat(r.Context(), r.id())
+	return talk, err
 }
 
 func (s *Server) summary(r *request) (any, error) {
-	d, err := s.openTicket(r)
+	d, err := s.openTicket(r, r.id())
 	if err != nil {
 		return nil, err
 	}
