@@ -203,14 +203,37 @@ function serviceOptions(d, services, chosen) {
       ${others.length ? html`<optgroup label="Neu aus dem Katalog">${c.options(others.map((s) => [`s${s.id}`, s.name]))}</optgroup>` : ''}`;
 }
 
+const newOnes = 'new';
+/** Choosing a ticket, or making a new one right there. list: the tickets to offer. */
+export function ticketChoice(list, customers, done) {
+  if (!can('work', 'plan')) return field('Ticket', select('ticket', [['', 'Bitte wählen'], ...list.map((t) => [t.id, `${t.number} ${t.title}`, t.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true });
+  return html`${field('Ticket', select('ticket', [['', 'Bitte wählen'], [newOnes, 'Neues Ticket anlegen'], ...list.map((t) => [t.id, `${t.number} ${t.title}`, [t.customer, t.status === 'done' ? 'erledigt' : ''].filter(Boolean).join(', ')])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
+    <fieldset class="pk-group pk-form__wide" data-newticket hidden><legend>Neues Ticket</legend><div class="pk-form">${field('Titel', input('new_title', '', { maxlength: 200, placeholder: 'Was war zu tun?' }), { wide: true })}
+      ${field('Kunde', select('new_customer', [['0', 'Noch nicht zugeordnet'], ...customers.filter((x) => !x.archived).map((x) => [x.id, x.name, x.number])], 0, { 'data-pk-search': 'ja' }), { wide: true })}
+      ${done ? check('new_done', 'Ist schon erledigt', true) : ''}</div></fieldset>`;
+}
+/** Shows the fields of a new ticket when it is chosen. */
+export const onTicketChoice = (form, changed) => form.elements.ticket?.addEventListener('change', () => {
+  const fresh = form.elements.ticket.value === newOnes, box = form.querySelector('[data-newticket]');
+  if (box) { box.hidden = !fresh; form.elements.new_title.required = fresh; if (fresh) form.elements.new_title.focus(); }
+  changed?.(fresh);
+});
+/** What was typed for a new ticket, null if an existing one is chosen. */
+export function newTicket(f, assignee = state.user.id) {
+  if (f.ticket !== newOnes) return null;
+  if (!f.new_title) throw new c.Problem('Bitte prüfe die Eingaben.', { new_title: 'Bitte einen Titel eingeben.' });
+  return { title: f.new_title, customer_id: Number(f.new_customer), assignee_id: assignee, priority: 'normal' };
+}
+
 export async function recordTime({ ticket, time, position, preset = {} }) {
-  const [services, users, open] = await Promise.all([api('GET', '/services'), can('judge') ? api('GET', '/users') : [], ticket ? [] : api('GET', '/tickets?asleep=1')]);
-  if (!ticket && !open.length) throw new c.Problem('Es gibt kein offenes Ticket. Lege zuerst eines an.');
+  const [services, users, open, late, customers] = await Promise.all([api('GET', '/services'), can('judge') ? api('GET', '/users') : [], ...(ticket ? [[], [], []] : [api('GET', '/tickets?asleep=1'), api('GET', '/tickets?state=done'), api('GET', '/customers')])]);
+  open.push(...late.slice(0, 100)); // what was forgotten often belongs to something that is done
+  if (!ticket && !open.length && !can('work', 'plan')) throw new c.Problem('Es gibt kein offenes Ticket.');
   const now = new Date(), start = time?.start || preset.start || '', end = time ? c.until(time) : preset.end || '';
   const serviceList = (d) => { const next = nextService(d); return serviceOptions(d, services, time ? `p${time.position_id}` : position ? `p${position.id}` : next ? `p${next.id}` : ''); };
   return dialog({
-    title: time ? 'Zeit bearbeiten' : 'Zeit eintragen', button: time ? 'Speichern' : 'Eintragen',
-    body: html`${ticket ? '' : field('Ticket', select('ticket', [['', 'Bitte wählen'], ...open.map((t) => [t.id, `${t.number} ${t.title}`, t.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
+    title: time ? 'Zeit bearbeiten' : 'Zeit eintragen', wide: true, button: time ? 'Speichern' : 'Eintragen',
+    body: html`${ticket ? '' : ticketChoice(open, customers, true)}
       ${field('Leistung', (id) => html`<select class="pk-input" id="${id}" name="position_id" required${ticket ? '' : ' disabled'}>${ticket ? serviceList(ticket) : html`<option value="">Zuerst das Ticket wählen</option>`}</select>`, { required: true, wide: true })}
       <div class="pk-form__wide tk-when tk-when--4">${field('Datum', input('day', time?.day || preset.day || c.isoDay(now), { type: 'date', required: true }), { required: true })}
       ${field('Von', input('start', start, { type: 'time', required: true }), { required: true })}${field('Bis', input('end', end, { type: 'time', required: true }), { required: true })}${field('Pause (Min.)', input('pause', time?.pause || 0, { type: 'number', min: 0, max: 1440 }))}</div>
@@ -222,9 +245,12 @@ export async function recordTime({ ticket, time, position, preset = {} }) {
     ready: (el) => {
       const form = el.querySelector('form'), hint = el.querySelector('[data-rule]');
       polish(form, () => ticket?.id || form.elements.ticket.value);
-      form.elements.ticket?.addEventListener('change', async () => {
+      onTicketChoice(form, async (fresh) => {
         const s = form.elements.position_id;
-        try { const d = await api('GET', `/tickets/${form.elements.ticket.value}`); s.innerHTML = serviceList(d); s.disabled = false; if (!form.elements.note.value) form.elements.note.value = planned(nextService(d)); } catch (e) { oops(e); }
+        if (!form.elements.ticket.value) return;
+        const button = form.querySelector('[data-polish]');
+        if (button) button.hidden = fresh; // it wants to know what the ticket is about
+        try { const d = fresh ? { positions: [] } : await api('GET', `/tickets/${form.elements.ticket.value}`); s.innerHTML = serviceList(d); s.disabled = false; if (!form.elements.note.value) form.elements.note.value = planned(nextService(d)); } catch (e) { oops(e); }
       });
       form.addEventListener('change', () => {
         const [a, b] = ['start', 'end'].map((k) => form.elements[k].value.split(':').map(Number));
@@ -234,6 +260,13 @@ export async function recordTime({ ticket, time, position, preset = {} }) {
       });
     },
     save: async (f) => {
+      const made = !ticket && newTicket(f, Number(f.user_id || state.user.id));
+      if (made) {
+        if (!can('plan') && made.assignee_id !== state.user.id) made.assignee_id = 0;
+        const { id } = await api('POST', '/calls', { ...made, later: true, solved: f.new_done, service_id: Number(f.position_id.slice(1)), day: f.day, start: f.start, end: f.end, pause: Number(f.pause || 0), work: f.note, user_id: Number(f.user_id || 0), no_charge: f.billable === false });
+        toast(`T-${id + 1000} angelegt, Zeit eingetragen.`);
+        return;
+      }
       const body = { ...f, pause: Number(f.pause || 0), user_id: Number(f.user_id || 0), [f.position_id[0] === 's' ? 'service_id' : 'position_id']: Number(f.position_id.slice(1)) };
       if (f.position_id[0] === 's') delete body.position_id;
       if (time) await api('PUT', `/times/${time.id}`, body); else await api('POST', `/tickets/${ticket?.id || f.ticket}/times`, body);

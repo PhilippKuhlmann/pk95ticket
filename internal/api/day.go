@@ -233,6 +233,11 @@ func (s *Server) saveCall(r *request) (any, error) {
 		Start     string `json:"start"`
 		End       string `json:"end"`
 		Work      string `json:"work"`
+
+		Later    bool  `json:"later"` // no call: forgotten work, recorded with its ticket
+		Pause    int   `json:"pause"`
+		UserID   int64 `json:"user_id"` // of the time, if somebody else enters it
+		NoCharge bool  `json:"no_charge"`
 	}](r)
 	if err != nil {
 		return nil, err
@@ -272,9 +277,13 @@ func (s *Server) saveCall(r *request) (any, error) {
 		}
 		t.Accepted = r.user.Can(store.RightPlan) || !set.ReviewNew
 	}
-	call := store.Call{Ticket: t, Note: c.limit("notes", in.Notes, maxNotes), Solved: in.Solved}
+	if in.Later {
+		c.add(in.ServiceID != 0, "service_id", "Bitte eine Leistung wählen.")
+		c.add(in.TicketID == 0, "ticket", "Das geht nur mit einem neuen Ticket.")
+	}
+	call := store.Call{Later: in.Later, Ticket: t, Note: c.limit("notes", in.Notes, maxNotes), Solved: in.Solved}
 	if in.ServiceID != 0 {
-		x := s.checkTime(r, c, timeInput{Day: in.Day, Start: in.Start, End: in.End, Note: in.Work, Billable: true}, "")
+		x := s.checkTime(r, c, timeInput{UserID: in.UserID, Day: in.Day, Start: in.Start, End: in.End, Pause: in.Pause, Note: in.Work, Billable: !in.NoCharge}, "")
 		if msg := c["note"]; msg != "" {
 			c["work"] = msg
 		}

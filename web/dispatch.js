@@ -1,24 +1,37 @@
 // Dispatch: checking what comes in, assigning people, appointments with customers.
 import * as c from './core.js';
-import { go, reload, ticketTable, attachments, dateBadge } from './tickets.js';
+import { go, reload, ticketTable, attachments, dateBadge, ticketChoice, onTicketChoice, newTicket } from './tickets.js';
 import { fillDrives } from './roads.js';
 import { sides, onSides } from './week.js';
 const { html, icon, api, state, can, field, input, area, select, check, dialog, toast, oops, day } = c;
 
 const people = (users, value) => users.filter((u) => u.active || u.id === value).map((u) => [u.id, u.name, u.role_names.join(', ')]);
 
+/** The id of the chosen ticket; a new one is made once, also if saving takes a second try. */
+function chosen() {
+  let made = 0;
+  return async (f, who) => {
+    const fresh = newTicket(f, who);
+    if (!fresh) return Number(f.ticket);
+    if (!made) made = (await api('POST', '/tickets', fresh)).id;
+    return made;
+  };
+}
+
 /** The form of an appointment. Asks before somebody is sent to two places at once. */
 export async function editAppointment({ ticket, a, date }) {
-  const [users, open] = await Promise.all([api('GET', '/users'), ticket || a ? [] : api('GET', '/tickets')]);
+  const [users, open, customers] = await Promise.all([api('GET', '/users'), ...(ticket || a ? [[], []] : [api('GET', '/tickets'), api('GET', '/customers')])]), idOf = chosen();
   const v = a || { user_id: ticket?.assignee_id || '', day: date || '', start: '', note: '' };
   return dialog({
     title: a ? 'Termin ändern' : 'Termin vereinbaren', button: a ? 'Speichern' : 'Eintragen',
-    body: html`${ticket || a ? '' : field('Ticket', select('ticket', [['', 'Bitte wählen'], ...open.map((t) => [t.id, `${t.number} ${t.title}`, t.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
+    body: html`${ticket || a ? '' : ticketChoice(open, customers)}
       ${field('Wer fährt hin?', select('user_id', [['', 'Bitte wählen'], ...people(users, v.user_id)], v.user_id, { required: true }), { required: true, wide: true })}
       <div class="pk-form__wide tk-when">${field('Datum', input('day', v.day, { type: 'date', required: true }), { required: true })}${field('Von', input('start', v.start, { type: 'time', required: true }), { required: true })}${field('Bis', input('end', a ? c.endOf(a.start, a.minutes) : '', { type: 'time', required: true }), { required: true })}</div>
       ${field('Notiz', input('note', v.note, { maxlength: 1000, placeholder: 'Zum Beispiel: Schlüssel beim Hausmeister' }), { wide: true })}`,
+    ready: (el) => onTicketChoice(el.querySelector('form')),
     save: async (f) => {
-      const send = (force) => api(a ? 'PUT' : 'POST', a ? `/appointments/${a.id}` : `/tickets/${ticket?.id || f.ticket}/appointments`, { ...f, user_id: Number(f.user_id), force });
+      const id = a ? 0 : ticket?.id || await idOf(f, Number(f.user_id));
+      const send = (force) => api(a ? 'PUT' : 'POST', a ? `/appointments/${a.id}` : `/tickets/${id}/appointments`, { ...f, user_id: Number(f.user_id), force });
       try { await send(false); } catch (error) {
         if (!error.fields?.overlap) throw error;
         if (!await window.pk95ui.confirm({ title: 'Termin überschneidet sich', text: `${error.message}. Trotzdem eintragen?`, button: 'Trotzdem eintragen', tone: 'blue' })) throw new c.Problem('Wähle eine andere Zeit oder Person.');
@@ -35,12 +48,12 @@ export const mayPlan = (a) => can('plan') || (can('work') && a.kind === 'work' &
 
 /** Reserves time for working on a ticket. a: an entry to change; ticket: a detail, or nothing to choose one. */
 export async function planWork({ ticket, a, date }) {
-  const plan = can('plan'), [users, open] = await Promise.all([api('GET', '/users'), ticket || a ? [] : api('GET', '/tickets')]);
+  const plan = can('plan'), [users, open, customers] = await Promise.all([api('GET', '/users'), ...(ticket || a ? [[], []] : [api('GET', '/tickets'), api('GET', '/customers')])]), idOf = chosen();
   const left = ticket ? Math.max(0, ticket.planned - ticket.minutes - ticket.reserved) : 0;
   let parts = [], spread = false;
   return dialog({
     title: a ? 'Eingeplante Zeit ändern' : 'Zeit einplanen', button: a ? 'Speichern' : 'Einplanen',
-    body: html`${ticket || a ? '' : field('Ticket', select('ticket', [['', 'Bitte wählen'], ...open.map((t) => [t.id, `${t.number} ${t.title}`, t.customer])], '', { required: true, 'data-pk-search': 'ja' }), { required: true, wide: true })}
+    body: html`${ticket || a ? '' : ticketChoice(open, customers)}
       ${ticket ? field('Aufwand insgesamt', input('planned', c.plainHours(ticket.planned), { inputmode: 'decimal', placeholder: 'Stunden, zum Beispiel 4' }), { wide: true, help: `Wie lange das Ticket voraussichtlich dauert.${ticket.minutes ? ` Bisher ${c.hours(ticket.minutes)} gearbeitet.` : ''}` }) : ''}
       ${plan ? field('Für wen?', select('user_id', people(users, a?.user_id), a?.user_id || ticket?.assignee_id || state.user.id), { wide: true }) : ''}
       ${field('Dauer (Stunden)', input('hours', c.plainHours(a ? a.minutes : left || 60), { inputmode: 'decimal', required: true }), { required: true, wide: true })}
@@ -50,6 +63,7 @@ export async function planWork({ ticket, a, date }) {
       ${field('Notiz', input('note', a?.note, { maxlength: 1000 }), { wide: true, help: 'Der Kunde sieht eingeplante Zeit nicht.' })}`,
     ready: (el) => {
       if (a) return;
+      onTicketChoice(el.querySelector('form'));
       const form = el.querySelector('form'), slots = el.querySelector('[data-slots]'), when = el.querySelector('[data-when]'), pieces = el.querySelector('[data-parts]');
       let run = 0;
       const suggest = async () => {
@@ -84,11 +98,12 @@ export async function planWork({ ticket, a, date }) {
       suggest().catch(oops);
     },
     save: async (f) => {
-      const id = ticket?.id || a?.ticket_id || Number(f.ticket), minutes = c.minutesOf(f.hours, 'hours'), who = Number(f.user_id || a?.user_id || state.user.id);
-      if (ticket && c.minutesOf(f.planned, 'planned') !== ticket.planned) await api('PUT', `/tickets/${id}/planned`, { minutes: c.minutesOf(f.planned, 'planned') });
+      const minutes = c.minutesOf(f.hours, 'hours'), who = Number(f.user_id || a?.user_id || state.user.id);
+      if (ticket && c.minutesOf(f.planned, 'planned') !== ticket.planned) await api('PUT', `/tickets/${ticket.id}/planned`, { minutes: c.minutesOf(f.planned, 'planned') });
       const list = spread ? parts : f.day || f.start ? [{ day: f.day, start: f.start, minutes }] : [];
       if (!list.length && ticket) { toast('Aufwand gespeichert.'); return; }
       if (!list.length || list.some((x) => !x.day || !x.start || !x.minutes)) throw new c.Problem('Bitte prüfe die Eingaben.', !f.day && !spread ? { day: 'Bitte einen Tag wählen.' } : !f.start && !spread ? { start: 'Bitte eine Uhrzeit wählen.' } : { hours: 'Bitte eine Dauer eingeben.' });
+      const id = ticket?.id || a?.ticket_id || await idOf(f, who);
       for (const x of list) {
         const [h, m] = x.start.split(':').map(Number);
         if (h * 60 + m + x.minutes >= 1440) throw new c.Problem('Bitte prüfe die Eingaben.', { hours: 'So lange geht es an einem Tag nicht. Wähle „Verteilen“ oder plane mehrere Teile.' });

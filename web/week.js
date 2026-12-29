@@ -1,6 +1,7 @@
 // The week as it was recorded: what stands on tickets, and the working hours nobody knows anything about.
 import * as c from './core.js';
 import { go, reload, recordTime } from './tickets.js';
+import { planWork } from './dispatch.js';
 const { html, icon, api, state, can, field, input, check, dialog, toast, oops, hours, day } = c;
 
 const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -84,21 +85,27 @@ export async function recorded(page, { query }) {
   const other = (d, b, i, n) => { const inside = html`<b class="tk-num">${clock(b.from)}–${clock(b.to)}</b> ${b.note}`, style = `${at(b)}; --tk-lane: ${b.lane}; --tk-lanes: ${n}`; return mine ? html`<button type="button" class="tk-block tk-block--other" data-change="${d.day}:${i}" style="${style}">${inside}</button>` : html`<div class="tk-block tk-block--other" style="${style}">${inside}</div>`; };
   page.innerHTML = html`<div class="pk-pagehead"><div><h1>Einsatzplan</h1><p>${day(shift(0))} bis ${day(shift(6))}${mine ? '' : ` · ${person.name}`}</p></div><div class="pk-actions">
       <a class="pk-btn pk-btn--plain" href="${link(shift(-7))}" aria-label="Woche davor">${icon('back')}</a><a class="pk-btn pk-btn--plain" href="${link('')}">Diese Woche</a><a class="pk-btn pk-btn--plain" href="${link(shift(7))}" aria-label="Woche danach">${icon('arrow-right')}</a>
-      ${can('plan') ? html`<button type="button" class="pk-btn pk-btn--plain" data-hours>${icon('clock')} Arbeitszeiten</button>` : ''}${mine ? html`<button type="button" class="pk-btn pk-btn--plain" data-without>${icon('plus')} Zeit ohne Ticket</button>` : ''}</div></div>
-    ${set ? gaps ? html`<div class="pk-note pk-note--yellow"><div><b>${hours(gaps)} fehlen in dieser Woche</b>${mine ? 'Klick auf eine gelbe Lücke, um die Zeit einzutragen. War es keine Arbeit an einem Ticket, wähle „Kein Ticket“.' : 'So viel Arbeitszeit ist noch nicht erklärt.'}</div></div>` : ''
+      ${can('plan') ? html`<button type="button" class="pk-btn pk-btn--plain" data-hours>${icon('clock')} Arbeitszeiten</button>` : ''}${mine ? html`<button type="button" class="pk-btn pk-btn--plain" data-without>Zeit ohne Ticket</button>${can('work', 'plan', 'judge') ? html`<button type="button" class="pk-btn" data-add>${icon('plus')} Zeit eintragen</button>` : ''}` : ''}</div></div>
+    ${set ? gaps ? html`<div class="pk-note pk-note--yellow"><div><b>${hours(gaps)} fehlen in dieser Woche</b>${mine ? 'Klick auf eine gelbe Lücke und trag die Zeit ein, auf ein vorhandenes oder ein neues Ticket. War es keine Arbeit an einem Ticket, wähle „Kein Ticket“.' : 'So viel Arbeitszeit ist noch nicht erklärt.'}</div></div>` : ''
       : html`<div class="pk-note"><div><b>Noch keine Arbeitszeiten eingetragen</b>${can('plan') ? `Trag ein, wann ${mine ? 'du arbeitest' : `${person.name} arbeitet`}. Dann zeigt der Kalender die Lücken.` : 'Die Disposition trägt sie ein. Dann zeigt der Kalender dir die Lücken.'}</div>${can('plan') ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-hours>Eintragen</button>` : ''}</div>`}
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head">${sides('/times')}${can('judge') ? html`<form class="pk-filters"><select class="pk-input" name="user" aria-label="Wer">${c.options(users.filter((u) => u.active || u.id === who).map((u) => [u.id, u.name]), who)}</select></form>` : ''}<span class="pk-muted tk-weeksum">${hours(sum('worked'))}${set ? ` von ${hours(sum('target'))}` : ''}</span></div>
       <div class="tk-hoursweek" style="--tk-days: ${shown.length}; --tk-full: ${((to - from) * scale).toFixed(0)}px"><div class="tk-axis" aria-hidden="true">${[...Array((to - from) / 60 + 1)].map((_, i) => html`<span style="top: ${(i * 60 * scale).toFixed(0)}px">${clock(from + i * 60)}</span>`)}</div>
         ${shown.map((d) => { const placed = d.blocks.filter((b) => b.kind === 'time' || b.kind === 'other'), n = lanes(placed); return html`<section class="${d.day === today ? 'tk-today' : ''}"><h3>${c.weekday(d.day)}<small>${day(d.day).slice(0, 6)}</small></h3><p class="tk-daysum">${d.off ? d.off : d.target ? `${hours(d.worked)} von ${hours(d.target)}` : d.worked ? hours(d.worked) : set ? 'Frei' : ''}</p>
-          <div class="tk-blocks">${d.blocks.map((b, i) => b.kind === 'other' ? other(d, b, i, n) : block(d, b, i, n))}</div></section>`; })}</div></section>`;
+          <div class="tk-blocks" data-date="${d.day}">${d.blocks.map((b, i) => b.kind === 'other' ? other(d, b, i, n) : block(d, b, i, n))}</div></section>`; })}</div></section>`;
   onSides(page);
   page.querySelector('form')?.addEventListener('change', (e) => go(link(query.get('week') || '', Number(e.target.value)), true));
   const found = (key) => { const [date, i] = [key.slice(0, 10), Number(key.slice(11))]; return [date, days.find((d) => d.day === date).blocks[i]]; };
   page.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-fill], [data-other], [data-change], [data-hours], [data-without]');
+    const empty = e.target.matches('.tk-blocks') && mine && can('work', 'plan', 'judge') && matchMedia('(min-width: 701px)').matches && e.target;
+    const b = empty || e.target.closest('[data-fill], [data-other], [data-change], [data-hours], [data-without], [data-add]');
     if (!b) return;
+    // an empty place in a day: from the quarter of an hour that was clicked, up to what comes next
+    const free = () => {
+      const d = days.find((x) => x.day === empty.dataset.date), start = Math.floor((from + (e.clientY - empty.getBoundingClientRect().top) / scale) / 15) * 15;
+      return { day: d.day, start: clock(start), end: typed(Math.min(start + 60, ...d.blocks.map((x) => x.from).filter((x) => x > start))) };
+    };
     try {
-      const done = 'hours' in b.dataset ? await editHours(person) : 'without' in b.dataset ? await otherTime(today) : b.dataset.fill ? await fill(...found(b.dataset.fill)) : await otherTime(...found(b.dataset.other || b.dataset.change));
+      const done = empty ? empty.dataset.date > today ? await planWork({ date: empty.dataset.date }) : await recordTime({ preset: free() }) : 'add' in b.dataset ? await recordTime({}) : 'hours' in b.dataset ? await editHours(person) : 'without' in b.dataset ? await otherTime(today) : b.dataset.fill ? await fill(...found(b.dataset.fill)) : await otherTime(...found(b.dataset.other || b.dataset.change));
       if (done) reload();
     } catch (error) { oops(error); }
   });

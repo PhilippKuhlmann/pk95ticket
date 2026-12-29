@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"pk95ticket/internal/store"
@@ -49,4 +50,50 @@ func TestHoursAndGaps(t *testing.T) {
 		t.Errorf("explained: %v", m)
 	}
 	tech.do("DELETE", path, nil, 200)
+}
+
+// Forgotten work makes its ticket and its time in one step.
+func TestForgottenWork(t *testing.T) {
+	admin, tech := newServer(t)
+	customer := admin.id("POST", "/api/customers", object{"name": "Kunde"})
+	service := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
+	in := func(more object) object {
+		out := object{"later": true, "title": "Drucker vergessen", "customer_id": customer, "assignee_id": 2, "service_id": service, "day": "2026-12-07", "start": "09:00", "end": "10:00", "pause": 15, "work": "Treiber erneuert", "solved": true}
+		for k, v := range more {
+			out[k] = v
+		}
+		return out
+	}
+	tech.do("POST", "/api/calls", in(object{"service_id": 0}), 422) // without a time it is only a ticket
+	tech.do("POST", "/api/calls", in(object{"title": ""}), 422)
+	tech.do("POST", "/api/calls", in(object{"start": "x"}), 422)
+	if n := len(tech.do("GET", "/api/search?q=vergessen", nil, 200)["tickets"].([]any)); n != 0 {
+		t.Errorf("a refused one left %d tickets", n)
+	}
+	id := tech.id("POST", "/api/calls", in(nil))
+	tech.do("POST", "/api/calls", in(object{"ticket_id": id}), 422)
+	d := tech.do("GET", ticketPath(id), nil, 200)
+	if d["status"] != "done" || d["source"] != "app" || d["minutes"] != 45.0 || d["customer"] != "Kunde" || d["assignee"] != "Technik" {
+		t.Errorf("ticket: %v", d)
+	}
+	for _, x := range d["events"].([]any) {
+		if text := fmt.Sprint(x.(map[string]any)["text"]); strings.Contains(text, "Anruf") || strings.Contains(text, "Telefon") {
+			t.Errorf("it was no call: %s", text)
+		}
+	}
+	if d := tech.do("GET", ticketPath(tech.id("POST", "/api/calls", in(object{"solved": false}))), nil, 200); d["status"] != "open" {
+		t.Errorf("not done yet: %v", d["status"])
+	}
+	// who corrects times enters them for others; a technician cannot
+	theirs := func(c *client) string {
+		d := c.do("GET", ticketPath(c.id("POST", "/api/calls", in(object{"assignee_id": 0, "user_id": 2, "no_charge": true}))), nil, 200)
+		x := d["positions"].([]any)[0].(map[string]any)["times"].([]any)[0].(map[string]any)
+		return fmt.Sprint(x["user"], " ", x["billable"])
+	}
+	if got := theirs(admin); got != "Technik false" {
+		t.Errorf("by an administrator: %s", got)
+	}
+	if got := theirs(tech); got != "Technik true" {
+		t.Errorf("technicians do not decide what is charged: %s", got)
+	}
 }

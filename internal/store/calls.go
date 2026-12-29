@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
-// Call is a telephone call that becomes a new ticket (Ticket.ID 0) or goes into an open one.
+// Call is a telephone call that becomes a new ticket (Ticket.ID 0) or goes into an open one. Later: it
+// was no call, somebody records forgotten work for which there is no ticket yet.
 type Call struct {
+	Later    bool
 	Ticket   Ticket
 	Note     string // what was typed during the call
 	Position Position
@@ -24,10 +26,14 @@ func (s *Store) AddCall(ctx context.Context, c Call, author string) (id int64, e
 		t := c.Ticket
 		if id = t.ID; id == 0 {
 			t.Source, t.Status = "call", StatusNew
+			made := "Aus einem Anruf angelegt"
+			if c.Later {
+				t.Source, made = "app", "Nachgetragen, mit der Zeit vom "+germanDay(c.Time.Day)
+			}
 			if id, err = s.insertTicket(ctx, tx, t); err != nil {
 				return err
 			}
-			if err := s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: "Aus einem Anruf angelegt"}); err != nil {
+			if err := s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: made}); err != nil {
 				return err
 			}
 			// somebody already spoke with them
@@ -75,7 +81,11 @@ func (s *Store) AddCall(ctx context.Context, c Call, author string) (id int64, e
 		if _, err := tx.ExecContext(ctx, "UPDATE tickets SET status = 'done', done = ? WHERE id = ?", s.now().Unix(), id); err != nil {
 			return err
 		}
-		return s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: "Status: " + StatusNames[StatusDone] + ", am Telefon gelöst"})
+		how := ", am Telefon gelöst"
+		if c.Later {
+			how = ""
+		}
+		return s.addEvent(ctx, tx, id, Event{Kind: "event", Author: author, Text: "Status: " + StatusNames[StatusDone] + how})
 	})
 	return id, err
 }
