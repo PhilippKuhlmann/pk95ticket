@@ -81,6 +81,12 @@ var Tasks = []Task{
 	{ID: store.AIChatNote, Name: "Lösungssuche festhalten", Text: "Schreibt eine Kurzfassung in den Verlauf, wenn du das Chatfenster der Lösungssuche schließt. An die KI gehen der Titel des Tickets und das Gespräch.",
 		Hint:  "Höchstens vier Sätze.\nNenne die Lösung im ersten Satz.",
 		Rules: ai.ChatNoteRules, Fixed: ai.ChatNoteFixed},
+	{ID: store.AIRemind, Name: "Nachfassen vorschlagen", Text: "Wartet ein Ticket seit einigen Tagen auf eine Antwort des Kunden, legt die KI eine freundliche Erinnerung ins Ticket. Du schickst sie ab, änderst oder verwirfst sie. Läuft nur, wenn unter Postfach das Antworten eingerichtet ist. An die KI geht dasselbe wie beim Entwurf, ohne Bilder.",
+		Hint:  "Höchstens vier Sätze.\nBiete an, dass wir kurz anrufen.",
+		Rules: ai.RemindRules, Fixed: ai.RemindFixed},
+	{ID: store.AIPhone, Name: "Anruf zum Ticket machen", Text: "Macht aus den Stichworten, die du während eines Anrufs tippst, ein fertiges Ticket. Du prüfst es, bevor es angelegt wird. An die KI gehen deine Stichworte, Datum und Dauer des Anrufs und die Namen deiner Leistungen.",
+		Hint:  "Schreib den Namen des Programms an den Anfang des Titels.\nRückrufe sind bei uns immer Priorität Hoch.",
+		Rules: ai.CallRules, Fixed: ai.CallFixed},
 }
 
 // ErrOff: this use of the AI is switched off.
@@ -283,6 +289,88 @@ func (s *Service) FollowUp(ctx context.Context, f store.FollowUp) (out *store.Su
 		return note, nil
 	})
 	return out, note, err
+}
+
+// Remind writes a friendly reminder for a customer who does not answer. An empty text means that none
+// is needed, and the note says why.
+func (s *Service) Remind(ctx context.Context, v store.Reminder) (text, note string, err error) {
+	set, token, err := s.start(ctx, store.AIRemind)
+	if err != nil {
+		return "", "", err
+	}
+	d, err := s.Store.Detail(ctx, v.TicketID)
+	if err != nil {
+		return "", "", err
+	}
+	q := Conversation(set, d)
+	err = s.run(ctx, set, token, Job{Task: store.AIRemind, TicketID: v.TicketID}, ai.RemindPrompt(q, time.Unix(v.Since, 0), s.now()), func(answer string) (string, error) {
+		var reason string
+		var err error
+		if text, reason, err = ai.ParseRemind(answer, q.Signed); err != nil {
+			return "", err
+		}
+		if text != "" {
+			return "Erinnerung vorgeschlagen", nil
+		}
+		if note = "Nachfassen nicht nötig"; reason != "" {
+			note += ": " + reason
+		}
+		return note, nil
+	})
+	return text, note, err
+}
+
+func (s *Service) now() time.Time { return time.Now() }
+
+// Call makes a ticket of what somebody typed on the telephone.
+func (s *Service) Call(ctx context.Context, user int64, c ai.Call) (out *ai.CallTicket, err error) {
+	job := Job{Task: store.AIPhone, UserID: user}
+	if s.Demo {
+		out = demoCall(c)
+		return out, s.demoLog(ctx, job, c.Notes, out.Title+"\n"+out.Description)
+	}
+	set, token, err := s.start(ctx, store.AIPhone)
+	if err != nil {
+		return nil, err
+	}
+	err = s.run(ctx, set, token, job, ai.CallPrompt(c), func(answer string) (_ string, err error) {
+		out, err = ai.ParseCall(answer, c)
+		return "", err
+	})
+	return out, err
+}
+
+// demoCall sorts the notes without an AI: the first line is the title.
+func demoCall(c ai.Call) *ai.CallTicket {
+	first, rest, _ := strings.Cut(strings.TrimSpace(c.Notes), "\n")
+	upper := func(v string) string {
+		r := []rune(strings.TrimSpace(v))
+		if len(r) == 0 {
+			return ""
+		}
+		return strings.ToUpper(string(r[:1])) + string(r[1:])
+	}
+	out := &ai.CallTicket{Suggestion: ai.Suggestion{Title: upper(first), Priority: "normal"}}
+	var points []string
+	for _, l := range strings.Split(rest, "\n") {
+		if l = upper(strings.TrimLeft(l, "-* ")); l != "" {
+			points = append(points, "- "+l)
+		}
+	}
+	out.Description = strings.Join(append([]string{upper(first) + "."}, points...), "\n")
+	low := strings.ToLower(c.Notes)
+	if strings.Contains(low, "dringend") || strings.Contains(low, "eilt") {
+		out.Priority = "urgent"
+	}
+	out.Solved = strings.Contains(low, "geht wieder") || strings.Contains(low, "gelöst")
+	out.Work = "Anliegen am Telefon aufgenommen."
+	if out.Solved {
+		out.Work = "Problem am Telefon gelöst."
+	}
+	if len(c.Services) > 0 {
+		out.Services = []ai.Work{{Index: 0}}
+	}
+	return out
 }
 
 // Polish makes a clean sentence of a technician's keywords.

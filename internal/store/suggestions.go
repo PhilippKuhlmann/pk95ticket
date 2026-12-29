@@ -9,14 +9,21 @@ import (
 // Suggestion is a question to the customer that the AI has ready. A person sends it, changes it or
 // throws it away. It goes when an answer is sent, the customer writes again or the ticket is done.
 type Suggestion struct {
+	Kind    string `json:"kind"` // SuggestAsk or SuggestRemind
 	To      string `json:"to"`
 	Missing string `json:"missing"` // what is missing, one per line
 	Text    string `json:"text"`
 	Created int64  `json:"created"`
 }
 
+// What a suggestion is for.
+const (
+	SuggestAsk    = "ask"    // details are missing
+	SuggestRemind = "remind" // the customer does not answer
+)
+
 func scanSuggestion(row func(...any) error, g *Suggestion) error {
-	return row(&g.To, &g.Missing, &g.Text, &g.Created)
+	return row(&g.Kind, &g.To, &g.Missing, &g.Text, &g.Created)
 }
 
 // FollowUp is the latest mail of a ticket that nobody has checked for missing details yet.
@@ -58,7 +65,7 @@ func (s *Store) EndFollowUp(ctx context.Context, f FollowUp, g *Suggestion, note
 			AND NOT EXISTS (SELECT 1 FROM mails m WHERE m.ticket_id = t.id AND m.id > ?)
 			AND NOT EXISTS (SELECT 1 FROM events a WHERE a.ticket_id = t.id AND a.kind = 'reply'
 				AND a.id > (SELECT MAX(b.id) FROM events b WHERE b.ticket_id = t.id AND b.kind = 'mail'))
-			ON CONFLICT (ticket_id) DO UPDATE SET recipient = excluded.recipient, missing = excluded.missing, text = excluded.text, created = excluded.created`,
+			ON CONFLICT (ticket_id) DO UPDATE SET kind = excluded.kind, recipient = excluded.recipient, missing = excluded.missing, text = excluded.text, created = excluded.created`,
 			g.To, g.Missing, g.Text, s.now().Unix(), f.TicketID, f.MailID)
 		return err
 	})

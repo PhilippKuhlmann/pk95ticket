@@ -116,7 +116,11 @@ func (s *Server) saveWatch(r *request) (any, error) {
 
 func (s *Server) pulse(r *request) (any, error) {
 	rev, err := s.Store.Pulse(r.Context())
-	return object{"rev": rev}, err
+	if err != nil {
+		return nil, err
+	}
+	mentions, err := s.Store.Mentions(r.Context(), r.user.ID)
+	return object{"rev": rev, "mentions": mentions}, err
 }
 
 // --- similar tickets, wording ---
@@ -305,6 +309,7 @@ const maxReplyFiles = 20 << 20 // together; many mail servers take no more
 type replyInput struct {
 	To, Subject, Text string
 	Appointment       int64 // goes along as a file for the calendar
+	Wait              bool  // the ticket then waits for the customer
 	files             []store.Upload
 }
 
@@ -314,7 +319,7 @@ func readReply(r *request) (replyInput, error) {
 		return decode[replyInput](r)
 	}
 	fields, files, err := readForm(r, maxReplyFiles, "Die Anhänge sind zusammen größer als 20 MB. So große E-Mails nehmen viele Server nicht an.")
-	in := replyInput{To: fields["to"], Subject: fields["subject"], Text: fields["text"], files: files}
+	in := replyInput{To: fields["to"], Subject: fields["subject"], Text: fields["text"], Wait: fields["wait"] != "", files: files}
 	in.Appointment, _ = strconv.ParseInt(fields["appointment"], 10, 64)
 	return in, err
 }

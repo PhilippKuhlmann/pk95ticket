@@ -3,6 +3,7 @@ package inbox
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -572,5 +574,61 @@ func TestScreenshot(t *testing.T) {
 	mail("d", "")
 	if images(n) != 0 {
 		t.Error("switched off means none leaves the house")
+	}
+}
+
+// A customer who does not answer: the AI writes the reminder, a person sends it.
+func TestRemind(t *testing.T) {
+	x := newWorld(t)
+	set, err := x.st.Settings(x.ctx)
+	x.ok(err)
+	id, err := x.st.AddTicket(x.ctx, store.Ticket{Title: "Drucker", Status: store.StatusWaiting, Priority: "normal", Email: "erika@muster.example"}, "Max")
+	x.ok(err)
+	x.ok(x.st.AddNote(x.ctx, id, "Max", "INTERN"))
+	x.ok(x.st.AddSent(x.ctx, id, "own@example.com", "Max", "An: erika@muster.example\nDrucker\n\nWelcher Drucker?", nil))
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(x.st.Dir(), "pk95ticket.db"))
+	x.ok(err)
+	defer db.Close()
+	_, err = db.Exec("UPDATE events SET created = created - 6 * 86400")
+	x.ok(err)
+	remind := func() *store.Suggestion {
+		t.Helper()
+		x.ok(x.w.Remind(x.ctx))
+		d, err := x.st.Detail(x.ctx, id)
+		x.ok(err)
+		return d.Suggestion
+	}
+	x.ai.answer = `{"reason": "Frage offen", "remind": true, "text": "Guten Tag,\n\nwelcher Drucker ist es?"}`
+	if remind() != nil || len(x.ai.asked) != 0 {
+		t.Error("nobody can send it")
+	}
+	set.SMTPOn = true
+	x.ok(x.st.SaveSettings(x.ctx, set))
+	x.ai.status = 503
+	if remind() != nil || remind() != nil || len(x.ai.asked) != 1 {
+		t.Errorf("a failure is tried again later, not at once: %d", len(x.ai.asked))
+	}
+	x.ai.status = 200
+	_, err = db.Exec("UPDATE tickets SET remind_try = 0")
+	x.ok(err)
+	if g := remind(); g == nil || g.Kind != store.SuggestRemind || g.To != "erika@muster.example" || !strings.Contains(g.Text, "welcher Drucker") {
+		t.Fatalf("reminder: %+v", g)
+	}
+	if raw, _ := json.Marshal(x.ai.asked[1]); strings.Contains(string(raw), "INTERN") || !strings.Contains(string(raw), "Welcher Drucker?") {
+		t.Errorf("what the AI gets: %s", raw)
+	}
+	x.ok(x.st.DropSuggestion(x.ctx, id))
+	if remind() != nil || len(x.ai.asked) != 2 {
+		t.Error("each mail of ours is looked at once")
+	}
+
+	x.ai.answer = `{"reason": "Wir warten auf die Lieferung.", "remind": false, "text": ""}`
+	_, err = db.Exec("UPDATE tickets SET reminded = 0")
+	x.ok(err)
+	if remind() != nil {
+		t.Error("nothing to remind of")
+	}
+	if d, err := x.st.Detail(x.ctx, id); err != nil || d.Events[0].Text != "Nachfassen nicht nötig: Wir warten auf die Lieferung." {
+		t.Errorf("the ticket says why: %+v, %v", d.Events[0], err)
 	}
 }

@@ -25,6 +25,15 @@ SQLite, Oberfläche im PK95-Design.
 - **Kundenportal:** Kunden schreiben Anliegen, sehen den Stand und antworten, mit eigenem Zugang.
 - **Kundenseite** fürs Telefonat: alles Offene, Termine, Kontakt und Kontingent auf einen Blick. Im Ticket steht rechts, was
   bei diesem Kunden sonst noch offen ist; ein Klick übernimmt es oder startet dort die Stoppuhr.
+- **Mein Tag:** Termine, was zuerst dran ist, Erwähnungen und fehlende Zeiten. Techniker beginnen damit, alle anderen mit der
+  Übersicht.
+- **Anruf annehmen:** Ein Knopf startet die Uhr, du tippst Stichworte mit. Die KI macht daraus ein Ticket mit Zeit, das du
+  vor dem Anlegen prüfst. Gehört der Anruf zu einem offenen Ticket, kommt er dort hinein.
+- **Suche über alles** (Taste `/`): Tickets, Verlauf, E-Mails, Gespräche mit der KI, Tätigkeiten, Dateinamen und Kunden.
+- **Wiedervorlage:** Ein Ticket ruht bis zu einem Tag und ist dann von selbst wieder dran, oder sobald sich der Kunde
+  meldet. Eine Reaktionszeit läuft weiter.
+- **Nachfassen:** Antwortet ein Kunde tagelang nicht, legt die KI eine Erinnerung ins Ticket. Du schickst sie ab.
+- **Kollegen erwähnen:** `@Anna` in einer Notiz gibt Anna Bescheid.
 - **Schneller arbeiten:** doppelte Tickets zusammenführen, Tickets verknüpfen, mehrere auf einmal ändern. Ticketvorlagen
   mit Leistung und Checkliste, Textbausteine für Antworten.
 - **Einsatzplan als Kalender-Abo** auf Handy und Computer, mit Urlaub und Abwesenheiten. Termine gehen als Kalenderdatei
@@ -36,8 +45,8 @@ SQLite, Oberfläche im PK95-Design.
 - **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
   Rückfrage bereit; fehlt nichts, steht der Grund im Verlauf. Verschickt wird nur, was du selbst abschickst.
-- **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Probleme mit Postfach
-  oder Sicherung.
+- **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Wiedervorlage, Erwähnung,
+  Probleme mit Postfach oder Sicherung.
 - **Stoppuhren:** eine je Ticket, auch mehrere gleichzeitig, mit Pause. Beim Beenden speicherst du die Zeit oder verwirfst
   sie. Was an einem Tag gemessen wurde, wird ein Eintrag mit Von, Bis und Pause.
 - **Ähnliche Tickets** zeigen, wie ein Problem früher gelöst wurde; gesucht wird nur auf deinem Server.

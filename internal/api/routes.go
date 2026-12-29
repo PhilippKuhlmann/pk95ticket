@@ -144,6 +144,7 @@ func (s *Server) routes() {
 	s.contractRoutes()
 	s.fasterRoutes()
 	s.portalRoutes()
+	s.dayRoutes()
 
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		s.fail(w, bad(http.StatusNotFound, "Diese Adresse gibt es nicht."))
@@ -230,7 +231,7 @@ func (s *Server) session(r *request) (any, error) {
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
 	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
-		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "ai_chat_note": s.Demo || assist.On(set, store.AIChatNote), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn}
+		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "ai_chat_note": s.Demo || assist.On(set, store.AIChatNote), "ai_call": s.callOn(set), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn}
 	return out, err
 }
 
@@ -433,7 +434,7 @@ func (s *Server) overview(r *request) (any, error) {
 
 func (s *Server) tickets(r *request) (any, error) {
 	q := r.URL.Query()
-	return s.Store.Tickets(r.Context(), store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee")})
+	return s.Store.Tickets(r.Context(), store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee"), Asleep: q.Get("asleep") != ""})
 }
 
 func (s *Server) saveTicket(r *request) (any, error) {
@@ -521,7 +522,8 @@ func (s *Server) addNote(r *request) (any, error) {
 	if err := c.err(); err != nil {
 		return nil, err
 	}
-	return done(s.Store.AddNote(r.Context(), r.id(), r.user.Name, in.Text))
+	told, err := s.Store.AddNoteTo(r.Context(), r.id(), *r.user, in.Text)
+	return object{"ok": true, "told": told}, err
 }
 
 func checkPosition(c checks, p *store.Position) {
@@ -1322,6 +1324,7 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	c.add(in.MailMinutes >= 1 && in.MailMinutes <= 1440, "mail_minutes", "Bitte 1 bis 1440 Minuten eingeben.")
 	c.add(in.MailSecurity == "tls" || in.MailSecurity == "starttls" || (in.MailSecurity == "none" && local(in.MailHost)), "mail_security", "Bitte die Verschlüsselung wählen.")
 	checkHours(c, &in.Settings)
+	c.add(in.RemindDays >= 1 && in.RemindDays <= 90, "remind_days", "Bitte 1 bis 90 Tage eingeben.")
 	c.add(in.AIKeep >= 0 && in.AIKeep <= 365, "ai_keep", "Bitte 0 bis 365 Tage eingeben.")
 	in.PortalText = c.limit("portal_text", in.PortalText, 2000)
 	in.AIInfo = c.limit("ai_info", in.AIInfo, maxRules)

@@ -119,6 +119,16 @@ func (s *Server) reply(r *request) (any, error) {
 			slog.Error("appointment sent but not noted", "ticket", t.Number, "error", err)
 		}
 	}
+	if in.Wait && t.Status != store.StatusWaiting && t.Status != store.StatusDone {
+		now, err := s.Store.Ticket(ctx, t.ID)
+		if err == nil {
+			now.Status = store.StatusWaiting
+			err = s.Store.UpdateTicket(ctx, *now, r.user.Name)
+		}
+		if err != nil { // the mail is out, that counts
+			slog.Error("reply sent but the ticket does not wait", "ticket", t.Number, "error", err)
+		}
+	}
 	return object{"ok": true}, nil
 }
 

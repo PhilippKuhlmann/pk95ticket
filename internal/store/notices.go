@@ -17,6 +17,8 @@ const (
 	NoticeTrouble = "trouble"
 	NoticeSoon    = "soon"   // a response time runs out
 	NoticeMissed  = "missed" // or did
+	NoticeWake    = "wake"
+	NoticeMention = "mention" // the text is who
 )
 
 // Notice is a notification on its way to the phones. It is written together with what it is about,
@@ -25,7 +27,7 @@ type Notice struct {
 	ID       int64
 	Kind     string
 	TicketID int64
-	Text     string // only trouble
+	Text     string // only trouble and mention
 	Channel  string // "" = not handed to the channels yet
 	Attempts int
 }
@@ -134,6 +136,11 @@ func (s *Store) AddAlert(ctx context.Context, c *Customer, a Alert) (id int64, e
 			}
 			if a.Over {
 				_, err = tx.ExecContext(ctx, "DELETE FROM alerts WHERE customer_id = ? AND key = ?", c.ID, a.Key)
+				return err
+			}
+		}
+		if known && !a.Over { // it is not resting any more
+			if err := s.wake(ctx, tx, id, author, "Wieder dran, die Störung besteht weiter"); err != nil {
 				return err
 			}
 		}

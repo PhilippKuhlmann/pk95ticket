@@ -143,7 +143,7 @@ func Deliver(ctx context.Context, st *store.Store) error {
 	if err != nil {
 		return err
 	}
-	wanted := map[string]bool{store.NoticeNew: set.NotifyNew, store.NoticeAnswer: set.NotifyAnswer, store.NoticeTrouble: set.NotifyTrouble, store.NoticeSoon: set.NotifyLate, store.NoticeMissed: set.NotifyLate}
+	wanted := map[string]bool{store.NoticeNew: set.NotifyNew, store.NoticeAnswer: set.NotifyAnswer, store.NoticeTrouble: set.NotifyTrouble, store.NoticeSoon: set.NotifyLate, store.NoticeMissed: set.NotifyLate, store.NoticeWake: set.NotifyWake, store.NoticeMention: set.NotifyMention}
 	for _, n := range due {
 		if n.Channel == "" {
 			to := channels
@@ -199,6 +199,13 @@ func compose(ctx context.Context, st *store.Store, set store.Settings, n store.N
 	switch n.Kind {
 	case store.NoticeAnswer:
 		m.Title = "Antwort zu " + t.Number
+	case store.NoticeWake:
+		m.Title = "Wieder dran: " + t.Number
+	case store.NoticeMention:
+		m.Title, m.Urgent = "Erwähnt in "+t.Number, false
+		if set.NotifyDetails && n.Text != "" {
+			m.Title = n.Text + ", erwähnt in " + t.Number
+		}
 	case store.NoticeSoon, store.NoticeMissed:
 		if t.Responded != 0 || t.Status == store.StatusDone { // somebody was faster than the notice
 			return Message{}, store.ErrNotFound

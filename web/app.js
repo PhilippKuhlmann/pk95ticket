@@ -10,11 +10,17 @@ import { stats } from './stats.js';
 import { customer } from './customer.js';
 import { templates } from './templates.js';
 import { loadWatches } from './watch.js';
+import { myDay } from './day.js';
+import { search } from './search.js';
+import { setMentions } from './mentions.js';
+import { resumeCall, dropCall } from './call.js';
 import * as settings from './settings.js';
 import { passkeyProblem, usePasskey } from './passkey.js';
 
 const routes = [
-  [/^\/$/, 'overview', 'Übersicht', tickets.overview],
+  [/^\/day$/, 'day', 'Mein Tag', myDay],
+  [/^\/overview$/, 'overview', 'Übersicht', tickets.overview],
+  [/^\/search$/, 'search', 'Suche', search],
   [/^\/tickets$/, 'tickets', 'Tickets', tickets.list],
   [/^\/tickets\/(\d+)$/, 'tickets', 'Ticket', tickets.detail],
   [/^\/tickets\/(\d+)\/report$/, 'tickets', 'Arbeitsbericht', report.preview],
@@ -35,7 +41,7 @@ const routes = [
   [/^\/settings(?:\/([a-z-]+))?$/, 'settings', 'Einstellungen', settings.page],
 ];
 const nav = [
-  ['/', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
+  ['/day', 'day', 'sun', 'Mein Tag', ['work']], ['/overview', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
   ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/contracts', 'contracts', 'sync', 'Verträge'], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']], ['/stats', 'stats', 'chart', 'Auswertung', ['plan', 'judge', 'handover']],
   'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']], ['/templates', 'templates', 'copy', 'Vorlagen', ['catalog']],
   ['Verwaltung', ['admin']], ['/ai', 'ai', 'sparkles', 'KI-Protokoll', ['admin']], ['/settings', 'settings', 'cog', 'Einstellungen', ['admin']],
@@ -51,6 +57,9 @@ function frame() {
       ${state.settings.company ? html`<span class="pk-tag pk-instance">${state.settings.company}</span>` : ''}
     </div>
     <div>
+      <a class="pk-iconbtn pk-iconbtn--bar" href="/search" aria-label="Suchen" data-pk-tip="Suchen (Taste /)">${icon('search')}</a>
+      ${can('work', 'plan') ? html`<button type="button" class="pk-iconbtn pk-iconbtn--bar" id="call" aria-label="Anruf annehmen" data-pk-tip="Anruf annehmen">${icon('phone')}<span class="tk-num"></span></button>` : ''}
+      <details class="pk-menu" id="bell" hidden><summary class="pk-iconbtn pk-iconbtn--bar tk-bell" aria-label="Erwähnungen">${icon('bell')}<span class="pk-count"></span></summary><div class="pk-menu__box"></div></details>
       <details class="pk-menu" id="watches" hidden><summary class="pk-btn pk-btn--plain pk-btn--small tk-timer" aria-label="Stoppuhren"></summary><div class="pk-menu__box"></div></details>
       <button type="button" class="pk-iconbtn pk-iconbtn--bar" data-pk-theme aria-label="Zwischen hell und dunkel wechseln">${icon('moon')}${icon('sun')}</button>
       <details class="pk-menu"><summary class="pk-user" aria-label="Benutzermenü"><span class="pk-avatar">${initials}</span><span class="pk-only-large">${state.user.name}</span></summary>
@@ -64,13 +73,15 @@ function frame() {
     <div class="pk-scrim"></div>
     <main class="pk-main" id="main"></main>
   </div>`;
-  document.getElementById('logout').addEventListener('click', async () => { try { await api('POST', '/logout'); location.href = '/'; } catch (e) { oops(e); } });
+  document.getElementById('logout').addEventListener('click', async () => { try { await api('POST', '/logout'); dropCall(); location.href = '/'; } catch (e) { oops(e); } });
 }
 
 let visit = 0;
 /** Shows the page of the current address. */
 export async function show() {
   const mine = ++visit;
+  // technicians begin with their own work, everybody else with the whole
+  if (location.pathname === '/') history.replaceState(null, '', can('plan', 'judge', 'handover') || !can('work') ? '/overview' : '/day');
   const path = location.pathname.replace(/(.)\/$/, '$1');
   const route = routes.find(([pattern]) => pattern.test(path));
   const main = document.getElementById('main');
@@ -90,13 +101,13 @@ export async function show() {
   }
   if (mine !== visit) return;
   main.replaceChildren(page);
-  api('GET', '/pulse').then((p) => { rev = p.rev; }).catch(() => {});
+  api('GET', '/pulse').then((p) => { rev = p.rev; setMentions(p.mentions); }).catch(() => {});
 }
 
 // --- pages keep themselves up to date, but never under somebody's fingers ---
 
 let rev = '';
-const live = ['overview', 'tickets', 'inbox', 'dispatch', 'calendar'];
+const live = ['day', 'overview', 'tickets', 'inbox', 'dispatch', 'calendar'];
 const busy = () => document.querySelector('dialog[open], details.pk-menu[open]') || document.getElementById('main').contains(document.activeElement) && document.activeElement.matches('input, textarea, select, button')
   || document.querySelector('[data-pick]:checked')
   || [...document.querySelectorAll('#main textarea')].some((t) => t.value !== t.defaultValue);
@@ -104,6 +115,7 @@ async function pulse() {
   if (!state.user || document.hidden) return;
   try {
     const p = await api('GET', '/pulse');
+    setMentions(p.mentions);
     if (!rev || p.rev === rev) { rev = p.rev; return; }
     const key = document.querySelector('[data-nav][aria-current]')?.dataset.nav;
     if (!live.includes(key) || /\/report/.test(location.pathname)) return;
@@ -132,6 +144,11 @@ document.addEventListener('tk-go', (e) => go(e.detail.path, e.detail.replace));
 document.addEventListener('tk-reload', () => show());
 // a page brought itself up to date: that is no news
 document.addEventListener('tk-seen', () => api('GET', '/pulse').then((p) => { rev = p.rev; }).catch(() => {}));
+document.addEventListener('keydown', (e) => {
+  if (!state.user || document.querySelector('dialog[open]')) return;
+  const typing = e.target.matches?.('input, textarea, select, [contenteditable]');
+  if ((e.key === '/' && !typing && !e.metaKey && !e.ctrlKey) || (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); go('/search'); }
+});
 window.addEventListener('popstate', () => { if (state.user) show(); });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="/"]');
@@ -186,6 +203,6 @@ async function start() {
     document.body.innerHTML = html`<div class="pk-pad"><div class="pk-note pk-note--red" role="alert"><div>${error.message}</div><a class="pk-btn pk-btn--plain pk-btn--small" href="">Neu laden</a></div></div>`;
     return;
   }
-  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); loadWatches().catch(() => {}); await show(); }
+  if (state.setup) setup(); else if (!state.user) signIn(); else { frame(); loadWatches().catch(() => {}); resumeCall(); await show(); }
 }
 start();

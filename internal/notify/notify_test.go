@@ -120,3 +120,23 @@ func TestValidURL(t *testing.T) {
 		}
 	}
 }
+
+// Names of colleagues leave the house only if details may.
+func TestMention(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	id, err := st.AddTicket(ctx, store.Ticket{Title: "Geheim", Status: store.StatusOpen, Priority: "urgent"}, "Max")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, details := range []bool{false, true} {
+		m, err := compose(ctx, st, store.Settings{NotifyDetails: details}, store.Notice{Kind: store.NoticeMention, TicketID: id, Text: "Anna Berg"})
+		if err != nil || strings.Contains(m.Title+m.Text, "Anna") != details || strings.Contains(m.Title+m.Text, "Geheim") != details || !strings.Contains(m.Title, "T-1001") {
+			t.Errorf("details %v: %+v, %v", details, m, err)
+		}
+	}
+}

@@ -263,6 +263,22 @@ ALTER TABLE events ADD COLUMN chat_solved INTEGER NOT NULL DEFAULT 0;
 `, `
 ALTER TABLE files ADD COLUMN chat_id INTEGER REFERENCES chat(id) ON DELETE SET NULL;
 CREATE INDEX files_chat ON files(chat_id);
+`, `
+ALTER TABLE tickets ADD COLUMN snooze TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN snooze_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN woken INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN remind_try INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE suggestions ADD COLUMN kind TEXT NOT NULL DEFAULT 'ask';
+CREATE TABLE mentions (
+  id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, seen INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX mentions_user ON mentions(user_id, seen);
+CREATE INDEX mentions_event ON mentions(event_id);
+CREATE TABLE no_times (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  day TEXT NOT NULL, PRIMARY KEY (user_id, ticket_id, day));
+CREATE INDEX no_times_ticket ON no_times(ticket_id);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -427,6 +443,8 @@ type Settings struct {
 	NotifyAnswer  bool   `json:"notify_answer"`
 	NotifyTrouble bool   `json:"notify_trouble"`
 	NotifyLate    bool   `json:"notify_late"`    // a response time runs out
+	NotifyWake    bool   `json:"notify_wake"`    // a ticket that rested is back
+	NotifyMention bool   `json:"notify_mention"` // somebody is addressed in a note
 	NotifyDetails bool   `json:"notify_details"` // title and customer go along
 	NtfyOn        bool   `json:"ntfy_on"`
 	NtfyURL       string `json:"ntfy_url"`
@@ -453,6 +471,7 @@ type Settings struct {
 	AIImages   bool              `json:"ai_images"`   // the AI sees screenshots and photos of a mail, if the model can
 	AIKeep     int               `json:"ai_keep"`     // days that questions and answers are kept, 0 = not at all
 	AIInfo     string            `json:"ai_info"`     // what the AI should know for every use, may be empty
+	RemindDays int               `json:"remind_days"` // after which a customer who does not answer is reminded
 	AITasks    map[string]AITask `json:"ai_tasks"`    // what the AI is used for
 	AIPrices   map[string]Price  `json:"ai_prices"`   // by model
 }
@@ -482,6 +501,8 @@ const (
 	AISolve    = "solve"
 	AISummary  = "summary"
 	AIChatNote = "chat_note"
+	AIRemind   = "remind"
+	AIPhone    = "call"
 	AICheck    = "check"
 )
 
@@ -501,10 +522,10 @@ func DefaultSettings() Settings {
 	return Settings{Interval: 15, Grouping: "entry",
 		SLA: map[string]int{"urgent": 60, "high": 240, "normal": 540, "low": 1080}, SLAWarn: 30, Hours: [7]worktime.Span{day, day, day, day, day}, Holidays: true, DaysOff: []string{}, NotifyLate: true,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
-		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30,
+		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30, RemindDays: 5,
 		SMTPPort: 465, SMTPSecurity: "tls",
-		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}},
-		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
+		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
+		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
 
 // Settings reads the settings.

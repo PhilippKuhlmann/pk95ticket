@@ -1,6 +1,6 @@
 // The page of a customer: everything one needs with them on the phone.
 import * as c from './core.js';
-import { reload, editTicket, take, startOn, respondBadge } from './tickets.js';
+import { reload, editTicket, take, startOn, ticketBadges } from './tickets.js';
 import { editCustomer, portalAccess } from './pages.js';
 import { quotaBar, quotaLeft } from './contracts.js';
 import { dateBadge } from './tickets.js';
@@ -30,7 +30,7 @@ export async function customer(page, { params, title }) {
       <div class="pk-actions">${can('work', 'plan') && !x.archived ? html`<button type="button" class="pk-btn" data-new>${icon('plus')} Neues Ticket</button>` : ''}${can('catalog') ? html`<button type="button" class="pk-btn pk-btn--plain" data-edit>${icon('pencil')} Bearbeiten</button><button type="button" class="pk-btn pk-btn--plain" data-portal>${icon('key')} Portal</button>` : ''}</div></div>
     <div class="tk-ticket"><div class="pk-stack">
       <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Offen</h2></div>${d.open.length ? html`<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Ticket</th><th>Status</th><th>Zuständig</th><th>Fällig</th><th><span class="pk-sr">Aktionen</span></th></tr></thead><tbody>
-        ${d.open.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number} · ${when(t.created)}</small></td><td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}</span></td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td>
+        ${d.open.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number} · ${when(t.created)}</small></td><td data-label="Status"><span class="pk-actions">${c.statusBadge(t)}${ticketBadges(t)}</span></td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td>
           <td data-label="Fällig">${t.due ? html`<span class="${late(t) ? 'pk-badge pk-badge--red' : ''}">${day(t.due)}</span>` : html`<span class="pk-muted">–</span>`}</td><td>${ticketActions(t)}</td></tr>`)}</tbody></table></div>` : c.empty('check', 'Nichts offen', 'Bei diesem Kunden ist alles erledigt.')}</section>
       ${d.done.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Zuletzt erledigt</h2><a class="pk-link" href="/tickets?state=all&amp;customer=${x.id}">Alle Tickets</a></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Ticket</th><th>Erledigt</th><th>Zuständig</th></tr></thead><tbody>
         ${d.done.map((t) => html`<tr><td><a href="/tickets/${t.id}">${t.title}</a><small>${t.number}</small></td><td data-label="Erledigt">${when(t.done).split(',')[0]}</td><td data-label="Zuständig">${t.assignee || html`<span class="pk-muted">Niemand</span>`}</td></tr>`)}</tbody></table></div></section>` : ''}

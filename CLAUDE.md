@@ -38,6 +38,14 @@ Features and rules for users: `README.md` (German, keep current).
   the text of the entry (`chat_summed`: up to which message); one that is marked as solved counts as work in similar tickets.
   Files attached there (`files.chat_id`) belong to the entry and go with it; `assist.Turns` decides what still goes along,
   what does not is named to the model. `ai.Read` says what it can read: PNG, JPEG, text.
+- `tickets.snooze` (a day) means it rests: open lists and counts leave it out, a search, the list of one customer and
+  `asleep` have it. Only `wake` ends it (`WakeTickets` by the clock, `attention` when the customer writes); response times go on.
+- `suggestions.kind`: `ask` (details are missing) or `remind` (the customer does not answer: status waiting, our mail is the
+  last word; `tickets.reminded` = the mail it was about, so each is looked at once).
+- `AddNoteTo` finds who is addressed by @Name (`Mentioned`) and tells them (`mentions`). `Search` (`store/search.go`) looks through
+  all texts; a new table with texts of a ticket belongs into `everything`. `fold()` is ours: SQLite's LIKE does not know ä/Ä.
+- A call (`web/call.js`, `api/day.go`) stays in the browser (`localStorage`) until it is saved with `AddCall`; the draft stores nothing.
+- No device lists, inventories or guides here, by decision of the owner: they belong into the documentation.
 - Response times: `respond_by` is set when a ticket is made, `respond` notes the first reaction; business hours are
   `internal/worktime`. `internal/routine` runs what is due by the clock.
 - `internal/api`: every route names who may call it. Changing requests need the header `X-PK95: 1`.

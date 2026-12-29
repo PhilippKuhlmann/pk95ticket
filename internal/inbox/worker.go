@@ -83,6 +83,9 @@ func (w *Worker) step(ctx context.Context) {
 		err = w.FollowUp(ctx)
 	}
 	if err == nil {
+		err = w.Remind(ctx)
+	}
+	if err == nil {
 		err = notify.Deliver(ctx, w.Store)
 	}
 	if err != nil && ctx.Err() == nil {
@@ -196,6 +199,46 @@ func (w *Worker) FollowUp(ctx context.Context) error {
 			}
 		}
 		if err := w.Store.EndFollowUp(ctx, f, g, note); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Remind lets the AI write to customers who do not answer. It only puts the mail into the ticket; a
+// person sends it.
+func (w *Worker) Remind(ctx context.Context) error {
+	w.processing.Lock()
+	defer w.processing.Unlock()
+	set, err := w.Store.Settings(ctx)
+	if err != nil || !assist.On(set, store.AIRemind) || !set.SMTPOn || set.RemindDays <= 0 {
+		return err
+	}
+	due, err := w.Store.Reminders(ctx, set.RemindDays)
+	if err != nil {
+		return err
+	}
+	for _, v := range due {
+		text, note, err := w.AI.Remind(ctx, v)
+		var failed *ai.Error
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case errors.As(err, &failed):
+			wait := 24 * time.Hour
+			if failed.Retry {
+				wait = max(time.Hour, failed.After)
+			}
+			if err := w.Store.PostponeReminder(ctx, v, wait); err != nil {
+				return err
+			}
+			continue
+		case errors.Is(err, assist.ErrOff):
+			return nil
+		case err != nil:
+			return err
+		}
+		if err := w.Store.EndReminder(ctx, v, text, note); err != nil {
 			return err
 		}
 	}

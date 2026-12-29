@@ -72,6 +72,10 @@ type Ticket struct {
 	Tasks       int    `json:"tasks"` // of the checklist
 	TasksDone   int    `json:"tasks_done"`
 	MergedInto  int64  `json:"merged_into"` // the ticket it went into, 0 = none
+	Snooze      string `json:"snooze"`      // rests until this day, "" = does not
+	SnoozeNote  string `json:"snooze_note"`
+	Woken       int64  `json:"woken"`        // when it last came back
+	SuggestKind string `json:"suggest_kind"` // of the mail that is ready, "" = none
 }
 
 const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''), t.title, t.description, t.status, t.priority,
@@ -80,13 +84,14 @@ const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''
 	(SELECT COALESCE(SUM(x.minutes),0) FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id),
 	EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id), t.accepted, t.charge, t.charge_note, COALESCE(t.handover_id,0),
 	COALESCE(t.plan_id,0), COALESCE(t.contact_id,0), t.hidden, COALESCE(t.respond_by,0), COALESCE(t.responded,0),
-	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id), COALESCE(t.merged_into,0)
+	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id), COALESCE(t.merged_into,0), t.snooze, t.snooze_note, t.woken,
+	COALESCE((SELECT g.kind FROM suggestions g WHERE g.ticket_id = t.id),'')
 	FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id `
 
 func scanTicket(row func(...any) error, t *Ticket) error {
 	err := row(&t.ID, &t.CustomerID, &t.Customer, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Assignee,
 		&t.Contact, &t.Email, &t.Phone, &t.Due, &t.Source, &t.Created, &t.Updated, &t.Done, &t.Billed, &t.Minutes, &t.Suggested, &t.Accepted, &t.Charge, &t.ChargeNote, &t.HandoverID,
-		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto)
+		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto, &t.Snooze, &t.SnoozeNote, &t.Woken, &t.SuggestKind)
 	t.Number = Number(t.ID)
 	return err
 }
@@ -94,15 +99,16 @@ func scanTicket(row func(...any) error, t *Ticket) error {
 // words adds one condition per word of query: all have to be in expr.
 func words(where string, args []any, query, expr string) (string, []any) {
 	for _, w := range strings.Fields(query) {
-		where += " AND (" + expr + `) LIKE ? ESCAPE '\'`
-		args = append(args, "%"+strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(w)+"%")
+		where += " AND instr(fold(" + expr + "), ?) > 0"
+		args = append(args, strings.ToLower(w))
 	}
 	return where, args
 }
 
 // Filter narrows the list of tickets.
 type Filter struct {
-	State    string // open (default), incoming, new, waiting, overdue, respond, suggested, done (not handed over), finished (all done), judge, ready, free, billed, all
+	Asleep   bool   // also those that rest; a search and the list of one customer always have them
+	State    string // open (default), incoming, new, waiting, asleep, overdue, respond, suggested, done (not handed over), finished (all done), judge, ready, free, billed, all
 	Query    string
 	Customer int64
 	Assignee int64 // -1 = nobody
@@ -119,6 +125,9 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 	case StatusNew, StatusWaiting:
 		where += " AND t.status = ?"
 		args = append(args, f.State)
+	case "asleep":
+		where += " AND t.snooze <> ''"
+		order = "ORDER BY t.snooze, t.id"
 	case "overdue":
 		where += " AND t.status IN ('new','open','waiting') AND t.due <> '' AND t.due < ?"
 		args = append(args, s.now().Format(time.DateOnly))
@@ -147,6 +156,12 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 	}
 	if f.State != "all" {
 		where += " AND t.merged_into IS NULL"
+	}
+	switch f.State {
+	case "", "open", StatusNew, StatusWaiting:
+		if !f.Asleep && f.Customer <= 0 && strings.TrimSpace(f.Query) == "" {
+			where += " AND t.snooze = ''"
+		}
 	}
 	if f.Customer > 0 {
 		where += " AND t.customer_id = ?"
@@ -327,6 +342,16 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 		}
 		if t.Status != old.Status || t.CustomerID != old.CustomerID {
 			if _, err := tx.ExecContext(ctx, "UPDATE tickets SET charge = '', charge_note = '' WHERE id = ?", t.ID); err != nil {
+				return err
+			}
+		}
+		if t.Status == StatusDone && old.Snooze != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE tickets SET snooze = '', snooze_note = '' WHERE id = ?", t.ID); err != nil {
+				return err
+			}
+		}
+		if t.Status != StatusWaiting { // nobody is waited for
+			if _, err := tx.ExecContext(ctx, "DELETE FROM suggestions WHERE ticket_id = ? AND kind = ?", t.ID, SuggestRemind); err != nil {
 				return err
 			}
 		}
@@ -843,7 +868,7 @@ func (s *Store) detail(ctx context.Context, q querier, set Settings, id int64) (
 		return nil, err
 	}
 	if t.Suggested {
-		if d.Suggestion, err = one(ctx, q, scanSuggestion, "SELECT recipient, missing, text, created FROM suggestions WHERE ticket_id = ?", id); err != nil {
+		if d.Suggestion, err = one(ctx, q, scanSuggestion, "SELECT kind, recipient, missing, text, created FROM suggestions WHERE ticket_id = ?", id); err != nil {
 			return nil, err
 		}
 	}
@@ -954,6 +979,7 @@ type Counts struct {
 	NoCustomer int `json:"no_customer"`
 	MailsBad   int `json:"mails_bad"`
 	Suggested  int `json:"suggested"`
+	Asleep     int `json:"asleep"`
 	Today      int `json:"today"` // minutes of the user
 	Week       int `json:"week"`
 }
@@ -965,16 +991,16 @@ func (s *Store) Counts(ctx context.Context, user int64) (Counts, error) {
 	today := now.Format(time.DateOnly)
 	monday := now.AddDate(0, 0, -(int(now.Weekday())+6)%7).Format(time.DateOnly)
 	err := s.db.QueryRowContext(ctx, `SELECT
-		COALESCE(SUM(status='new'),0), COALESCE(SUM(status='open'),0), COALESCE(SUM(status='waiting'),0),
+		COALESCE(SUM(status='new' AND snooze=''),0), COALESCE(SUM(status='open' AND snooze=''),0), COALESCE(SUM(status='waiting' AND snooze=''),0),
 		COALESCE(SUM(status<>'done' AND due<>'' AND due<?),0), COALESCE(SUM(status<>'done' AND responded IS NULL AND respond_by IS NOT NULL),0),
-		COALESCE(SUM(status<>'done' AND responded IS NULL AND respond_by<?),0), COALESCE(SUM(status<>'done' AND assignee_id=?),0),
-		COALESCE(SUM(status<>'done' AND assignee_id IS NULL),0), COALESCE(SUM(status<>'done' AND accepted=0),0),
+		COALESCE(SUM(status<>'done' AND responded IS NULL AND respond_by<?),0), COALESCE(SUM(status<>'done' AND snooze='' AND assignee_id=?),0),
+		COALESCE(SUM(status<>'done' AND snooze='' AND assignee_id IS NULL),0), COALESCE(SUM(status<>'done' AND accepted=0),0),
 		COALESCE(SUM(status='done' AND billed IS NULL AND charge=''),0), COALESCE(SUM(status='done' AND billed IS NULL AND charge='yes'),0),
-		COALESCE(SUM(status<>'done' AND customer_id IS NULL),0),
+		COALESCE(SUM(status<>'done' AND customer_id IS NULL),0), COALESCE(SUM(snooze<>''),0),
 		(SELECT COUNT(*) FROM mails WHERE state='pending' AND attempts>0), (SELECT COUNT(*) FROM suggestions),
 		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day=?),
 		(SELECT COALESCE(SUM(minutes),0) FROM times WHERE user_id=? AND day BETWEEN ? AND ?) FROM tickets WHERE merged_into IS NULL`,
 		today, now.Unix(), user, user, today, user, monday, today).
-		Scan(&c.New, &c.Open, &c.Waiting, &c.Overdue, &c.Respond, &c.Late, &c.Mine, &c.Unassigned, &c.Incoming, &c.Judge, &c.Ready, &c.NoCustomer, &c.MailsBad, &c.Suggested, &c.Today, &c.Week)
+		Scan(&c.New, &c.Open, &c.Waiting, &c.Overdue, &c.Respond, &c.Late, &c.Mine, &c.Unassigned, &c.Incoming, &c.Judge, &c.Ready, &c.NoCustomer, &c.Asleep, &c.MailsBad, &c.Suggested, &c.Today, &c.Week)
 	return c, err
 }

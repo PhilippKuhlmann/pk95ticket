@@ -56,6 +56,11 @@ func (s *Store) Merge(ctx context.Context, from, into int64, author string) erro
 		run("INSERT OR IGNORE INTO links (a, b) SELECT MIN(x, ?1), MAX(x, ?1) FROM (SELECT CASE WHEN a = ?2 THEN b ELSE a END AS x FROM links WHERE a = ?2 OR b = ?2) WHERE x <> ?1", into, from)
 		run("DELETE FROM links WHERE a = ? OR b = ?", from, from)
 		run("DELETE FROM suggestions WHERE ticket_id IN (?,?)", from, into)
+		run("UPDATE OR IGNORE no_times SET ticket_id = ? WHERE ticket_id = ?", into, from)
+		run("DELETE FROM no_times WHERE ticket_id = ?", from)
+		if a.Snooze == "" && a.Status != StatusDone { // one of them needs attention now
+			run("UPDATE tickets SET snooze = '', snooze_note = '' WHERE id = ?", into)
+		}
 		run("UPDATE tickets SET merged_into = ? WHERE merged_into = ?", into, from)
 
 		status := b.Status
@@ -77,7 +82,7 @@ func (s *Store) Merge(ctx context.Context, from, into int64, author string) erro
 		run(`UPDATE tickets SET customer_id = ?, contact_id = COALESCE(contact_id, ?), contact = ?, email = ?, phone = ?, status = ?, done = CASE WHEN ? = 'done' THEN done END,
 			priority = ?, due = ?, charge = '', charge_note = '', updated = ? WHERE id = ?`, null(cmp.Or(b.CustomerID, a.CustomerID)), null(a.ContactID), cmp.Or(b.Contact, a.Contact), cmp.Or(b.Email, a.Email),
 			cmp.Or(b.Phone, a.Phone), status, status, priority, due, now, into)
-		run(`UPDATE tickets SET merged_into = ?, status = 'done', done = COALESCE(done, ?), responded = COALESCE(responded, ?), charge = 'no', charge_note = ?, hidden = 1, updated = ? WHERE id = ?`,
+		run(`UPDATE tickets SET merged_into = ?, status = 'done', snooze = '', snooze_note = '', done = COALESCE(done, ?), responded = COALESCE(responded, ?), charge = 'no', charge_note = ?, hidden = 1, updated = ? WHERE id = ?`,
 			into, now, now, "Zusammengeführt mit "+b.Number, now, from)
 		if err != nil {
 			return err

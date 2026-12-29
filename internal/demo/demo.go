@@ -214,6 +214,20 @@ func Seed(ctx context.Context, st *store.Store) error {
 		}
 	}
 
+	// somebody is addressed, a customer does not answer, a ticket rests, and a time is missing
+	_, err = st.AddNoteTo(ctx, 1, store.User{ID: anna, Name: "Anna Techniker"}, "@Max Die Messung in Halle 2 ist fertig, die Werte liegen im Büro. Bestellst du den zweiten Access Point?")
+	ok(err)
+	ok(st.AddSent(ctx, 2, "demo-ask@example.com", "Anna Techniker", "An: empfang@praxis-sommer.example\n["+store.Number(2)+"] Neuer Arbeitsplatz am Empfang\n\nGuten Tag Frau Klein,\n\nwelcher Drucker soll am neuen Arbeitsplatz der Standard sein, der am Empfang oder der im Büro?\n\n"+set.Signature, nil))
+	if due, err := st.Reminders(ctx, 0); err != nil || len(due) == 0 {
+		ok(err)
+	} else {
+		ok(st.EndReminder(ctx, due[0], "Guten Tag Frau Klein,\n\nfür den neuen Arbeitsplatz am Empfang fehlt uns noch eine kurze Antwort: Welcher Drucker soll dort der Standard sein, der am Empfang oder der im Büro?\n\nDanach können wir den Arbeitsplatz fertig einrichten.", ""))
+	}
+	t = id(st.AddTicket(ctx, store.Ticket{CustomerID: bau, Title: "Firewall im Büro tauschen", Status: "waiting", Priority: "normal", AssigneeID: max, Contact: "Jonas Bauer", Email: "jonas@bauer-bau.example", Source: "app", Accepted: true,
+		Description: "Die alte Firewall bekommt keine Updates mehr. Das neue Gerät ist bestellt."}, "Max Beispiel"))
+	ok(st.Snooze(ctx, t, day(-9), "Gerät ist bestellt, kommt Anfang der Woche", "Max Beispiel"))
+	id(st.SaveAppointment(ctx, store.Appointment{TicketID: 1, UserID: max, Day: day(3), Start: "13:00", Minutes: 45, Note: "Besichtigung der Halle"}, "Dora Disposition"))
+
 	// the calls behind these mails
 	prices := set.AIPrices
 	for i, u := range []ai.Usage{{Input: 912, Output: 164}, {Input: 868, Cached: 512, Output: 131}, {Input: 840, Cached: 512, Output: 58}} {
