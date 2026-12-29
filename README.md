@@ -57,7 +57,8 @@ SQLite, Oberfläche im PK95-Design.
   Rückfrage bereit; fehlt nichts, steht der Grund im Verlauf. Verschickt wird nur, was du selbst abschickst.
 - **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Wiedervorlage, Erwähnung,
   Probleme mit Postfach oder Sicherung.
-- **Stoppuhren:** eine je Ticket, auch mehrere gleichzeitig, mit Pause. Beim Beenden speicherst du die Zeit oder verwirfst
+- **Stoppuhren:** eine je Ticket, mit Pause. Startest du die nächste, pausiert die andere; mehrere gleichzeitig erlaubst du unter
+  **Einstellungen → Allgemein → Ablauf**. Beim Beenden speicherst du die Zeit oder verwirfst
   sie. Was an einem Tag gemessen wurde, wird ein Eintrag mit Von, Bis und Pause.
 - **Ähnliche Tickets** zeigen, wie ein Problem früher gelöst wurde; gesucht wird nur auf deinem Server.
 - **PK95 Monitoring:** Störungen werden von selbst zu Tickets, siehe unten.

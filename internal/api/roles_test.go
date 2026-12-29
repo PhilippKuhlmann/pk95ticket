@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -333,6 +334,36 @@ func TestStopwatches(t *testing.T) {
 			t.Fatal(err)
 		}
 		return w
+	}
+	// normally one runs at a time: starting the next one pauses it, and so does going on; those of others go on
+	admin.do("POST", "/api/tickets/1/watch", object{}, 200)
+	for i, ticket := range []string{"1", "2", "1"} {
+		tech.do("POST", "/api/tickets/"+ticket+"/watch", object{}, 200)
+		for _, w := range watches() {
+			if w.Running != (fmt.Sprint(w.TicketID) == ticket) {
+				t.Errorf("start %d: %+v", i, w)
+			}
+		}
+	}
+	if w := watches(); len(w) != 2 || len(w[0].Spans) != 2 || w[1].Spans[0].End == 0 {
+		t.Errorf("paused, not thrown away: %+v", w)
+	}
+	if w, err := admin.st.Watches(ctx, 1); err != nil || len(w) != 1 || !w[0].Running {
+		t.Errorf("the one of somebody else: %+v %v", w, err)
+	}
+	for _, w := range watches() {
+		tech.do("DELETE", fmt.Sprintf("/api/watches/%d", w.ID), nil, 200)
+	}
+	admin.do("DELETE", "/api/watches/1", nil, 200)
+
+	// who wants several at the same time allows it
+	set, err := admin.st.Settings(ctx)
+	if err != nil || set.WatchMany {
+		t.Fatal("not by default", err)
+	}
+	set.WatchMany = true
+	if err := admin.st.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
 	}
 	tech.do("POST", "/api/tickets/1/watch", object{}, 200)
 	tech.do("POST", "/api/tickets/2/watch", object{}, 200)

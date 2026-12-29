@@ -42,7 +42,7 @@ function tester(form, path, read, answer) {
 
 async function general(el) {
   const { settings: s } = await api('GET', '/settings');
-  el.innerHTML = html`${panel('Ablauf', check('review_new', 'Neue Tickets prüft zuerst die Disposition', s.review_new, 'Tickets aus E-Mail, Monitoring und von Technikern stehen dann im Eingang, bis sie jemand annimmt. Bearbeiten kann man sie trotzdem schon.'))}
+  el.innerHTML = html`${panel('Ablauf', html`${check('review_new', 'Neue Tickets prüft zuerst die Disposition', s.review_new, 'Tickets aus E-Mail, Monitoring und von Technikern stehen dann im Eingang, bis sie jemand annimmt. Bearbeiten kann man sie trotzdem schon.')}${check('watch_many', 'Mehrere Stoppuhren gleichzeitig', s.watch_many, 'Ohne Häkchen läuft bei jedem nur eine: Startest du die nächste, pausiert die andere von selbst.')}`)}
     ${panel('Berechnete Zeit', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet, bevor die Zeiten ans Abrechnungssystem gehen. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
       ${field('Zusammenfassen', select('grouping', c.groupings, s.grouping), { help: 'Was zusammengezählt wird, bevor aufgerundet wird.' })}
       <div class="pk-note pk-form__wide" data-example></div>`)}

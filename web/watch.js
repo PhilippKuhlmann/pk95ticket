@@ -1,6 +1,7 @@
 // Stopwatches: one per ticket, with pauses. The top bar shows them all.
 import * as c from './core.js';
 import { loadTrip, tripNow, tripLine } from './roads.js';
+import { endWatch } from './tickets.js';
 const { html, icon, api, field, input, dialog, toast, oops, hours } = c;
 
 let list = [];
@@ -8,31 +9,44 @@ const now = () => Math.floor(Date.now() / 1000);
 const seconds = (w) => w.spans.reduce((n, s) => n + Math.max(0, (s.end || now()) - s.start), 0);
 const clock = (w) => { const m = Math.floor(seconds(w) / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
 export const watchOf = (ticket) => list.find((w) => w.ticket_id === ticket);
-export const watchButtons = (w) => w ? html`<button type="button" class="pk-btn pk-btn--plain" data-act="${w.running ? 'pause' : 'start'}">${icon(w.running ? 'minus' : 'play')} ${w.running ? 'Pause' : 'Weiter'} <span class="tk-num" data-clock="${w.id}">${clock(w)}</span></button><button type="button" class="pk-btn pk-btn--red" data-act="stop">${icon('stop')} Beenden</button>`
-  : html`<button type="button" class="pk-btn pk-btn--plain" data-act="start">${icon('play')} Stoppuhr</button>`;
+export const watchButtons = (w) => w ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="${w.running ? 'pause' : 'start'}">${icon(w.running ? 'pause' : 'play')} ${w.running ? 'Pause' : 'Weiter'} <span class="tk-num" data-clock="${w.id}">${clock(w)}</span></button><button type="button" class="pk-btn pk-btn--red pk-btn--small" data-act="stop">${icon('stop')} Beenden</button>`
+  : html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="start">${icon('play')} Stoppuhr</button>`;
 
-export async function loadWatches() { [list] = await Promise.all([api('GET', '/watches'), loadTrip()]); draw(); return list; }
+export async function loadWatches() {
+  const before = list.filter((w) => w.running).map((w) => w.id);
+  [list] = await Promise.all([api('GET', '/watches'), loadTrip()]);
+  const paused = list.filter((w) => !w.running && before.includes(w.id));
+  if (paused.length && list.some((w) => w.running && !before.includes(w.id))) toast(`${paused.map((w) => w.number).join(' und ')} pausiert.`); // because another one began
+  draw(true);
+  return list;
+}
 document.addEventListener('tk-watches', () => loadWatches().catch(oops));
 
-function draw() {
+/** One line for each ticket with a stopwatch: what runs comes first. */
+const line = (w) => html`<li class="tk-watch ${w.running ? 'tk-watch--on' : ''}"><span class="tk-watch__time tk-num" data-clock="${w.id}">${clock(w)}</span><a href="/tickets/${w.ticket_id}"><b>${w.title}</b><small>${w.number}, ${w.running ? 'läuft' : 'pausiert'}</small></a>
+  <button type="button" class="pk-iconbtn tk-watch__do" data-watch="${w.id}" aria-label="${w.number} ${w.running ? 'pausieren' : 'fortsetzen'}" data-pk-tip="${w.running ? 'Pause' : 'Weiter'}">${icon(w.running ? 'pause' : 'play')}</button><button type="button" class="pk-iconbtn tk-watch__do tk-watch__stop" data-watch-stop="${w.id}" aria-label="${w.number} beenden" data-pk-tip="Beenden">${icon('stop')}</button></li>`;
+function draw(changed) {
   const el = document.getElementById('watches');
   document.querySelectorAll('[data-clock]').forEach((x) => { const w = list.find((one) => String(one.id) === x.dataset.clock); if (w) x.textContent = clock(w); });
   if (!el) return;
   const trip = tripNow();
   el.hidden = !list.length && !trip;
   const on = list.filter((w) => w.running), first = on[0] || list[0];
-  el.querySelector('summary').innerHTML = first ? html`${icon(on.length ? 'clock' : 'minus')} <span class="tk-num">${clock(first)}</span>${list.length > 1 ? html`<span class="pk-count">${list.length}</span>` : ''}` : trip ? html`${icon('play')} <span class="pk-only-large">Unterwegs</span>` : '';
-  if (!el.open) el.querySelector('.pk-menu__box').innerHTML = html`${trip ? html`<p>Unterwegs</p>${tripLine()}` : ''}${list.length ? html`<p>Deine Stoppuhren</p>` : ''}${list.map((w) => html`<div class="tk-watch"><a href="/tickets/${w.ticket_id}"><span><b>${w.number}</b> ${w.title}<small><span class="tk-num" data-clock="${w.id}">${clock(w)}</span> ${w.running ? 'läuft' : 'pausiert'}</small></span></a><button type="button" class="pk-iconbtn" data-watch="${w.id}" aria-label="${w.number} ${w.running ? 'pausieren' : 'fortsetzen'}">${icon(w.running ? 'minus' : 'play')}</button></div>`)}`;
+  el.querySelector('summary').innerHTML = first ? html`${icon(on.length ? 'clock' : 'pause')} <span class="tk-num">${clock(first)}</span>${list.length > 1 ? html`<span class="pk-count">${list.length}</span>` : ''}` : trip ? html`${icon('play')} <span class="pk-only-large">Unterwegs</span>` : '';
+  if (!el.open || changed === true) el.querySelector('.pk-menu__box').innerHTML = html`${trip ? html`<p>Unterwegs</p><ul class="tk-watches">${tripLine()}</ul>` : ''}${list.length ? html`<p>${list.length === 1 ? 'Deine Stoppuhr' : `Deine ${list.length} Stoppuhren`}</p><ul class="tk-watches">${[...on, ...list.filter((w) => !w.running)].map(line)}</ul>` : ''}`;
 }
 setInterval(draw, 5000);
 document.addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-watch]');
+  const b = e.target.closest('[data-watch], [data-watch-stop]');
   if (!b) return;
-  const w = list.find((x) => String(x.id) === b.dataset.watch);
+  const w = list.find((x) => String(x.id) === (b.dataset.watch || b.dataset.watchStop)), el = document.getElementById('watches');
   try {
-    await api('POST', w.running ? `/watches/${w.id}/pause` : `/tickets/${w.ticket_id}/watch`, {});
-    document.getElementById('watches').open = false;
+    if (b.dataset.watchStop) {
+      el.open = false;
+      if (!await endWatch(w)) return;
+    } else await api('POST', w.running ? `/watches/${w.id}/pause` : `/tickets/${w.ticket_id}/watch`, {});
     await loadWatches();
+    if (b.dataset.watch) el.open = true; // a menu closes with a click, but there may be more to pause
     document.dispatchEvent(new Event('tk-reload'));
   } catch (error) { oops(error); }
 });

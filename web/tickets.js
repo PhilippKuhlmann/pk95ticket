@@ -98,7 +98,7 @@ export async function take(t) {
   toast(`${t.number} gehört jetzt dir.`);
   return true;
 }
-/** Goes on with a ticket: starts its stopwatch and opens it. Others keep running. */
+/** Goes on with a ticket: starts its stopwatch and opens it. */
 export async function startOn(t) {
   await api('POST', `/tickets/${t.id}/watch`, {});
   await loadWatches();
@@ -403,7 +403,13 @@ export function billTable(bill) {
 }
 
 /** A part of the ticket with nothing in it yet: one line, until there is something to show. */
-const closed = (title, action, label) => html`<section class="pk-panel tk-closed"><h2 class="pk-panel__title">${title}</h2><button type="button" class="pk-link" data-act="${action}">${label}</button></section>`;
+const closed = (title, action, label, more = '') => html`<section class="pk-panel tk-closed"><h2 class="pk-panel__title">${title}</h2><div class="pk-actions tk-clockwork">${more}<button type="button" class="pk-link" data-act="${action}">${label}</button></div></section>`;
+
+/** Ends a stopwatch from wherever it is shown: its time goes on a service of the ticket. Resolves to true if it is gone. */
+export async function endWatch(w, ticket) {
+  const [t, services] = await Promise.all([ticket || api('GET', `/tickets/${w.ticket_id}`), api('GET', '/services')]), next = t.positions.find((p) => p.id === w.position_id) || nextService(t);
+  return stopWatch(w, serviceOptions(t, services, next ? `p${next.id}` : ''), planned(next), { button: polishButton, ready: polish });
+}
 
 export async function detail(page, { params, title }) {
   const [t, users, customers, , similar, snippets] = await Promise.all([api('GET', `/tickets/${params[0]}`), api('GET', '/users'), api('GET', '/customers'), loadWatches(), api('GET', `/tickets/${params[0]}/similar`), api('GET', '/snippets')]);
@@ -415,11 +421,19 @@ export async function detail(page, { params, title }) {
   const phone = t.phone || customer?.phone;
   const act = (name, id, label, symbol, red) => html`<button type="button" class="pk-iconbtn ${red ? 'pk-iconbtn--red' : ''}" data-act="${name}" data-id="${id}" aria-label="${label}" data-pk-tip="${label}">${icon(symbol)}</button>`;
   const free = html`<span class="pk-badge">Nicht berechnet</span>`;
+  const clockwork = work && !locked ? watchButtons(watch) : ''; // the stopwatch stands where the times are
+  // status, priority and who does it: in colour below the title, and to change on the spot
+  const chip = (name, label, list, value) => html`<div class="tk-chip tk-chip--${name} tk-chip--${name}-${value || 'none'}">${select(name, list, value, { 'aria-label': label })(`tk-${name}`)}</div>`;
+  const standing = html`${locked || !work ? c.statusBadge(t) : chip('status', 'Status', c.statuses, t.status)}
+    ${locked || !plan ? c.priorityBadge(t) || html`<span class="pk-badge">${c.nameIn(c.priorities, t.priority)}</span>` : chip('priority', 'Priorität', c.priorities.slice().reverse(), t.priority)}
+    ${locked || !plan ? html`<span class="pk-badge">${t.assignee || 'Niemand zuständig'}</span>${!work || locked ? '' : t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>`}`
+    : chip('assignee_id', 'Zuständig', [['0', 'Niemand zuständig'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id)}
+    ${respondBadge(t)}${snoozeBadge(t)}`;
   page.innerHTML = html`
-  <div class="pk-pagehead"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title} ${c.statusBadge(t)}${c.priorityBadge(t)}${respondBadge(t)}${snoozeBadge(t)}</h1><p>${t.number} · ${t.customer ? html`<a class="pk-link" href="/customers/${t.customer_id}">${t.customer}</a>` : 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : t.source === 'plan' ? ' · aus dem Wartungsplan' : t.source === 'project' ? ' · für ein Projekt angelegt' : t.source === 'call' ? ' · aus einem Anruf' : t.source === 'portal' ? ' · aus dem Kundenportal' : ''}${t.hidden ? ' · im Kundenportal verborgen' : ''}</p></div>
-    <div class="pk-actions">${locked ? '' : html`${work ? watchButtons(watch) : ''}<button type="button" class="pk-btn" data-act="time">${icon('clock')} Zeit eintragen</button><button type="button" class="pk-btn pk-btn--plain" data-act="material">${icon('box')} Material</button>`}
-      <a class="pk-btn pk-btn--plain" href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
-      <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box">
+  <div class="pk-pagehead tk-head tk-head--${t.status}"><div><a class="pk-back" href="/tickets">${icon('back')} Tickets</a><h1>${t.title}</h1><p>${t.number} · ${t.customer ? html`<a class="pk-link" href="/customers/${t.customer_id}">${t.customer}</a>` : 'Noch keinem Kunden zugeordnet'}${t.source === 'ai' ? ' · von der KI angelegt' : t.source === 'mail' ? ' · aus einer E-Mail' : t.source === 'alert' ? ' · von PK95 Monitoring gemeldet' : t.source === 'plan' ? ' · aus dem Wartungsplan' : t.source === 'project' ? ' · für ein Projekt angelegt' : t.source === 'call' ? ' · aus einem Anruf' : t.source === 'portal' ? ' · aus dem Kundenportal' : ''}${t.hidden ? ' · im Kundenportal verborgen' : ''}</p>
+      <form class="tk-standing" data-quick>${standing}</form></div>
+    <div class="pk-actions">
+      <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon('chevron-down')}</summary><div class="pk-menu__box"><a href="/tickets/${t.id}/report">${icon('pencil')} Arbeitsbericht</a>
         ${t.billed || t.merged_into ? html`<p>${t.billed ? 'Übergeben' : 'Zusammengeführt'}, nichts mehr zu ändern.</p>` : html`${work ? html`<button type="button" data-act="edit">${icon('pencil')} Bearbeiten</button>` : ''}${edits ? html`<button type="button" data-act="service">${icon('plus')} Leistung hinzufügen</button>` : ''}${work ? html`<button type="button" data-act="plan">${icon('clock')} Zeit einplanen</button>` : ''}${plan ? html`<button type="button" data-act="date">${icon('calendar')} Termin vereinbaren</button>` : ''}${work ? html`<button type="button" data-act="${t.project_id ? 'outproject' : 'inproject'}">${icon('rocket')} ${t.project_id ? 'Aus dem Projekt nehmen' : 'In ein Projekt aufnehmen'}</button>` : ''}${work && t.status !== 'done' ? html`<button type="button" data-act="snooze">${icon('moon')} ${t.snooze ? 'Wiedervorlage ändern' : 'Ruhen lassen bis …'}</button>` : ''}${work ? html`<button type="button" data-act="link">${icon('link')} Mit Ticket verknüpfen</button>` : ''}${plan ? html`<button type="button" data-act="merge">${icon('sync')} Zusammenführen mit …</button>` : ''}${isAdmin() ? html`<a href="/ai?ticket=${t.id}&amp;from=${c.isoDay(new Date(t.created * 1000))}&amp;to=${c.isoDay(new Date())}">${icon('sparkles')} KI-Aufrufe ansehen</a><hr><button type="button" class="red" data-act="delete">${icon('trash')} Löschen</button>` : ''}`}</div></details></div></div>
   ${t.merged_into ? html`<div class="pk-note"><div><b>Zusammengeführt mit T-${t.merged_into + 1000}</b>Alles aus diesem Ticket steht jetzt dort. Antworten auf die alte Nummer kommen auch dort an.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/tickets/${t.merged_into}">Öffnen</a></div>` : ''}
   ${t.snooze ? html`<div class="pk-note"><div><b>Ruht bis ${c.weekday(t.snooze)}, ${day(t.snooze)}</b>${t.snooze_note ? `${t.snooze_note}. ` : ''}Meldet sich der Kunde früher, ist es sofort wieder dran.</div>${work && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="wake">Jetzt wieder dran</button>` : ''}</div>` : ''}
@@ -429,9 +443,9 @@ export async function detail(page, { params, title }) {
     <section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Beschreibung</h2></div><p class="tk-text">${t.description || html`<span class="pk-muted">Keine Beschreibung.</span>`}</p></section>
     ${!t.checklist.length ? (work && !locked ? closed('Checkliste', 'tasks', 'Punkte hinzufügen') : '') : html`<section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Checkliste <span class="pk-count pk-count--plain">${t.tasks_done} von ${t.tasks}</span></h2>${work && !locked ? html`<button type="button" class="pk-link" data-act="tasks">Punkte hinzufügen</button>` : ''}</div>
       <ul class="tk-checklist">${t.checklist.map((k) => html`<li><label class="pk-check"><input type="checkbox" data-task="${k.id}"${k.done ? html` checked` : ''}${locked || !work ? html` disabled` : ''}><span>${k.text}${k.done ? html`<small>${k.author}, ${when(k.done)}</small>` : ''}</span></label>${locked || !work ? '' : act('delete-task', k.id, 'Punkt entfernen', 'trash', true)}</li>`)}</ul></section>`}
-    ${!t.positions.length ? (locked ? '' : closed('Leistungen und Zeiten', 'service', 'Leistung hinzufügen')) : html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Leistungen und Zeiten</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="service">Leistung hinzufügen</button>`}</div>
+    ${!t.positions.length ? (locked ? '' : closed('Leistungen und Zeiten', 'service', 'Leistung hinzufügen', clockwork)) : html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Leistungen und Zeiten</h2>${locked ? '' : html`<div class="pk-actions tk-clockwork">${clockwork}<button type="button" class="pk-link" data-act="service">Leistung hinzufügen</button></div>`}</div>
       ${t.positions.map((p) => html`<div class="tk-service"><div class="tk-service__head"><div><b>${p.name}</b> ${p.billable ? '' : free}<small>${p.unit === 'hour' ? `${hours(p.times.reduce((n, x) => n + x.minutes, 0))}` : `${amount(p.quantity)} ×`}${p.note ? ` · ${p.note}` : ''}</small></div>
-        ${locked ? '' : html`<div class="pk-actions">${p.unit === 'hour' && p.times.length ? act('time', p.id, 'Zeit eintragen', 'plus') : ''}${act('edit-service', p.id, 'Leistung bearbeiten', 'pencil')}${p.times.length ? '' : act('delete-service', p.id, 'Leistung löschen', 'trash', true)}</div>`}</div>
+        ${locked ? '' : html`<div class="pk-actions">${p.unit === 'hour' && p.times.length ? html`<button type="button" class="pk-link" data-act="time" data-id="${p.id}">Zeit eintragen</button>` : ''}${act('edit-service', p.id, 'Leistung bearbeiten', 'pencil')}${p.times.length ? '' : act('delete-service', p.id, 'Leistung löschen', 'trash', true)}</div>`}</div>
         ${p.unit === 'hour' && !p.times.length && !locked ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small tk-fill" data-act="time" data-id="${p.id}">${icon('clock')} Zeit eintragen</button>` : ''}${p.times.length ? html`<ul class="tk-times">${p.times.map((x) => html`<li><span class="tk-num">${day(x.day).slice(0, 6)} ${x.start}–${c.until(x)}</span><b class="tk-num">${hours(x.minutes)}</b><span>${x.note} <small>${x.user}${x.pause ? `, ${x.pause} Min. Pause` : ''}</small> ${x.billable ? '' : free}</span>
           <span class="pk-actions">${locked || !(can('judge') || x.user_id === state.user.id) ? '' : html`${act('edit-time', x.id, 'Zeit bearbeiten', 'pencil')}${act('delete-time', x.id, 'Zeit löschen', 'trash', true)}`}</span></li>`)}</ul>` : ''}</div>`)}</section>`}
     ${!t.materials.length ? (locked ? '' : closed('Material', 'material', 'Material hinzufügen')) : html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Material</h2>${locked ? '' : html`<button type="button" class="pk-link" data-act="material">Material hinzufügen</button>`}</div>
@@ -453,8 +467,7 @@ export async function detail(page, { params, title }) {
       <ul class="pk-list" style="margin: 12px -20px -20px">${t.events.map((e) => html`<li data-event="${e.id}"><time>${when(e.created)}</time><div>${e.kind === 'event' ? e.text : e.kind === 'ai' ? entry(e, work && !locked) : html`<p class="tk-text">${e.kind === 'note' ? withNames(e.text, users) : e.text}</p>`}${attachments(t, e)}<small>${e.author}</small></div>${e.kind === 'mail' || e.kind === 'portal' ? html`<span class="pk-actions"><span class="pk-badge pk-badge--blue">${e.kind === 'mail' ? 'E-Mail' : 'Portal'}</span>${work ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-answer="${sender(e.author)}">Antworten</button>` : ''}</span>` : e.kind === 'reply' ? html`<span class="pk-badge pk-badge--green">Antwort</span>` : e.kind === 'ai' ? html`<span class="pk-badge pk-badge--yellow">KI</span>` : e.kind === 'note' ? html`<span class="pk-badge">Notiz</span>` : ''}</li>`)}</ul></section>
   </div>
   <div class="pk-stack">
-    <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Stand</h2></div><form class="pk-stack" data-quick>
-      ${field('Status', select('status', c.statuses, t.status, { disabled: locked || !work }))}${plan ? field('Priorität', select('priority', c.priorities.slice().reverse(), t.priority, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Priorität</span><b>${c.nameIn(c.priorities, t.priority)}</b></div>`}${plan ? field('Zuständig', select('assignee_id', [['0', 'Niemand'], ...users.filter((u) => u.active || u.id === t.assignee_id).map((u) => [u.id, u.name])], t.assignee_id, { disabled: locked })) : html`<div class="pk-field"><span class="pk-label">Zuständig</span><div class="tk-service__head"><b>${t.assignee || 'Niemand'}</b>${work && !locked && t.assignee_id !== state.user.id ? html`<button type="button" class="pk-btn pk-btn--small" data-act="take">Übernehmen</button>` : work && !locked && t.assignee_id === state.user.id ? html`<button type="button" class="pk-link" data-act="leave">Abgeben</button>` : ''}</div></div>`}</form>
+    <section class="pk-panel pk-stack"><div class="pk-panel__head" style="margin: 0"><h2 class="pk-panel__title">Angaben</h2></div>
       <dl class="pk-kv">${t.respond_by ? html`<div><dt>Reaktion</dt><dd>${t.responded ? `${when(t.responded)}, ${t.responded <= t.respond_by ? 'rechtzeitig' : 'zu spät'}` : `bis ${when(t.respond_by)}`}</dd></div>` : ''}${t.due ? html`<div><dt>Fällig</dt><dd>${dueText(t)}</dd></div>` : ''}${t.contact ? html`<div><dt>Kontakt</dt><dd>${t.contact}</dd></div>` : ''}${phone ? html`<div><dt>Telefon</dt><dd><a class="pk-link" href="tel:${phone.replace(/[^\d+]/g, '')}">${phone}</a></dd></div>` : ''}
         ${t.email ? html`<div><dt>E-Mail</dt><dd><a class="pk-link" href="mailto:${encodeURIComponent(t.email).replace('%40', '@')}?subject=${encodeURIComponent(`[${t.number}] ${t.title}`)}">${t.email}</a></dd></div>` : ''}${address ? html`<div><dt>Adresse</dt><dd>${address}</dd></div>` : ''}
         ${customer?.note ? html`<div><dt>Zum Kunden</dt><dd class="tk-text">${customer.note}</dd></div>` : ''}<div><dt>Angelegt</dt><dd>${when(t.created)}</dd></div></dl></section>
@@ -479,7 +492,7 @@ export async function detail(page, { params, title }) {
   const actions = {
     start: async () => { await api('POST', `/tickets/${t.id}/watch`, {}); await loadWatches(); return true; },
     pause: async () => { await api('POST', `/watches/${watch.id}/pause`); await loadWatches(); return true; },
-    stop: async () => { const services = await api('GET', '/services'), next = position(String(watch.position_id)) || nextService(t); return stopWatch(watchOf(t.id), serviceOptions(t, services, next ? `p${next.id}` : ''), planned(next), { button: polishButton, ready: polish }); },
+    stop: () => endWatch(watchOf(t.id), t),
     'chat-note': (id) => { sumUpChat(Number(id)); },
     chat: (id) => openChat(t, t.events.find((e) => String(e.id) === id)), 'drop-ai': (id) => remove('Eintrag der KI löschen?', `/events/${id}`, `${t.files.some((f) => f.chat_id && String(f.event_id) === id) ? 'Auch die Anhänge aus diesem Gespräch werden gelöscht. ' : ''}Das lässt sich nicht rückgängig machen.`)(),
     solve: () => solve(t), summary: (id, b) => sumUp(t, b),
@@ -519,7 +532,7 @@ export async function detail(page, { params, title }) {
     try { await api('PUT', `/tasks/${k.dataset.task}`, { done: k.checked }); reload(); } catch (error) { k.checked = !k.checked; oops(error); }
   });
   page.querySelector('[data-quick]').addEventListener('change', async (e) => {
-    const f = c.values(e.currentTarget), left = t.tasks - t.tasks_done;
+    const f = { status: t.status, ...c.values(e.currentTarget) }, left = t.tasks - t.tasks_done;
     if (f.status === 'done' && t.status !== 'done' && left && !await window.pk95ui.confirm({ title: 'Trotzdem erledigt?', text: left === 1 ? 'In der Checkliste ist noch ein Punkt offen.' : `In der Checkliste sind noch ${left} Punkte offen.`, button: 'Erledigt', tone: 'blue' })) { reload(); return; }
     try { await api('PUT', `/tickets/${t.id}`, { ...t, status: f.status, priority: f.priority || t.priority, assignee_id: 'assignee_id' in f ? Number(f.assignee_id) : t.assignee_id }); toast('Gespeichert.'); } catch (error) { oops(error); }
     reload();

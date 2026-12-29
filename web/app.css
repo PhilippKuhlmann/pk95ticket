@@ -43,10 +43,22 @@
 .tk-more { margin: var(--pk-space-3) 0; }
 
 @media (min-width: 701px) { .tk-when--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-#watches .pk-menu__box { width: min(340px, calc(100vw - 24px)); }
-.tk-watch { display: flex; align-items: center; }
-.tk-watch > a { flex: 1; min-width: 0; }
+#watches .pk-menu__box { width: min(400px, calc(100vw - 24px)); }
+@media (max-width: 700px) { #watches .pk-menu__box { position: fixed; top: 60px; right: 12px; left: 12px; width: auto; } }
+.tk-watches { margin: 0; padding: 0; list-style: none; }
+.tk-watch { display: flex; align-items: center; gap: var(--pk-space-2); padding: 8px 12px 8px 16px; }
+.tk-watch + .tk-watch { border-top: 1px solid var(--pk-line-soft); }
+.tk-watch__time { flex: none; min-width: 44px; color: var(--pk-muted); font-size: 18px; font-weight: 600; }
+.tk-watch--on .tk-watch__time { color: var(--pk-green-text); }
+.pk .tk-watch > a { display: block; flex: 1; width: auto; min-width: 0; padding: 2px 4px; }
+.tk-watch > a b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .tk-watch small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pk .tk-watch .tk-watch__do { justify-content: center; flex: none; gap: 0; width: 36px; height: 36px; padding: 0; border: 1px solid var(--pk-control); color: var(--pk-ink); }
+.pk .tk-watch .tk-watch__do .pk-icon { width: 18px; height: 18px; stroke-width: 2.5; }
+.pk .tk-watch .tk-watch__stop { border-color: transparent; background: var(--pk-red); color: #fff; }
+.pk .tk-watch .tk-watch__stop:hover { background: var(--pk-red-hover); color: #fff; }
+.tk-watch__stop .pk-icon { fill: currentColor; }
+@media (pointer: coarse) { .pk .tk-watch .tk-watch__do { width: 44px; height: 44px; } }
 
 /* Dispatch */
 .tk-short { display: -webkit-box; margin-top: 6px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--pk-ink-2); }
@@ -280,3 +292,35 @@ button.tk-block { cursor: pointer; }
 .tk-legend--plan::before { border: 1px dashed var(--pk-blue); }
 .tk-legend--gap::before { border: 1px dashed var(--pk-yellow-ink); background: var(--pk-yellow-bg); }
 @media (max-width: 700px) { .tk-nothing { display: block; } }
+
+/* The head of a ticket: the edge has the colour of the status; status, priority and who does it are chosen below the title */
+:root { --tk-urgent: #7f1d1d; --tk-finished: #15803d; } /* white on them is easy to read */
+.pk-badge.tk-high { background: var(--pk-red); color: #fff; }
+.pk-badge.tk-urgent { background: var(--tk-urgent); color: #fff; }
+.tk-head { --tk-edge: var(--pk-faint); padding-left: var(--pk-space-4); border-left: 5px solid var(--tk-edge); }
+.tk-head--new { --tk-edge: var(--pk-blue); }
+.tk-head--open { --tk-edge: var(--pk-yellow); }
+.tk-head--done { --tk-edge: var(--pk-green); }
+.tk-standing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pk-space-2); margin-top: 10px; }
+.tk-chip { --tk-fill: var(--pk-gray-bg); --tk-text: var(--pk-gray-ink); }
+.pk .tk-chip .pk-combo__button { width: auto; min-height: 34px; padding: 5px 12px; border-color: transparent; background: var(--tk-fill); color: var(--tk-text); font-size: var(--pk-text); font-weight: 600; }
+.pk .tk-chip .pk-combo__button .pk-icon { color: inherit; }
+@media (pointer: coarse) { .pk .tk-chip .pk-combo__button { min-height: 44px; } }
+.tk-chip--status-new { --tk-fill: var(--pk-blue); --tk-text: #fff; }
+.tk-chip--status-open { --tk-fill: var(--pk-yellow); --tk-text: #111827; }
+.tk-chip--status-done { --tk-fill: var(--tk-finished); --tk-text: #fff; }
+.tk-chip--priority-normal { --tk-fill: var(--pk-blue-bg); --tk-text: var(--pk-blue-ink); }
+.tk-chip--priority-high { --tk-fill: var(--pk-red); --tk-text: #fff; }
+.tk-chip--priority-urgent { --tk-fill: var(--tk-urgent); --tk-text: #fff; }
+.tk-chip--assignee_id-none { --tk-fill: var(--pk-yellow-bg); --tk-text: var(--pk-yellow-ink); }
+/* the same colours stand as dots in the open list */
+.tk-chip:is(.tk-chip--status, .tk-chip--priority) .pk-combo__option::before { content: ''; width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--tk-dot, var(--pk-faint)); }
+.tk-chip .pk-combo__option > .pk-icon { order: 1; }
+.tk-chip--status [data-index="0"] { --tk-dot: var(--pk-blue); }
+.tk-chip--status [data-index="1"] { --tk-dot: var(--pk-yellow); }
+.tk-chip--status [data-index="3"] { --tk-dot: var(--pk-green); }
+.tk-chip--priority [data-index="0"] { --tk-dot: var(--tk-urgent); }
+.tk-chip--priority [data-index="1"] { --tk-dot: var(--pk-red); }
+.tk-chip--priority [data-index="2"] { --tk-dot: var(--pk-blue); }
+.tk-clockwork { gap: 6px var(--pk-space-3); justify-content: flex-end; }
+.tk-service__head .pk-link { margin-right: 6px; }

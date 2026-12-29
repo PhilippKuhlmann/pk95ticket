@@ -52,7 +52,8 @@ func (s *Store) Watch(ctx context.Context, id, user int64) (*Watch, error) {
 	return one(ctx, s.db, scanWatch, watchSelect+"WHERE w.id = ? AND w.user_id = ?", id, user)
 }
 
-// StartWatch starts the stopwatch of a ticket, or lets a paused one go on.
+// StartWatch starts the stopwatch of a ticket, or lets a paused one go on. The others of this person
+// pause, unless the settings allow several at the same time.
 func (s *Store) StartWatch(ctx context.Context, user, ticket, position int64) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if err := unlocked(ctx, tx, ticket); err != nil {
@@ -63,10 +64,19 @@ func (s *Store) StartWatch(ctx context.Context, user, ticket, position int64) er
 }
 
 func (s *Store) startWatch(ctx context.Context, tx *sql.Tx, user, ticket, position int64) error {
+	set, err := s.settings(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !set.WatchMany {
+		if _, err := tx.ExecContext(ctx, "UPDATE watch_spans SET end = ? WHERE end IS NULL AND watch_id IN (SELECT id FROM watches WHERE user_id = ? AND ticket_id <> ?)", s.now().Unix(), user, ticket); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO watches (user_id, ticket_id, position_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", user, ticket, null(position)); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO watch_spans (watch_id, start) SELECT id, ? FROM watches w WHERE user_id = ? AND ticket_id = ?
+	_, err = tx.ExecContext(ctx, `INSERT INTO watch_spans (watch_id, start) SELECT id, ? FROM watches w WHERE user_id = ? AND ticket_id = ?
 		AND NOT EXISTS (SELECT 1 FROM watch_spans p WHERE p.watch_id = w.id AND p.end IS NULL)`, s.now().Unix(), user, ticket)
 	return err
 }

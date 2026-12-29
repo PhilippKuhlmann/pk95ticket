@@ -41,7 +41,7 @@ let trip = null;
 export const tripNow = () => trip;
 export async function loadTrip() { trip = await api('GET', '/trip'); return trip; }
 const since = () => Math.max(1, Math.round((Date.now() / 1000 - trip.start) / 60));
-export const tripLine = () => trip ? html`<div class="tk-watch"><a href="/tickets/${trip.ticket_id}"><span><b>${trip.number}</b> ${trip.customer || trip.title}<small>unterwegs seit ${c.when(trip.start).split(', ')[1]}, ${long(since())}</small></span></a><button type="button" class="pk-iconbtn" data-arrived aria-label="Angekommen">${icon('check')}</button></div>` : '';
+export const tripLine = () => trip ? html`<li class="tk-watch tk-watch--on"><a href="/tickets/${trip.ticket_id}"><b>${trip.customer || trip.title}</b><small>${trip.number}, seit ${c.when(trip.start).split(', ')[1]}, ${long(since())}</small></a><button type="button" class="pk-iconbtn tk-watch__do" data-arrived aria-label="Angekommen" data-pk-tip="Angekommen">${icon('check')}</button></li>` : '';
 
 async function setOff(ticket) {
   await api('POST', `/tickets/${ticket}/trip`);

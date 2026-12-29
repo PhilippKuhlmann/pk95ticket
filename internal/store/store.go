@@ -443,6 +443,7 @@ type Settings struct {
 	Grouping string `json:"grouping"`
 
 	ReviewNew bool `json:"review_new"` // what comes in is checked by the dispatcher first
+	WatchMany bool `json:"watch_many"` // several stopwatches of one person may run at the same time
 
 	SLAOn    bool             `json:"sla_on"`   // new tickets get a time until which somebody has to react
 	SLA      map[string]int   `json:"sla"`      // business minutes by priority, 0 = none
