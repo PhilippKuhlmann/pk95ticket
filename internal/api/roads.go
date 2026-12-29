@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"pk95ticket/internal/billing"
@@ -52,71 +53,134 @@ type way struct {
 	Line    [][2]float64 `json:"line"`
 	Exact   bool         `json:"exact"`
 	Tiles   bool         `json:"tiles"`
+	Kind    string       `json:"kind"` // of the service, for its credits
 }
 
-// drive finds the way between two addresses, from what is known or from the service.
-func (s *Server) drive(ctx context.Context, set store.Settings, from, to string) (w way, err error) {
-	w = way{To: to, Line: [][2]float64{}, Tiles: set.MapTiles}
-	known, err := s.Store.KnownDrive(ctx, from, to)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+// guide is what a question to the map service needs.
+type guide struct {
+	set    store.Settings
+	client roads.Client
+}
+
+// guideFor reads the settings. The services of OpenStreetMap want to know who asks and whom they can
+// write to if something is wrong.
+func (s *Server) guideFor(r *request, set store.Settings, key string) guide {
+	agent := "PK95Ticket/" + s.Version + " (+" + s.address(r, set)
+	if set.MapMail != "" {
+		agent += "; contact: " + set.MapMail
+	}
+	return guide{set, roads.Client{Service: set.MapKind, FindURL: set.MapFind, RouteURL: set.MapRoute, URL: set.MapURL, Key: key, Agent: agent + ")"}}
+}
+
+// questions lets only one question go out at a time, and none for a while after a service refused one.
+type questions struct {
+	sync.Mutex
+	until time.Time
+}
+
+const pauseAfter = 5 * time.Minute
+
+// drive finds the way between two addresses, from what is known or from the service. What the service
+// does not know is remembered too: the same question again and again is what gets an app blocked.
+func (s *Server) drive(ctx context.Context, g guide, from, to string) (w way, err error) {
+	w = way{To: to, Line: [][2]float64{}, Tiles: g.set.MapTiles, Kind: g.set.MapKind}
+	if known, err := s.known(ctx, &w, from, to); known || err != nil {
 		return w, err
 	}
-	a, err := s.locate(ctx, set, from)
-	if err != nil {
-		return s.noWay(w, err)
+	if s.Demo {
+		w.Problem = "In der Demo ist dieser Weg nicht hinterlegt."
+		return w, nil
 	}
-	b, err := s.locate(ctx, set, to)
-	if err != nil {
-		return s.noWay(w, err)
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	// somebody else may have asked the same just now
+	if known, err := s.known(ctx, &w, from, to); known || err != nil {
+		return w, err
 	}
-	if known == nil {
-		if s.Demo {
-			return s.noWay(w, &roads.Error{Text: "In der Demo ist dieser Weg nicht hinterlegt."})
-		}
-		key, err := s.Store.Secret(ctx, store.MapKey)
-		if err != nil {
-			return w, err
-		}
-		got, err := (roads.Client{URL: set.MapURL, Key: key}).Drive(ctx, roads.Point{Lon: a.Lon, Lat: a.Lat}, roads.Point{Lon: b.Lon, Lat: b.Lat})
-		if err != nil {
-			return s.noWay(w, err)
-		}
-		known = &store.Drive{Meters: got.Meters, Seconds: got.Seconds, Line: got.Line}
-		if err := s.Store.KeepDrive(ctx, from, to, *known); err != nil {
-			return w, err
-		}
+	if time.Now().Before(s.asking.until) {
+		w.Problem = "Der Kartendienst macht gerade nicht mit. Die App fragt in ein paar Minuten wieder."
+		return w, nil
 	}
-	w.Meters, w.Minutes, w.Line, w.Exact = known.Meters, int(math.Ceil(float64(known.Seconds)/60)), known.Line, a.Exact && b.Exact
-	return w, nil
-}
-
-func (s *Server) noWay(w way, err error) (way, error) {
+	err = s.ask(ctx, g, from, to)
 	var told *roads.Error
 	if errors.As(err, &told) {
+		if !told.Lasting && !told.Paced {
+			s.asking.until = time.Now().Add(pauseAfter)
+		}
 		w.Problem = told.Text
 		return w, nil
 	}
+	if err != nil {
+		return w, err
+	}
+	_, err = s.known(ctx, &w, from, to)
 	return w, err
 }
 
-func (s *Server) locate(ctx context.Context, set store.Settings, address string) (*store.PlaceAt, error) {
-	p, err := s.Store.KnownPlace(ctx, address)
-	if !errors.Is(err, store.ErrNotFound) {
-		return p, err
+// known fills in what was asked for before; false if something is missing.
+func (s *Server) known(ctx context.Context, w *way, from, to string) (bool, error) {
+	exact := true
+	for _, address := range []string{from, to} {
+		p, err := s.Store.KnownPlace(ctx, address)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if p.Missing() {
+			w.Problem = "Der Kartendienst findet die Adresse „" + address + "“ nicht."
+			return true, nil
+		}
+		exact = exact && p.Exact
 	}
-	if s.Demo {
-		return nil, &roads.Error{Text: "In der Demo ist dieser Weg nicht hinterlegt."}
+	d, err := s.Store.KnownDrive(ctx, from, to)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	case d.Missing():
+		w.Problem = "Zwischen den beiden Adressen gibt es keinen Weg mit dem Auto."
+		return true, nil
 	}
-	key, err := s.Store.Secret(ctx, store.MapKey)
+	w.Meters, w.Minutes, w.Line, w.Exact = d.Meters, int(math.Ceil(float64(d.Seconds)/60)), d.Line, exact
+	return true, nil
+}
+
+// ask gets what is not known yet and stores it.
+func (s *Server) ask(ctx context.Context, g guide, from, to string) error {
+	var told *roads.Error
+	at := map[string]*store.PlaceAt{}
+	for _, address := range []string{from, to} {
+		p, err := s.Store.KnownPlace(ctx, address)
+		if errors.Is(err, store.ErrNotFound) {
+			found, exact, err := g.client.Find(ctx, address)
+			if err != nil && !(errors.As(err, &told) && told.Lasting) {
+				return err
+			}
+			p = &store.PlaceAt{Lon: found.Lon, Lat: found.Lat, Exact: exact} // nothing: Missing
+			if err := s.Store.KeepPlace(ctx, address, *p); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		if p.Missing() {
+			return nil // no way without it
+		}
+		at[address] = p
+	}
+	a, b := at[from], at[to]
+	got, err := g.client.Drive(ctx, roads.Point{Lon: a.Lon, Lat: a.Lat}, roads.Point{Lon: b.Lon, Lat: b.Lat})
+	if err != nil && !(errors.As(err, &told) && told.Lasting) {
+		return err
+	}
+	d := store.Drive{Meters: got.Meters, Seconds: got.Seconds, Line: got.Line}
 	if err != nil {
-		return nil, err
+		d = store.Drive{Meters: -1, Line: [][2]float64{}}
 	}
-	at, exact, err := (roads.Client{URL: set.MapURL, Key: key}).Find(ctx, address)
-	if err != nil {
-		return nil, err
-	}
-	p = &store.PlaceAt{Lon: at.Lon, Lat: at.Lat, Exact: exact}
-	return p, s.Store.KeepPlace(ctx, address, *p)
+	return s.Store.KeepDrive(ctx, from, to, d)
 }
 
 func startOf(set store.Settings) string {
@@ -139,7 +203,8 @@ func (s *Server) target(ctx context.Context, id int64) (string, error) {
 }
 
 // wayTo is the way to a customer: from the office, or from the visit before.
-func (s *Server) wayTo(ctx context.Context, customer int64, before *store.Appointment) (any, error) {
+func (s *Server) wayTo(r *request, customer int64, before *store.Appointment) (any, error) {
+	ctx := r.Context()
 	set, err := s.Store.Settings(ctx)
 	if err != nil {
 		return nil, err
@@ -167,9 +232,15 @@ func (s *Server) wayTo(ctx context.Context, customer int64, before *store.Appoin
 		return way{Problem: "Trag unter Einstellungen → Fahrweg ein, wo eure Fahrten beginnen.", Line: [][2]float64{}}, nil
 	}
 	// what was asked for is paid for: it is kept even if the page is gone by now
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+	key := ""
+	if set.MapKind == roads.ORS {
+		if key, err = s.Store.Secret(ctx, store.MapKey); err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer cancel()
-	w, err := s.drive(ctx, set, from, to)
+	w, err := s.drive(ctx, s.guideFor(r, set, key), from, to)
 	w.From = name
 	return w, err
 }
@@ -179,7 +250,7 @@ func (s *Server) ticketRoute(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.wayTo(r.Context(), t.CustomerID, nil)
+	return s.wayTo(r, t.CustomerID, nil)
 }
 
 func (s *Server) appointmentRoute(r *request) (any, error) {
@@ -198,10 +269,10 @@ func (s *Server) appointmentRoute(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.wayTo(r.Context(), t.CustomerID, before)
+	return s.wayTo(r, t.CustomerID, before)
 }
 
-// checkMap looks up the start of all ways with settings that need not be stored yet.
+// checkMap asks both services for the start of all ways, with settings that need not be stored yet.
 func (s *Server) checkMap(r *request) (any, error) {
 	in, err := s.readSettings(r)
 	if err != nil {
@@ -214,10 +285,19 @@ func (s *Server) checkMap(r *request) (any, error) {
 	if from == "" {
 		return nil, bad(http.StatusUnprocessableEntity, "Trag zuerst ein, wo eure Fahrten beginnen.")
 	}
-	_, exact, err := (roads.Client{URL: in.MapURL, Key: in.MapKey}).Find(r.Context(), from)
+	client := s.guideFor(r, in.Settings, in.MapKey).client
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	at, exact, err := client.Find(r.Context(), from)
+	if err == nil { // the way from there to there: does the other service answer too?
+		_, err = client.Drive(r.Context(), at, at)
+	}
 	var told *roads.Error
 	if errors.As(err, &told) {
 		return nil, bad(http.StatusBadGateway, told.Text)
+	}
+	if err == nil {
+		s.asking.until = time.Time{}
 	}
 	return object{"start": from, "exact": exact}, err
 }

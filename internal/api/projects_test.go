@@ -149,9 +149,9 @@ func TestRoutes(t *testing.T) {
 	if got := route(one); got["off"] != true {
 		t.Errorf("not switched on: %v", got)
 	}
-	settings := object{"map_on": true, "map_url": service.URL, "map_key": "key-1", "map_start": "Musterweg 1\n12345 Musterstadt"}
+	settings := object{"map_on": true, "map_kind": "ors", "map_url": service.URL, "map_key": "key-1", "map_start": "Musterweg 1\n12345 Musterstadt"}
 	admin.do("PUT", "/api/settings", object{"map_on": true}, 422) // no key, no start
-	admin.do("PUT", "/api/settings", object{"map_on": true, "map_url": "http://maps.example", "map_start": "x"}, 422)
+	admin.do("PUT", "/api/settings", object{"map_on": true, "map_kind": "ors", "map_url": "http://maps.example", "map_start": "x"}, 422)
 	admin.do("PUT", "/api/settings", settings, 200)
 	if got := admin.do("GET", "/api/settings", nil, 200); got["map_key_set"] != true || strings.Contains(fmt.Sprint(got), "key-1") {
 		t.Error("the key does not come back")
@@ -190,6 +190,9 @@ func TestRoutes(t *testing.T) {
 	}
 	// the key stays with the server it was entered for
 	admin.do("PUT", "/api/settings", object{"map_url": "https://api.heigit.org"}, 422)
+
+	// a refused service is left alone, until somebody tests it
+	admin.do("POST", "/api/settings/check-map", settings, 200)
 
 	// the second visit of a day begins at the first
 	day := time.Now().AddDate(0, 0, 2).Format(time.DateOnly)
@@ -230,4 +233,104 @@ func TestTrip(t *testing.T) {
 	}
 	tech.do("DELETE", "/api/trip", nil, 404)
 	admin.do("DELETE", "/api/trip", nil, 200)
+}
+
+// Without a key: Nominatim finds the address, OSRM the way. They are run by volunteers, so nothing is
+// asked twice, also not what they do not know, and a service that refuses is left alone.
+func TestRoutesOSM(t *testing.T) {
+	admin, tech := newServer(t)
+	var asked, agents []string
+	status := 200
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked, agents = append(asked, r.URL.Path+" "+r.URL.Query().Get("q")), append(agents, r.Header.Get("User-Agent"))
+		q := r.URL.Query().Get("q")
+		switch {
+		case r.Header.Get("Authorization") != "":
+			http.Error(w, "a key goes to nobody else", 400)
+		case status != 200:
+			http.Error(w, "no", status)
+		case r.URL.Path == "/find/search" && strings.Contains(q, "Nirgends"):
+			fmt.Fprint(w, `[]`)
+		case r.URL.Path == "/find/search":
+			rank, lat := 30, "52.5"
+			if strings.Contains(q, "Dorf") {
+				rank = 16
+			}
+			if strings.Contains(q, "Insel") {
+				lat = "54.0"
+			}
+			fmt.Fprintf(w, `[{"lat":%q,"lon":"13.4","place_rank":%d}]`, lat, rank)
+		case strings.HasPrefix(r.URL.Path, "/car/route/v1/driving/"):
+			far := 12.5
+			if strings.Contains(r.URL.Path, "54.0") {
+				far = 40000
+			}
+			fmt.Fprintf(w, `{"code":"Ok","routes":[{"distance":3230.3,"duration":379.6,"geometry":{"coordinates":[[13.4,52.5],[13.41,52.51]]}}],"waypoints":[{"distance":3},{"distance":%f}]}`, far)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(service.Close)
+	set := object{"map_on": true, "map_start": "Musterweg 1, 12345 Musterstadt", "map_find": service.URL + "/find", "map_route": service.URL + "/car", "public_url": "https://ticket.example"}
+	if r := admin.do("PUT", "/api/settings", set, 422); r["fields"].(map[string]any)["map_mail"] == nil {
+		t.Errorf("somebody has to be there to write to: %v", r)
+	}
+	set["map_mail"] = "support@example.com"
+	admin.do("PUT", "/api/settings", set, 200)
+	ticket := func(street string) int64 {
+		c := admin.id("POST", "/api/customers", object{"name": "GEHEIMNAME", "street": street, "zip": "12345", "city": "Musterstadt"})
+		return admin.id("POST", "/api/tickets", object{"title": "x", "customer_id": c})
+	}
+	route := func(id int64) map[string]any { t.Helper(); return tech.do("GET", ticketPath(id)+"/route", nil, 200) }
+
+	one := ticket("Am Markt 3")
+	if got := route(one); got["meters"] != 3230.0 || got["minutes"] != 7.0 || got["exact"] != true || got["kind"] != "osm" || len(got["line"].([]any)) != 2 {
+		t.Errorf("route: %v", got)
+	}
+	if len(asked) != 3 || asked[2] != "/car/route/v1/driving/13.400000,52.500000;13.400000,52.500000 " {
+		t.Errorf("asked: %q", asked)
+	}
+	route(one)
+	if len(asked) != 3 {
+		t.Errorf("a known way is asked for again: %q", asked)
+	}
+	for _, a := range agents {
+		if !strings.HasPrefix(a, "PK95Ticket/test (+https://ticket.example; contact: support@example.com") {
+			t.Errorf("who asks: %q", a)
+		}
+	}
+	// not found, and no way: the answer is remembered
+	nowhere, island := ticket("Nirgends 1"), ticket("Insel 1")
+	for range 3 {
+		if got := route(nowhere); !strings.Contains(fmt.Sprint(got["problem"]), "Nirgends 1") {
+			t.Errorf("unknown address: %v", got)
+		}
+		if got := route(island); !strings.Contains(fmt.Sprint(got["problem"]), "keinen Weg") {
+			t.Errorf("no way: %v", got)
+		}
+	}
+	if len(asked) != 6 {
+		t.Errorf("the same questions again: %q", asked)
+	}
+	if got := route(ticket("Dorf 1")); got["exact"] != false {
+		t.Errorf("only the town: %v", got)
+	}
+	// refused: nobody insists
+	status = 429
+	n := len(asked)
+	if got := route(ticket("Neu 1")); got["problem"] == "" {
+		t.Errorf("refused: %v", got)
+	}
+	if got := route(ticket("Neu 2")); got["problem"] == "" || len(asked) != n+1 {
+		t.Errorf("asked %d times after being refused: %v", len(asked)-n, got)
+	}
+	if strings.Contains(strings.Join(asked, "\n"), "GEHEIM") {
+		t.Errorf("a name left the house: %q", asked)
+	}
+	// the test in the settings asks again, and what is wrong is said
+	admin.do("POST", "/api/settings/check-map", set, 502)
+	status = 200
+	if got := admin.do("POST", "/api/settings/check-map", set, 200); got["exact"] != true {
+		t.Errorf("check: %v", got)
+	}
 }

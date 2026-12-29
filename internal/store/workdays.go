@@ -80,7 +80,8 @@ const (
 	BlockTime  = "time"  // recorded on a ticket
 	BlockOther = "other" // without a ticket
 	BlockBreak = "break"
-	BlockGap   = "gap" // working hours nobody knows anything about
+	BlockGap   = "gap"  // working hours nobody knows anything about
+	BlockPlan  = "plan" // an appointment, or time that was reserved
 )
 
 // Block is a stretch of a day.
@@ -97,6 +98,11 @@ type Block struct {
 	Note     string `json:"note"`
 	Locked   bool   `json:"locked"` // handed over
 	Work     bool   `json:"work"`   // of an other time
+
+	Date     *Appointment `json:"date,omitempty"` // of a plan
+	Recorded bool         `json:"recorded"`       // the plan has its time by now
+	Open     bool         `json:"open"`           // the plan is over, and has none
+	Planned  string       `json:"planned"`        // of a time: when it was planned
 }
 
 // Workday is what somebody did on a day, against the hours they should be there.
@@ -112,7 +118,36 @@ type Workday struct {
 
 const smallestGap = 10 // minutes: less is only the way to the printer
 
-// Workdays looks for gaps in the recorded times of a user. Only the past has gaps, today up to now.
+func planBlock(a Appointment) Block {
+	at := worktime.Minute(a.Start)
+	return Block{Kind: BlockPlan, From: at, To: min(at+a.Minutes, 24*60), ID: a.ID, Minutes: a.Minutes, TicketID: a.TicketID, Number: a.Number, Title: a.Title, Customer: a.Customer, Note: a.Note, Date: &a}
+}
+
+// PlannedDays are the days of a user, 0 = everybody, with nothing but what is planned: what one sees of others.
+func (s *Store) PlannedDays(ctx context.Context, user int64, from, to string) ([]Workday, error) {
+	dates, err := s.Appointments(ctx, from, to, user)
+	if err != nil {
+		return nil, err
+	}
+	first, err := time.Parse(time.DateOnly, from)
+	if err != nil {
+		return nil, err
+	}
+	out := []Workday{}
+	for date := first; date.Format(time.DateOnly) <= to; date = date.AddDate(0, 0, 1) {
+		w := Workday{Day: date.Format(time.DateOnly), Blocks: []Block{}}
+		for _, a := range dates {
+			if a.Day == w.Day {
+				w.Blocks = append(w.Blocks, planBlock(a))
+			}
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+// Workdays is the calendar of a user: what is planned, what was recorded, and the gaps between them.
+// Only the past has gaps, today up to now.
 func (s *Store) Workdays(ctx context.Context, user int64, from, to string) ([]Workday, error) {
 	set, err := s.Settings(ctx)
 	if err != nil {
@@ -144,7 +179,16 @@ func (s *Store) Workdays(ctx context.Context, user int64, from, to string) ([]Wo
 	if err != nil {
 		return nil, err
 	}
+	type nothing struct {
+		ticket int64
+		day    string
+	}
+	none, err := list(ctx, s.db, func(row func(...any) error, v *nothing) error { return row(&v.ticket, &v.day) }, "SELECT ticket_id, day FROM no_times WHERE user_id = ? AND day BETWEEN ? AND ?", user, from, to)
+	if err != nil {
+		return nil, err
+	}
 	calendar, today := set.calendar(false), now.Format(time.DateOnly)
+	minute := now.Hour()*60 + now.Minute()
 	out := []Workday{}
 	for date := first; date.Format(time.DateOnly) <= to; date = date.AddDate(0, 0, 1) {
 		day := date.Format(time.DateOnly)
@@ -161,7 +205,32 @@ func (s *Store) Workdays(ctx context.Context, user int64, from, to string) ([]Wo
 		}
 		w.Target = w.Shift.Minutes()
 
-		var taken []worktime.Range
+		// each plan either has its time by now, is still to come, or is over and waits for one
+		var open, running []worktime.Range
+		planned := map[int64]string{}
+		for _, a := range dates {
+			if a.Day != day {
+				continue
+			}
+			b := planBlock(a)
+			b.Recorded = slices.ContainsFunc(times, func(x Time) bool { return x.Day == day && x.TicketID == a.TicketID })
+			b.Open = !b.Recorded && (day < today || (day == today && b.To <= minute)) && !slices.Contains(none, nothing{a.TicketID, day})
+			if b.Recorded {
+				if planned[a.TicketID] != "" {
+					planned[a.TicketID] += ", "
+				}
+				planned[a.TicketID] += worktime.Clock(b.From) + "–" + worktime.Clock(b.To)
+			}
+			if b.Open {
+				open = append(open, worktime.Range{From: b.From, To: b.To})
+			}
+			if !b.Recorded && day == today && b.From < minute && b.To > minute {
+				running = append(running, worktime.Range{From: b.From, To: b.To}) // nothing is missing yet
+			}
+			w.Blocks = append(w.Blocks, b)
+		}
+
+		taken := running
 		before := date.AddDate(0, 0, -1).Format(time.DateOnly)
 		for _, x := range times {
 			at := worktime.Minute(x.Start)
@@ -170,6 +239,8 @@ func (s *Store) Workdays(ctx context.Context, user int64, from, to string) ([]Wo
 			switch {
 			case x.Day == day:
 				b.From, b.To = at, min(end, 24*60)
+				b.Planned = planned[x.TicketID]
+				delete(planned, x.TicketID) // the first one says it
 				w.Worked += x.Minutes
 			case x.Day == before && end > 24*60: // the rest of the night; its minutes count where it began
 				b.From, b.To, b.Minutes = 0, end-24*60, 0
@@ -196,7 +267,7 @@ func (s *Store) Workdays(ctx context.Context, user int64, from, to string) ([]Wo
 		}
 		parts := w.Shift.Parts()
 		if day >= today {
-			until := now.Hour()*60 + now.Minute()
+			until := minute
 			if day > today {
 				until = 0
 			}
@@ -206,15 +277,10 @@ func (s *Store) Workdays(ctx context.Context, user int64, from, to string) ([]Wo
 			parts = slices.DeleteFunc(parts, func(r worktime.Range) bool { return r.From >= r.To })
 		}
 		for _, g := range worktime.Gaps(parts, taken, smallestGap) {
-			b := Block{Kind: BlockGap, From: g.From, To: g.To, Minutes: g.To - g.From}
-			for _, a := range dates { // it was planned: that is probably what is missing
-				if at := worktime.Minute(a.Start); a.Day == day && at < g.To && at+a.Minutes > g.From {
-					b.TicketID, b.Number, b.Title, b.Customer = a.TicketID, a.Number, a.Title, a.Customer
-					break
-				}
+			w.Gap += g.To - g.From
+			for _, rest := range worktime.Gaps([]worktime.Range{g}, open, smallestGap) { // an open plan says itself that it is missing
+				w.Blocks = append(w.Blocks, Block{Kind: BlockGap, From: rest.From, To: rest.To, Minutes: rest.To - rest.From})
 			}
-			w.Gap += b.Minutes
-			w.Blocks = append(w.Blocks, b)
 		}
 		slices.SortStableFunc(w.Blocks, func(a, b Block) int { return a.From - b.From })
 		out = append(out, w)

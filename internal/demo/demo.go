@@ -48,7 +48,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 	ok(err)
 	set.Company, set.CompanyAddress, set.CompanyContact = "Beispiel IT-Service", "Musterweg 1\n12345 Musterstadt", "Tel. 030 5550100\nsupport@example.com"
 	set.Grouping, set.Signature = "day", "Mit freundlichen Grüßen\nBeispiel IT-Service\nTel. 030 5550100"
-	set.MapOn, set.MapURL = true, "https://maps.example.com"
+	set.MapOn, set.MapMail = true, "support@example.com"
 	set.SLAOn, set.PortalOn, set.PortalText = true, true, "In dringenden Fällen rufen Sie uns bitte an: 030 5550100"
 	ok(st.SaveSettings(ctx, set))
 

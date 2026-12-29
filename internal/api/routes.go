@@ -1335,15 +1335,26 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	checkHours(c, &in.Settings)
 	c.add(in.RemindDays >= 1 && in.RemindDays <= 90, "remind_days", "Bitte 1 bis 90 Tage eingeben.")
 	in.MapURL, in.MapStart = strings.TrimRight(c.limit("map_url", in.MapURL, 300), "/"), c.limit("map_start", in.MapStart, 300)
-	c.add(in.MapURL == "" || roads.ValidURL(in.MapURL), "map_url", "Bitte eine Adresse mit https:// eingeben.")
+	in.MapFind, in.MapRoute = strings.TrimRight(c.limit("map_find", in.MapFind, 300), "/"), strings.TrimRight(c.limit("map_route", in.MapRoute, 300), "/")
+	in.MapMail = c.email("map_mail", in.MapMail)
+	c.add(in.MapKind == roads.OSM || in.MapKind == roads.ORS, "map_kind", "Diesen Dienst gibt es nicht.")
+	for name, v := range map[string]string{"map_url": in.MapURL, "map_find": in.MapFind, "map_route": in.MapRoute} {
+		c.add(v == "" || roads.ValidURL(v), name, "Bitte eine Adresse mit https:// eingeben.")
+	}
 	if in.MapKey = strings.TrimSpace(in.MapKey); in.MapKey == "" && old.MapURL == in.MapURL {
 		if in.MapKey, err = s.Store.Secret(r.Context(), store.MapKey); err != nil {
 			return nil, err
 		}
 	}
 	if in.MapOn {
-		c.add(in.MapURL != "", "map_url", "Bitte die Adresse des Dienstes eingeben.")
-		c.add(in.MapKey != "" || in.MapURL != "https://api.heigit.org", "map_key", "Bitte den Schlüssel eingeben. Nach einer Änderung der Adresse ist er noch einmal nötig.")
+		if in.MapKind == roads.OSM {
+			c.add(in.MapFind != "", "map_find", "Bitte die Adresse des Dienstes eingeben.")
+			c.add(in.MapRoute != "", "map_route", "Bitte die Adresse des Dienstes eingeben.")
+			c.add(in.MapMail != "", "map_mail", "Bitte eine E-Mail-Adresse eingeben. Die Dienste verlangen, dass sie jemanden erreichen.")
+		} else {
+			c.add(in.MapURL != "", "map_url", "Bitte die Adresse des Dienstes eingeben.")
+		}
+		c.add(in.MapKind != roads.ORS || in.MapKey != "" || in.MapURL != "https://api.heigit.org", "map_key", "Bitte den Schlüssel eingeben. Nach einer Änderung der Adresse ist er noch einmal nötig.")
 		c.add(startOf(in.Settings) != "", "map_start", "Bitte eintragen, wo eure Fahrten beginnen.")
 	}
 	c.add(in.AIKeep >= 0 && in.AIKeep <= 365, "ai_keep", "Bitte 0 bis 365 Tage eingeben.")

@@ -33,7 +33,7 @@ export function drawMap(el, line, tiles) {
   el.innerHTML = html`${parts}<svg viewBox="0 0 ${width} ${height}" aria-hidden="true"><polyline class="tk-way__edge" points="${points.map((p) => at(p).join(',')).join(' ')}"/><polyline points="${points.map((p) => at(p).join(',')).join(' ')}"/><circle cx="${a[0]}" cy="${a[1]}" r="6"/><circle class="tk-way__end" cx="${b[0]}" cy="${b[1]}" r="8"/></svg>
     ${tiles ? html`<small class="tk-way__by">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</small>` : ''}`;
 }
-const thanks = html`<p class="pk-help">© <a class="pk-link" href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice</a> by HeiGIT | Data from <a class="pk-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>`;
+const thanks = (kind) => kind === 'osm' ? html`<p class="pk-help">Daten © <a class="pk-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende (ODbL), Weg von <a class="pk-link" href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS e. V.</a> · <a class="pk-link" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fehler in der Karte melden</a></p>` : html`<p class="pk-help">© <a class="pk-link" href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice</a> by HeiGIT | Data from <a class="pk-link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>`;
 
 // --- on the road ---
 
@@ -94,12 +94,12 @@ export async function fillRoad(page, t, address) {
   if (w.off || w.problem) { box.innerHTML = html`<p>${address}</p>${w.problem ? html`<p class="pk-muted">${w.problem}</p>` : ''}`; return; }
   driven = w.meters;
   const words = html`<p><b>${long(w.minutes)}, ${kilometers(w.meters)}</b> ab ${w.from}<br>${address}</p>${w.exact ? '' : html`<p class="pk-muted">Die genaue Adresse kennt der Kartendienst nicht, das Ziel ist ungefähr.</p>`}`;
-  box.innerHTML = html`${words}<div class="tk-way"></div><button type="button" class="pk-link" data-large>Karte vergrößern</button>${thanks}`;
+  box.innerHTML = html`${words}<div class="tk-way"></div><button type="button" class="pk-link" data-large>Karte vergrößern</button>${thanks(w.kind)}`;
   const map = box.querySelector('.tk-way');
   const draw = () => { if (map.isConnected) drawMap(map, w.line, w.tiles); };
   // the page is put in place after this; then there is a width to draw for
   new ResizeObserver(draw).observe(map);
-  const large = () => dialog({ title: `Weg zu ${t.customer}`, wide: true, body: html`<div class="pk-form__wide">${words}<div class="tk-way tk-way--large"></div>${thanks}</div>`, ready: (d) => drawMap(d.querySelector('.tk-way'), w.line, w.tiles) });
+  const large = () => dialog({ title: `Weg zu ${t.customer}`, wide: true, body: html`<div class="pk-form__wide">${words}<div class="tk-way tk-way--large"></div>${thanks(w.kind)}</div>`, ready: (d) => drawMap(d.querySelector('.tk-way'), w.line, w.tiles) });
   box.querySelector('[data-large]').addEventListener('click', large);
   map.addEventListener('click', (e) => { if (!e.target.closest('a')) large(); });
 }

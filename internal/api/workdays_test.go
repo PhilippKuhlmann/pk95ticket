@@ -33,10 +33,24 @@ func TestHoursAndGaps(t *testing.T) {
 	if d["set"] != true || monday["target"] != 480.0 || monday["gap"] != 480.0 {
 		t.Errorf("monday: %v", monday)
 	}
-	// the gaps of others are for those who correct their times
-	dispo.do("GET", days+"&user=2", nil, 403)
-	bill.do("GET", days+"&user=2", nil, 200)
-	admin.do("GET", days+"&user=2", nil, 200)
+	// the times and gaps of others are for those who correct them; what is planned sees everybody
+	ticket := admin.id("POST", "/api/tickets", object{"title": "x"})
+	admin.do("POST", ticketPath(ticket)+"/appointments", object{"kind": "work", "user_id": 2, "day": "2026-12-07", "start": "10:00", "end": "11:00"}, 200)
+	service := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour"})
+	tech.do("POST", ticketPath(ticket)+"/times", object{"service_id": service, "day": "2026-12-07", "start": "10:00", "end": "10:30", "note": "GEHEIM"}, 200)
+	for name, v := range map[string]struct {
+		c    *client
+		user string
+		all  bool
+	}{"own": {tech, "", true}, "billing": {bill, "&user=2", true}, "admin": {admin, "&user=2", true}, "dispatcher": {dispo, "&user=2", false}, "everybody": {admin, "&user=all", false}} {
+		d := v.c.do("GET", days+v.user, nil, 200)
+		text := fmt.Sprint(d["days"])
+		if d["plans"] == v.all || strings.Contains(text, "GEHEIM") != v.all || strings.Contains(text, "kind:gap") != v.all || !strings.Contains(text, "kind:plan") || (!v.all && strings.Contains(text, "recorded:true")) {
+			t.Errorf("%s: %v", name, d)
+		}
+	}
+	admin.do("DELETE", "/api/times/1", nil, 200)
+	admin.do("DELETE", "/api/appointments/1", nil, 200)
 	tech.do("GET", "/api/workdays?from=2026-01-01&to=2026-12-31", nil, 422)
 
 	tech.do("POST", "/api/other-times", object{"day": "2026-12-07", "start": "08:00", "end": "09:00", "note": " "}, 422)

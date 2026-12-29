@@ -24,12 +24,21 @@ type Drive struct {
 	Line    [][2]float64 `json:"line"` // longitude, latitude
 }
 
-const knownFor = 180 * 24 * time.Hour // streets change slowly
+const (
+	knownFor   = 180 * 24 * time.Hour // streets change slowly
+	unknownFor = 14 * 24 * time.Hour  // what the service does not find it will not find tomorrow either
+)
 
-// KnownPlace returns an address that was looked up before, ErrNotFound otherwise.
+// Missing reports that the service was asked for this place before and does not know it.
+func (p PlaceAt) Missing() bool { return p.Lon == 0 && p.Lat == 0 }
+
+// Missing reports that there is no way.
+func (d Drive) Missing() bool { return d.Meters < 0 }
+
+// KnownPlace returns an address that was looked up before, also one that was not found (Missing), ErrNotFound otherwise.
 func (s *Store) KnownPlace(ctx context.Context, address string) (*PlaceAt, error) {
 	return one(ctx, s.db, func(row func(...any) error, p *PlaceAt) error { return row(&p.Lon, &p.Lat, &p.Exact) },
-		"SELECT lon, lat, exact FROM places WHERE address = ? AND created > ?", address, s.now().Add(-knownFor).Unix())
+		"SELECT lon, lat, exact FROM places WHERE address = ? AND created > CASE WHEN lon = 0 AND lat = 0 THEN ? ELSE ? END", address, s.now().Add(-unknownFor).Unix(), s.now().Add(-knownFor).Unix())
 }
 
 // KeepPlace remembers an address.
@@ -38,7 +47,7 @@ func (s *Store) KeepPlace(ctx context.Context, address string, p PlaceAt) error 
 	return err
 }
 
-// KnownDrive returns a way that was asked for before, ErrNotFound otherwise.
+// KnownDrive returns a way that was asked for before, also if there is none (Missing), ErrNotFound otherwise.
 func (s *Store) KnownDrive(ctx context.Context, from, to string) (*Drive, error) {
 	return one(ctx, s.db, func(row func(...any) error, d *Drive) error {
 		var line string
@@ -46,7 +55,7 @@ func (s *Store) KnownDrive(ctx context.Context, from, to string) (*Drive, error)
 			return err
 		}
 		return json.Unmarshal([]byte(line), &d.Line)
-	}, "SELECT meters, seconds, line FROM drives WHERE start = ? AND target = ? AND created > ?", from, to, s.now().Add(-knownFor).Unix())
+	}, "SELECT meters, seconds, line FROM drives WHERE start = ? AND target = ? AND created > CASE WHEN meters < 0 THEN ? ELSE ? END", from, to, s.now().Add(-unknownFor).Unix(), s.now().Add(-knownFor).Unix())
 }
 
 // KeepDrive remembers a way.

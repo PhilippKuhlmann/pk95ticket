@@ -50,9 +50,12 @@ Features and rules for users: `README.md` (German, keep current).
 - `appointments.kind`: `visit` (agreed with the customer) or `work` (reserved time). Work never reaches the portal, a mail or
   the AI and is no reaction. Who does not plan may only reserve own time (`mayPlan`).
 - `users.hours` (`store/workdays.go`): the working hours with a break. `Workdays` compares them with the times; only the past has
-  gaps. `other_times` explain a gap without a ticket: never charged, never seen by a customer. Gaps of others: `RightJudge`.
+  gaps. There is one calendar (`web/week.js`): plans, times and gaps together, a plan that has its time by now only as a mark.
+  Of others one sees what is planned (`PlannedDays`). `other_times` explain a gap without a ticket: never charged, never seen by a customer. Gaps of others: `RightJudge`.
 - `internal/roads` is the only way to the map service: addresses, no names, never where somebody is; customers with `no_map`
-  not at all (its terms forbid personal data). Answers are kept in `places` and `drives`.
+  not at all (the terms forbid personal data). Answers are kept in `places` and `drives`, also "not found". Default is `osm`:
+  Nominatim and OSRM of FOSSGIS, run by volunteers. Keep to their rules: `pace` (one a second, ten a minute), one question at a
+  time (`asking`), a User-Agent with a contact, credits below the map. No request that nobody looks at.
 - No device lists, inventories or guides here, by decision of the owner: they belong into the documentation.
 - Response times: `respond_by` is set when a ticket is made, `respond` notes the first reaction; business hours are
   `internal/worktime`. `internal/routine` runs what is due by the clock.

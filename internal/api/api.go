@@ -56,6 +56,7 @@ type Server struct {
 	flood   brake // messages from the portal
 	open    ceremonies
 	static  map[string]asset
+	asking  questions // to the map service
 }
 
 type asset struct {

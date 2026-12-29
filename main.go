@@ -30,7 +30,7 @@ import (
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
-var version = "0.11.1"
+var version = "0.11.2"
 
 //go:embed web
 var web embed.FS

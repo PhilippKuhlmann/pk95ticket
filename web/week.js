@@ -1,16 +1,14 @@
-// The week as it was recorded: what stands on tickets, and the working hours nobody knows anything about.
+// The calendar: what is planned and what was recorded, side by side in one week, and the working hours nobody
+// knows anything about.
 import * as c from './core.js';
-import { go, reload, recordTime } from './tickets.js';
-import { planWork } from './dispatch.js';
+import { go, reload, recordTime, dateBadge } from './tickets.js';
+import { planWork, editAppointment, editAbsence, mayPlan, kinds } from './dispatch.js';
+import { fillDrives, navigation } from './roads.js';
 const { html, icon, api, state, can, field, input, check, dialog, toast, oops, hours, day } = c;
 
 const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const typed = (m) => m >= 1440 ? '00:00' : clock(m);
 const weekdays = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-/** The two sides of the calendar. */
-export const sides = (now) => html`<div class="pk-segments" role="group" aria-label="Ansicht">${[['', 'Geplant'], ['/times', 'Erfasst']].map(([path, label]) => html`<button type="button" data-side="/calendar${path}" aria-pressed="${path === now}">${label}</button>`)}</div>`;
-export const onSides = (page) => page.addEventListener('click', (e) => { const b = e.target.closest('[data-side]'); if (b && b.getAttribute('aria-pressed') !== 'true') go(b.dataset.side); });
-
 /** When somebody works, for every day of the week. */
 export async function editHours(user) {
   const [now, business] = await Promise.all([api('GET', `/users/${user.id}/hours`), can('admin') ? api('GET', '/settings').then((d) => d.settings.hours) : null]);
@@ -49,63 +47,107 @@ async function otherTime(date, b) {
   });
 }
 
-/** Records what is missing: on the ticket that was planned there, or on one to choose. */
-async function fill(date, b) {
+/** Records a time on a ticket that is known, or on one to choose. */
+const record = async (date, b) => {
   const preset = { day: date, start: clock(b.from), end: typed(b.to) };
   return recordTime(b.ticket_id ? { ticket: await api('GET', `/tickets/${b.ticket_id}`), preset } : { preset });
+};
+
+const span = (b) => `${clock(b.from)}–${clock(b.to)}`;
+const sure = (title, text, button) => window.pk95ui.confirm({ title, text, button });
+
+/** Everything about one entry, and what can be done with it. Resolves to true if something changed. */
+async function show(date, b, mine) {
+  const a = b.date, plan = b.kind === 'plan', work = a?.kind === 'work', edit = plan ? mayPlan(a) : !b.locked && (mine || can('judge'));
+  const rows = [['Kunde', b.customer], ['Wer', a?.user], ['Adresse', plan && !work ? a.address : ''], [plan ? 'Notiz' : 'Gemacht', b.note], ['Geplant war', b.planned]].filter(([, v]) => v);
+  let chosen = '';
+  await dialog({
+    title: b.title, body: html`<div class="pk-form__wide"><p><b>${c.weekday(date)}, ${day(date)}, ${span(b)} Uhr</b><br>${plan ? work ? 'Eingeplante Arbeitszeit' : 'Termin beim Kunden' : `Erfasst, ${hours(b.minutes)}`} · <a class="pk-link" href="/tickets/${b.ticket_id}" data-act="">${b.number}</a> ${plan && !work ? dateBadge(a) : ''}</p>
+      ${plan && !work ? html`<p data-drive="${b.id}" data-start="${a.start}" hidden></p>` : ''}${rows.length ? html`<dl class="pk-kv">${rows.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>` : ''}
+      ${b.open ? html`<div class="pk-note pk-note--yellow"><div><b>Noch keine Zeit eingetragen</b>Das war geplant und ist vorbei.</div></div>` : ''}${b.locked ? html`<p class="pk-muted">Schon übergeben, nichts mehr zu ändern.</p>` : ''}</div>
+      <div class="pk-actions pk-form__wide">${plan && mine && !b.recorded && can('work', 'plan', 'judge') && date <= c.isoDay(new Date()) ? html`<button type="button" class="pk-btn pk-btn--small" data-act="record">${icon('clock')} Zeit eintragen</button>${b.open ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="none">Keine Zeit nötig</button>` : ''}` : ''}
+        <button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="ticket">Zum Ticket</button>${plan && !work && a.address ? html`<a class="pk-btn pk-btn--plain pk-btn--small" href="${navigation(a.address)}" target="_blank" rel="noopener noreferrer">${icon('external')} Navigation</a>` : ''}
+        ${edit ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="edit">${icon('pencil')} Ändern</button><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-act="drop">${icon('trash')} ${plan && !work ? 'Absagen' : 'Entfernen'}</button>` : ''}</div>`,
+    ready: (el) => { fillDrives(el); el.addEventListener('click', (e) => { const x = e.target.closest('[data-act]'); if (!x || !x.dataset.act) { if (x) el.close(); return; } chosen = x.dataset.act; el.close(); }); },
+  });
+  if (chosen === 'ticket') go(`/tickets/${b.ticket_id}`);
+  if (chosen === 'record') return record(date, b);
+  if (chosen === 'none') { await api('POST', '/day/no-time', { ticket: b.ticket_id, day: date }); toast('Gemerkt, hier fehlt nichts.'); return true; }
+  if (chosen === 'edit') {
+    if (plan) return work ? planWork({ a }) : editAppointment({ a });
+    const ticket = await api('GET', `/tickets/${b.ticket_id}`);
+    return recordTime({ ticket, time: ticket.positions.flatMap((p) => p.times).find((x) => x.id === b.id) });
+  }
+  if (chosen === 'drop') {
+    if (!await (plan ? work ? sure('Eingeplante Zeit entfernen?', 'Das Ticket bleibt, wie es ist.', 'Entfernen') : sure('Termin absagen?', 'Dem Kunden musst du selbst Bescheid geben.', 'Absagen') : sure('Zeit löschen?', 'Das lässt sich nicht rückgängig machen.', 'Löschen'))) return false;
+    await api('DELETE', plan ? `/appointments/${b.id}` : `/times/${b.id}`);
+    toast('Entfernt.');
+    return true;
+  }
+  return false;
 }
 
 const scale = 1.1; // pixels a minute
-/** Puts what overlaps side by side. */
+/** Puts what overlaps side by side. Returns how many lanes the busiest part has. */
 function lanes(blocks) {
   const ends = [];
-  for (const b of blocks) { let i = ends.findIndex((end) => end <= b.from); if (i < 0) i = ends.length; ends[i] = Math.max(b.to, b.from + 14 / scale); b.lane = i; }
+  for (const b of blocks) { let i = ends.findIndex((end) => end <= b.from); if (i < 0) i = ends.length; ends[i] = Math.max(b.to, b.from + 16 / scale); b.lane = i; }
   return Math.max(1, ends.length);
 }
 
-export async function recorded(page, { query }) {
+export async function calendar(page, { query }) {
   const first = query.get('week') ? new Date(query.get('week') + 'T12:00') : new Date();
   first.setDate(first.getDate() - (first.getDay() + 6) % 7);
-  const shift = (n) => { const d = new Date(first); d.setDate(d.getDate() + n); return c.isoDay(d); }, today = c.isoDay(new Date());
-  const users = await api('GET', '/users'), who = Number(query.get('user')) || state.user.id, mine = who === state.user.id, person = users.find((u) => u.id === who) || state.user;
-  const { days, set } = await api('GET', '/workdays?' + new URLSearchParams({ from: shift(0), to: shift(6), user: who }));
-  const link = (week, u = who) => '/calendar/times?' + new URLSearchParams({ ...(week ? { week } : {}), ...(u !== state.user.id ? { user: u } : {}) });
-  const shown = days.filter((d, i) => i < 5 || d.blocks.length || d.target), all = shown.flatMap((d) => d.blocks);
-  const from = Math.floor(Math.min(480, ...all.map((b) => b.from), ...shown.filter((d) => d.shift.from).map((d) => Number(d.shift.from.slice(0, 2)) * 60)) / 60) * 60, to = Math.ceil(Math.max(1020, ...all.map((b) => b.to)) / 60) * 60;
-  const sum = (k) => days.reduce((n, d) => n + d[k], 0), gaps = sum('gap');
-  const at = (b) => `--tk-top: ${((b.from - from) * scale).toFixed(1)}px; --tk-height: ${Math.max(14, (b.to - b.from) * scale - 2).toFixed(1)}px`;
-  const block = (d, b, i, n) => {
-    const time = `${clock(b.from)}–${clock(b.to)}`, id = `${d.day}:${i}`;
-    if (b.kind === 'break') return html`<div class="tk-block tk-block--break" style="${at(b)}"><b class="tk-num">${time}</b> Pause</div>`;
-    if (b.kind === 'gap') return mine && can('work', 'plan', 'judge') ? html`<div class="tk-block tk-block--gap" style="${at(b)}"><button type="button" data-fill="${id}" aria-label="Lücke ${time} füllen"><b class="tk-num">${time}</b> ${hours(b.minutes)} fehlen${b.ticket_id ? html`<small>Eingeplant war ${b.title}</small>` : ''}</button><button type="button" class="pk-link" data-other="${id}" aria-label="${time} ohne Ticket festhalten">Kein Ticket</button></div>`
-      : html`<div class="tk-block tk-block--gap" style="${at(b)}"><b class="tk-num">${time}</b> ${hours(b.minutes)} fehlen</div>`;
-    const place = `${at(b)}; --tk-lane: ${b.lane}; --tk-lanes: ${n}`;
-    return html`<a class="tk-block" href="/tickets/${b.ticket_id}" style="${place}" title="${time} ${b.title}"><b class="tk-num">${time}</b> ${b.customer || b.title}<small>${b.customer ? b.title : ''}${b.note ? ` · ${b.note}` : ''}</small></a>`;
+  const shift = (n) => { const d = new Date(first); d.setDate(d.getDate() + n); return c.isoDay(d); }, today = c.isoDay(new Date()), minute = new Date().getHours() * 60 + new Date().getMinutes();
+  // everybody begins with the own week, who only dispatches with that of all
+  const users = await api('GET', '/users'), self = String(state.user.id), who = query.get('user') || (can('work') || !can('plan') ? self : 'all'), all = who === 'all', mine = who === self, person = users.find((u) => String(u.id) === who) || state.user;
+  const { days, away, set, plans } = await api('GET', '/workdays?' + new URLSearchParams({ from: shift(0), to: shift(6), user: who })), writes = mine && can('work', 'plan', 'judge');
+  const link = (week, u = who) => '/calendar?' + new URLSearchParams({ ...(week ? { week } : {}), user: u });
+  const shown = days.filter((d, i) => i < 5 || d.blocks.length || d.target), every = shown.flatMap((d) => d.blocks);
+  const from = Math.floor(Math.min(480, ...every.map((b) => b.from), ...shown.filter((d) => d.shift.from).map((d) => Number(d.shift.from.slice(0, 2)) * 60)) / 60) * 60, to = Math.ceil(Math.max(1020, ...every.map((b) => b.to)) / 60) * 60;
+  const sum = (k) => days.reduce((n, d) => n + d[k], 0), gaps = sum('gap'), late = every.filter((b) => b.open).length;
+  // a plan that has its time, or needs none, is only a mark at the edge: the place belongs to what was done
+  const settled = (d, b) => b.kind === 'plan' && !plans && !b.open && (b.recorded || d.day < today || (d.day === today && b.to <= minute));
+  const place = (b, n = 1) => `--tk-top: ${((b.from - from) * scale).toFixed(1)}px; --tk-height: ${Math.max(16, (b.to - b.from) * scale - 2).toFixed(1)}px; --tk-lane: ${b.lane || 0}; --tk-lanes: ${n}`;
+  const draw = (d, b, i, n) => {
+    const id = `${d.day}:${i}`, time = html`<b class="tk-num">${span(b)}</b>`, missing = b.minutes < 30 ? '' : html`<small>${hours(b.minutes)} fehlen</small>`; // a short one has room for one line only
+    if (b.kind === 'break') return html`<div class="tk-block tk-block--break" style="${place(b)}">${time} Pause</div>`;
+    if (b.kind === 'gap') return writes ? html`<div class="tk-block tk-block--gap" style="${place(b)}"><button type="button" data-fill="${id}" aria-label="Lücke ${span(b)} füllen, ${hours(b.minutes)}">${time}${missing}</button><button type="button" class="pk-link" data-other="${id}" aria-label="${span(b)} ohne Ticket festhalten">Kein Ticket</button></div>` : html`<div class="tk-block tk-block--gap" style="${place(b)}">${time}${missing}</div>`;
+    if (b.kind === 'other') { const inside = html`<span>${time} ${b.note}</span>`; return mine ? html`<button type="button" class="tk-block tk-block--other" data-change="${id}" style="${place(b, n)}">${inside}</button>` : html`<div class="tk-block tk-block--other" style="${place(b, n)}">${inside}</div>`; }
+    if (settled(d, b)) return html`<span class="tk-planbar" style="${place(b)}" title="Geplant ${span(b)}: ${b.title}"></span>`; // the recorded time says it in words
+    return html`<button type="button" class="tk-block ${b.kind === 'plan' ? b.open ? 'tk-block--open' : 'tk-block--plan' : ''}" data-show="${id}" style="${place(b, n)}"><span>${time} ${b.customer || b.title}</span>${all ? html`<small><b>${b.date.user}</b></small>` : ''}<small>${b.kind === 'plan' ? b.open ? 'Geplant, noch keine Zeit' : b.date.kind === 'work' ? 'Eingeplant' : 'Termin' : ''}${b.kind === 'plan' && b.customer ? ' · ' : ''}${b.customer ? b.title : ''}${b.kind === 'time' && b.note ? ` · ${b.note}` : ''}</small>
+      ${b.planned ? html`<small>Geplant war ${b.planned}</small>` : ''}${b.kind === 'plan' && b.date.kind !== 'work' && !b.open ? html`<small data-drive="${b.id}" data-start="${b.date.start}" hidden></small>` : ''}</button>`;
   };
-  const other = (d, b, i, n) => { const inside = html`<b class="tk-num">${clock(b.from)}–${clock(b.to)}</b> ${b.note}`, style = `${at(b)}; --tk-lane: ${b.lane}; --tk-lanes: ${n}`; return mine ? html`<button type="button" class="tk-block tk-block--other" data-change="${d.day}:${i}" style="${style}">${inside}</button>` : html`<div class="tk-block tk-block--other" style="${style}">${inside}</div>`; };
-  page.innerHTML = html`<div class="pk-pagehead"><div><h1>Einsatzplan</h1><p>${day(shift(0))} bis ${day(shift(6))}${mine ? '' : ` · ${person.name}`}</p></div><div class="pk-actions">
+  const absent = (d) => away.filter((a) => a.from <= d && a.to >= d).map((a) => { const text = `${all ? `${a.user}: ` : ''}${c.nameIn(kinds, a.kind)}`; return can('plan') || a.user_id === state.user.id ? html`<button type="button" class="tk-away" data-away="${a.id}">${text}</button>` : html`<span class="tk-away">${text}</span>`; });
+  const works = can('work', 'plan'), plan = can('plan');
+  page.innerHTML = html`<div class="pk-pagehead"><div><h1>Einsatzplan</h1><p>${day(shift(0))} bis ${day(shift(6))} · ${all ? 'alle Kollegen' : mine ? 'deine Woche' : person.name}</p></div><div class="pk-actions">
       <a class="pk-btn pk-btn--plain" href="${link(shift(-7))}" aria-label="Woche davor">${icon('back')}</a><a class="pk-btn pk-btn--plain" href="${link('')}">Diese Woche</a><a class="pk-btn pk-btn--plain" href="${link(shift(7))}" aria-label="Woche danach">${icon('arrow-right')}</a>
-      ${can('plan') ? html`<button type="button" class="pk-btn pk-btn--plain" data-hours>${icon('clock')} Arbeitszeiten</button>` : ''}${mine ? html`<button type="button" class="pk-btn pk-btn--plain" data-without>Zeit ohne Ticket</button>${can('work', 'plan', 'judge') ? html`<button type="button" class="pk-btn" data-add>${icon('plus')} Zeit eintragen</button>` : ''}` : ''}</div></div>
-    ${set ? gaps ? html`<div class="pk-note pk-note--yellow"><div><b>${hours(gaps)} fehlen in dieser Woche</b>${mine ? 'Klick auf eine gelbe Lücke und trag die Zeit ein, auf ein vorhandenes oder ein neues Ticket. War es keine Arbeit an einem Ticket, wähle „Kein Ticket“.' : 'So viel Arbeitszeit ist noch nicht erklärt.'}</div></div>` : ''
-      : html`<div class="pk-note"><div><b>Noch keine Arbeitszeiten eingetragen</b>${can('plan') ? `Trag ein, wann ${mine ? 'du arbeitest' : `${person.name} arbeitet`}. Dann zeigt der Kalender die Lücken.` : 'Die Disposition trägt sie ein. Dann zeigt der Kalender dir die Lücken.'}</div>${can('plan') ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-hours>Eintragen</button>` : ''}</div>`}
-    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head">${sides('/times')}${can('judge') ? html`<form class="pk-filters"><select class="pk-input" name="user" aria-label="Wer">${c.options(users.filter((u) => u.active || u.id === who).map((u) => [u.id, u.name]), who)}</select></form>` : ''}<span class="pk-muted tk-weeksum">${hours(sum('worked'))}${set ? ` von ${hours(sum('target'))}` : ''}</span></div>
-      <div class="tk-hoursweek" style="--tk-days: ${shown.length}; --tk-full: ${((to - from) * scale).toFixed(0)}px"><div class="tk-axis" aria-hidden="true">${[...Array((to - from) / 60 + 1)].map((_, i) => html`<span style="top: ${(i * 60 * scale).toFixed(0)}px">${clock(from + i * 60)}</span>`)}</div>
-        ${shown.map((d) => { const placed = d.blocks.filter((b) => b.kind === 'time' || b.kind === 'other'), n = lanes(placed); return html`<section class="${d.day === today ? 'tk-today' : ''}"><h3>${c.weekday(d.day)}<small>${day(d.day).slice(0, 6)}</small></h3><p class="tk-daysum">${d.off ? d.off : d.target ? `${hours(d.worked)} von ${hours(d.target)}` : d.worked ? hours(d.worked) : set ? 'Frei' : ''}</p>
-          <div class="tk-blocks" data-date="${d.day}">${d.blocks.map((b, i) => b.kind === 'other' ? other(d, b, i, n) : block(d, b, i, n))}</div></section>`; })}</div></section>`;
-  onSides(page);
-  page.querySelector('form')?.addEventListener('change', (e) => go(link(query.get('week') || '', Number(e.target.value)), true));
+      <details class="pk-menu"><summary class="pk-btn">${icon('plus')} Eintragen ${icon('chevron-down')}</summary><div class="pk-menu__box">${can('work', 'plan', 'judge') ? html`<button type="button" data-add="time">${icon('clock')} Gearbeitete Zeit</button>` : ''}${works ? html`<button type="button" data-add="plan">${icon('calendar')} Zeit einplanen</button>` : ''}${plan ? html`<button type="button" data-add="date">${icon('user')} Termin beim Kunden</button>` : ''}<button type="button" data-add="other">${icon('briefcase')} Zeit ohne Ticket</button><hr><button type="button" data-away="">${icon('sun')} Urlaub oder Abwesenheit</button></div></details></div></div>
+    ${gaps || late ? html`<div class="pk-note pk-note--yellow"><div><b>${gaps ? `${hours(gaps)} fehlen in dieser Woche` : late === 1 ? 'Zu einem geplanten Eintrag fehlt die Zeit' : `Zu ${late} geplanten Einträgen fehlt die Zeit`}</b>${writes ? 'Klick auf etwas Gelbes und trag die Zeit ein, auf ein vorhandenes oder ein neues Ticket. War es keine Arbeit an einem Ticket, wähle „Kein Ticket“.' : 'So viel Arbeitszeit ist noch nicht erklärt.'}</div></div>` : ''}
+    ${!set && !plans ? html`<div class="pk-note"><div><b>Noch keine Arbeitszeiten eingetragen</b>${plan ? `Trag ein, wann ${mine ? 'du arbeitest' : `${person.name} arbeitet`}. Dann zeigt der Kalender auch die Lücken dazwischen.` : 'Die Disposition trägt sie ein. Dann zeigt der Kalender dir auch die Lücken dazwischen.'}</div>${plan ? html`<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-hours>Eintragen</button>` : ''}</div>` : ''}
+    <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><form class="pk-filters tk-who"><select class="pk-input" name="user" aria-label="Wessen Kalender">${c.options([[self, 'Meine Woche'], ['all', 'Alle Kollegen'], ...users.filter((u) => String(u.id) !== self && (u.active || String(u.id) === who)).map((u) => [u.id, u.name])], who)}</select></form>
+        <ul class="tk-legend" aria-label="Legende">${plans ? '' : html`<li class="tk-legend--time">Erfasst</li>`}<li class="tk-legend--plan">Geplant</li>${plans ? '' : html`<li class="tk-legend--gap">Fehlt</li>`}</ul>
+        ${plans ? '' : html`<span class="pk-muted">${hours(sum('worked'))}${set ? ` von ${hours(sum('target'))}` : ''}</span>`}${plan && !all && set ? html`<button type="button" class="pk-link" data-hours>Arbeitszeiten</button>` : ''}</div>
+      <div class="tk-hoursweek" style="--tk-days: ${shown.length}; --tk-full: ${((to - from) * scale).toFixed(0)}px; --tk-least: ${all ? 170 : 120}px"><div class="tk-axis" aria-hidden="true">${[...Array((to - from) / 60 + 1)].map((_, i) => html`<span style="top: ${(i * 60 * scale).toFixed(0)}px">${clock(from + i * 60)}</span>`)}</div>
+        ${shown.map((d) => { const n = lanes(d.blocks.filter((b) => b.kind === 'time' || b.kind === 'other' || (b.kind === 'plan' && !settled(d, b)))), names = absent(d.day); return html`<section class="${d.day === today ? 'tk-today' : ''}"><h3>${c.weekday(d.day)}<small>${day(d.day).slice(0, 6)}</small></h3><div class="tk-daysum">${names.length ? names : d.off || (d.target ? `${hours(d.worked)} von ${hours(d.target)}` : d.worked ? hours(d.worked) : set ? 'Frei' : '')}</div>
+          <div class="tk-blocks" data-date="${d.day}">${d.blocks.map((b, i) => draw(d, b, i, n))}${d.day === today && minute > from && minute < to ? html`<i class="tk-now" style="top: ${((minute - from) * scale).toFixed(0)}px" aria-hidden="true"></i>` : ''}${d.blocks.length ? '' : html`<p class="pk-muted tk-nothing">Nichts eingetragen</p>`}</div></section>`; })}</div></section>`;
+  fillDrives(page);
+  page.querySelector('form').addEventListener('change', (e) => go(link(query.get('week') || '', e.target.value), true));
   const found = (key) => { const [date, i] = [key.slice(0, 10), Number(key.slice(11))]; return [date, days.find((d) => d.day === date).blocks[i]]; };
+  // an empty place in a day: from the quarter of an hour that was clicked, up to what comes next
+  const empty = (el, y) => {
+    const d = days.find((x) => x.day === el.dataset.date), start = Math.floor((from + (y - el.getBoundingClientRect().top) / scale) / 15) * 15, end = Math.min(start + 60, ...d.blocks.map((x) => x.from).filter((x) => x > start));
+    if (d.day > today || (d.day === today && start >= minute)) return plan && all ? editAppointment({ date: d.day, start: clock(start) }) : planWork({ date: d.day, start: clock(start) });
+    return recordTime({ preset: { day: d.day, start: clock(start), end: typed(end) } });
+  };
+  const add = { time: () => recordTime({}), plan: () => planWork({}), date: () => editAppointment({}), other: () => otherTime(today) };
   page.addEventListener('click', async (e) => {
-    const empty = e.target.matches('.tk-blocks') && mine && can('work', 'plan', 'judge') && matchMedia('(min-width: 701px)').matches && e.target;
-    const b = empty || e.target.closest('[data-fill], [data-other], [data-change], [data-hours], [data-without], [data-add]');
+    const blank = e.target.matches('.tk-blocks') && (writes || (all && plan)) && matchMedia('(min-width: 701px)').matches, b = blank ? e.target : e.target.closest('[data-show], [data-fill], [data-other], [data-change], [data-hours], [data-add], [data-away]');
     if (!b) return;
-    // an empty place in a day: from the quarter of an hour that was clicked, up to what comes next
-    const free = () => {
-      const d = days.find((x) => x.day === empty.dataset.date), start = Math.floor((from + (e.clientY - empty.getBoundingClientRect().top) / scale) / 15) * 15;
-      return { day: d.day, start: clock(start), end: typed(Math.min(start + 60, ...d.blocks.map((x) => x.from).filter((x) => x > start))) };
-    };
+    b.closest('details')?.removeAttribute('open');
+    const x = b.dataset;
     try {
-      const done = empty ? empty.dataset.date > today ? await planWork({ date: empty.dataset.date }) : await recordTime({ preset: free() }) : 'add' in b.dataset ? await recordTime({}) : 'hours' in b.dataset ? await editHours(person) : 'without' in b.dataset ? await otherTime(today) : b.dataset.fill ? await fill(...found(b.dataset.fill)) : await otherTime(...found(b.dataset.other || b.dataset.change));
+      const done = blank ? await empty(b, e.clientY) : 'hours' in x ? await editHours(person) : x.add ? await add[x.add]() : 'away' in x ? await editAbsence(users, away.find((a) => String(a.id) === x.away)) : x.show ? await show(...found(x.show), mine) : x.fill ? await record(...found(x.fill)) : await otherTime(...found(x.other || x.change));
       if (done) reload();
     } catch (error) { oops(error); }
   });

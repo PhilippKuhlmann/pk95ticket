@@ -218,16 +218,22 @@ async function portal(el) {
 }
 
 async function roads(el) {
-  const { settings: s, map_key_set: isSet } = await api('GET', '/settings');
+  const { settings: s, map_key_set: isSet } = await api('GET', '/settings'), osm = s.map_kind === 'osm';
+  const out = (href, text) => html`<a class="pk-link" href="${href}" target="_blank" rel="noopener">${text}</a>`;
   el.innerHTML = html`${panel('Fahrweg', html`<p class="pk-muted pk-form__wide">Im Ticket stehen dann Strecke, Fahrzeit und eine Karte, im Einsatzplan und unter „Mein Tag“, wann es loszufahren gilt.</p>
       ${check('map_on', 'Fahrweg anzeigen', s.map_on)}
       ${field('Start der Fahrten', input('map_start', s.map_start, { placeholder: s.company_address.replace(/\n+/g, ', ') || 'Straße 1, 12345 Ort' }), { wide: true, help: 'Leer heißt: die Anschrift deiner Firma. Bei mehreren Terminen am Tag zählt der Kunde davor.' })}
-      ${secret('map_key', 'Schlüssel', isSet, html`Kostenlos bei <a class="pk-link" href="https://account.heigit.org/" target="_blank" rel="noopener">openrouteservice</a> vom HeiGIT in Heidelberg, bis zu 2.000 Wege am Tag.`)}${field('Adresse des Dienstes', input('map_url', s.map_url, { type: 'url' }), { help: 'Ein eigener openrouteservice geht auch, dann ohne Schlüssel.' })}
+      ${field('Dienst', select('map_kind', [['osm', 'OpenStreetMap, ohne Schlüssel'], ['ors', 'openrouteservice, mit Schlüssel']], s.map_kind), { wide: true })}
+      <div class="pk-form pk-form__wide" data-kind="osm"${osm ? '' : html` hidden`}>${field('E-Mail für Rückfragen der Dienste', input('map_mail', s.map_mail || s.smtp_from, { type: 'email' }), { wide: true, help: 'Die Dienste laufen ehrenamtlich und verlangen, dass sie jemanden erreichen. Sie steht mit dem Namen der App und dieser Adresse in jeder Anfrage.' })}
+        <details class="pk-more pk-form__wide"><summary>${icon('chevron-down')}Adressen der Dienste</summary><div class="pk-form">${field('Adressen suchen (Nominatim)', input('map_find', s.map_find, { type: 'url' }), { wide: true })}${field('Wege berechnen (OSRM)', input('map_route', s.map_route, { type: 'url' }), { wide: true, help: 'Eigene Server gehen auch.' })}</div></details>
+        <div class="pk-note pk-form__wide"><div><b>Regeln der Dienste</b>Adressen findet ${out('https://operations.osmfoundation.org/policies/nominatim/', 'Nominatim')} von OpenStreetMap, höchstens eine Anfrage je Sekunde. Den Weg rechnet der ${out('https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/', 'FOSSGIS e. V.')}, im Schnitt zehn Anfragen je Minute. Gewerblich ist das nur als Nebensache erlaubt, es gibt keine Garantie, und der Zugang kann entzogen werden. Die App hält die Höchstmenge ein und fragt jeden Weg nur alle 180 Tage. Für die Einhaltung der Regeln bist du verantwortlich.</div></div></div>
+      <div class="pk-form pk-form__wide" data-kind="ors"${osm ? html` hidden` : ''}>${secret('map_key', 'Schlüssel', isSet, html`Kostenlos bei ${out('https://account.heigit.org/', 'openrouteservice')} vom HeiGIT in Heidelberg, bis zu 2.000 Wege am Tag.`)}${field('Adresse des Dienstes', input('map_url', s.map_url, { type: 'url' }), { help: 'Ein eigener openrouteservice geht auch, dann ohne Schlüssel.' })}</div>
       ${check('map_tiles', 'Karte einblenden', s.map_tiles, 'Die Kartenbilder lädt der Browser direkt bei OpenStreetMap, das dabei die IP-Adresse sieht. Ohne Häkchen erscheint nur die Linie des Wegs.')}
-      <div class="pk-note pk-note--yellow pk-form__wide"><div><b>Was an den Kartendienst geht</b>Nur die Anschriften, ohne Namen und nie der Standort eurer Leute. Personenbezogene Daten verbietet der Dienst, und einen Vertrag zur Auftragsverarbeitung bietet er nicht an. Setz deshalb bei Privatkunden im Kundenformular das Häkchen „Privatkunde“.</div></div>`,
+      <div class="pk-note pk-note--yellow pk-form__wide"><div><b>Was an die Dienste geht</b>Nur Anschriften und Koordinaten, ohne Namen und nie der Standort eurer Leute. Personenbezogene Daten verbieten sie. Setz deshalb bei Privatkunden im Kundenformular das Häkchen „Privatkunde“.</div></div>`,
   html`<button type="button" class="pk-btn pk-btn--plain" data-test>Prüfen</button>`)}`;
   const form = el.querySelector('form'), read = () => ({ ...c.values(form), map_key: form.elements.map_key.value });
-  tester(form, '/settings/check-map', read, (r) => r.exact ? { text: `Der Dienst antwortet und kennt den Start: ${r.start}` } : { bad: true, text: html`<b>Der Dienst antwortet, findet aber nur den Ort</b>Prüfe Straße und Hausnummer: ${r.start}` });
+  form.elements.map_kind.addEventListener('change', (e) => el.querySelectorAll('[data-kind]').forEach((x) => { x.hidden = x.dataset.kind !== e.target.value; }));
+  tester(form, '/settings/check-map', read, (r) => r.exact ? { text: `Beide Dienste antworten und kennen den Start: ${r.start}` } : { bad: true, text: html`<b>Die Dienste antworten, finden aber nur den Ort</b>Prüfe Straße und Hausnummer: ${r.start}` });
   c.onSubmit(form, async () => { await save(read()); reload(); });
 }
 

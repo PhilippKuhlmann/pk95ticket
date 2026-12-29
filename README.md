@@ -31,8 +31,8 @@ SQLite, Oberfläche im PK95-Design.
   Ein Projekt lässt sich als Vorlage für das nächste kopieren.
 - **Zeit einplanen:** Disposition oder Techniker legen den Aufwand eines Tickets fest und reservieren dafür Zeit im
   Einsatzplan. Die App schlägt freie Zeiten vor, lange Arbeiten verteilt sie auf mehrere Tage.
-- **Arbeitszeiten und Lücken:** Für jeden Benutzer stehen Beginn, Ende und Pause je Wochentag fest. Der Kalender „Erfasst“ im
-  Einsatzplan zeigt, was eingetragen ist, und markiert die Lücken. Ein Klick trägt die Zeit nach, auch gleich mit einem neuen Ticket; Büro oder Besprechung
+- **Arbeitszeiten und Lücken:** Für jeden Benutzer stehen Beginn, Ende und Pause je Wochentag fest. Der Einsatzplan zeigt
+  in einem Kalender, was geplant und was erfasst ist, und markiert, was noch fehlt. Jeder sieht zuerst seine eigene Woche. Ein Klick trägt die Zeit nach, auch gleich mit einem neuen Ticket; Büro oder Besprechung
   lassen sich ohne Ticket festhalten. Die Lücken anderer sieht nur, wer die Abrechnung prüft.
 - **Fahrweg** im Ticket: Strecke, Dauer und Karte ab dem Büro, dazu wann es loszufahren gilt. „Losfahren“ und „Angekommen“
   erfassen die Fahrzeit, siehe unten.
@@ -66,11 +66,22 @@ SQLite, Oberfläche im PK95-Design.
 
 ## Fahrweg und Datenschutz
 
-Strecke und Dauer kommen von [openrouteservice](https://openrouteservice.org) (HeiGIT, Heidelberg). Den kostenlosen Schlüssel
-trägst du unter Einstellungen → Fahrweg ein, ein eigener Server geht auch. Dorthin gehen nur Anschriften, keine Namen und nie
-der Standort eurer Leute. Der Dienst verbietet personenbezogene Daten und bietet keinen Vertrag zur Auftragsverarbeitung an:
-Setz deshalb bei Privatkunden das Häkchen „Privatkunde“ im Kundenformular. Die Karte lädt der Browser direkt bei
-OpenStreetMap. Jeder Weg wird 180 Tage aufgehoben und so lange nicht noch einmal gefragt.
+Voreingestellt sind die Dienste, die auch openstreetmap.org benutzt, ohne Schlüssel: Adressen findet
+[Nominatim](https://operations.osmfoundation.org/policies/nominatim/) der OpenStreetMap Foundation, den Weg rechnet der Server des
+[FOSSGIS e. V.](https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/). **Lies die Regeln beider Dienste, bevor du sie einschaltest:**
+Du bist für die Einhaltung verantwortlich.
+
+- Nominatim erlaubt höchstens eine Anfrage je Sekunde, FOSSGIS im Schnitt zehn je Minute über alle Benutzer. Die App hält beides ein.
+- Gewerbliche Nutzung ist nur als Nebensache erlaubt. Es gibt keine Garantie, und der Zugang kann jederzeit entzogen werden.
+- Jede Anfrage nennt die App, die Adresse deiner Installation und deine E-Mail-Adresse für Rückfragen.
+- Jeder Weg wird 180 Tage aufgehoben, eine unbekannte Adresse 14 Tage, und so lange nicht noch einmal gefragt.
+
+Beide Server lassen sich in den Einstellungen gegen eigene tauschen. Stattdessen geht auch
+[openrouteservice](https://openrouteservice.org) (HeiGIT, Heidelberg) mit einem kostenlosen Schlüssel.
+
+An die Dienste gehen nur Anschriften und Koordinaten, keine Namen und nie der Standort eurer Leute. Personenbezogene Daten
+verbieten sie alle: Setz deshalb bei Privatkunden das Häkchen „Privatkunde“ im Kundenformular. Die Karte lädt der Browser
+direkt bei OpenStreetMap.
 
 ## Ausprobieren
 

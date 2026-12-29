@@ -452,7 +452,11 @@ type Settings struct {
 	DaysOff  []string         `json:"days_off"` // YYYY-MM-DD
 
 	MapOn    bool   `json:"map_on"`    // the way to a customer, from a map service
-	MapURL   string `json:"map_url"`   // of openrouteservice
+	MapKind  string `json:"map_kind"`  // osm (Nominatim and FOSSGIS, no key) or ors (openrouteservice)
+	MapFind  string `json:"map_find"`  // osm: address of Nominatim
+	MapRoute string `json:"map_route"` // osm: address of OSRM
+	MapMail  string `json:"map_mail"`  // osm: whom the services can write to
+	MapURL   string `json:"map_url"`   // ors
 	MapStart string `json:"map_start"` // where the ways begin, "" = the address of the company
 	MapTiles bool   `json:"map_tiles"` // the browser shows a map of OpenStreetMap
 
@@ -553,7 +557,7 @@ func DefaultSettings() Settings {
 		SLA: map[string]int{"urgent": 60, "high": 240, "normal": 540, "low": 1080}, SLAWarn: 30, Hours: [7]worktime.Span{day, day, day, day, day}, Holidays: true, DaysOff: []string{}, NotifyLate: true,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30, RemindDays: 5,
-		SMTPPort: 465, SMTPSecurity: "tls", MapURL: "https://api.heigit.org", MapTiles: true,
+		SMTPPort: 465, SMTPSecurity: "tls", MapKind: "osm", MapFind: "https://nominatim.openstreetmap.org", MapRoute: "https://routing.openstreetmap.de/routed-car", MapURL: "https://api.heigit.org", MapTiles: true,
 		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
 		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }

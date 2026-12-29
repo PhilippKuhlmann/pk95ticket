@@ -26,7 +26,8 @@ func (s *Server) workdayRoutes() {
 
 const maxWorkdays = 62
 
-// workdays shows the own days. Those of others see only who corrects their times.
+// workdays is the calendar: the own days with everything on them. Of others, or of all (user=all), there
+// is only what is planned, except for those who correct their times.
 func (s *Server) workdays(r *request) (any, error) {
 	from, to, err := s.period(r)
 	if err != nil {
@@ -36,19 +37,24 @@ func (s *Server) workdays(r *request) (any, error) {
 	if b, _ := time.Parse(time.DateOnly, to); b.Sub(a) > maxWorkdays*24*time.Hour {
 		return nil, bad(http.StatusUnprocessableEntity, "Bitte höchstens zwei Monate auf einmal.")
 	}
-	user := r.number("user")
-	if user == 0 {
+	user, all := r.number("user"), r.URL.Query().Get("user") == "all"
+	if user == 0 && !all {
 		user = r.user.ID
 	}
-	if user != r.user.ID && !r.user.Can(store.RightJudge) {
-		return nil, bad(http.StatusForbidden, "Die Lücken anderer sieht nur, wer die Abrechnung prüft.")
+	away, err := s.Store.Absences(r.Context(), from, to, user)
+	if err != nil {
+		return nil, err
+	}
+	if all || (user != r.user.ID && !r.user.Can(store.RightJudge)) {
+		days, err := s.Store.PlannedDays(r.Context(), user, from, to)
+		return object{"days": days, "away": away, "set": false, "plans": true}, err
 	}
 	hours, err := s.Store.Hours(r.Context(), user)
 	if err != nil {
 		return nil, err
 	}
 	days, err := s.Store.Workdays(r.Context(), user, from, to)
-	return object{"days": days, "set": hours.Set()}, err
+	return object{"days": days, "away": away, "set": hours.Set(), "plans": false}, err
 }
 
 func (s *Server) hours(r *request) (any, error) {

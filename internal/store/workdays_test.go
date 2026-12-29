@@ -32,8 +32,8 @@ func TestWorkdays(t *testing.T) {
 		for _, w := range must[[]Workday](t)(st.Workdays(ctx, max, "2027-01-04", "2027-01-10")) {
 			var gaps []string
 			for _, b := range w.Blocks {
-				if b.Kind == BlockGap {
-					gaps = append(gaps, worktime.Clock(b.From)+"-"+worktime.Clock(b.To)+map[bool]string{true: "!"}[b.TicketID != 0])
+				if b.Kind == BlockGap || b.Open {
+					gaps = append(gaps, worktime.Clock(b.From)+"-"+worktime.Clock(b.To)+map[bool]string{true: "!"}[b.Open])
 				}
 			}
 			out[w.Day[8:]] = strings.TrimSpace(fmt.Sprintf("%s %d/%d %s", w.Off, w.Worked, w.Target, strings.Join(gaps, " ")))
@@ -51,18 +51,46 @@ func TestWorkdays(t *testing.T) {
 	id(st.SaveOtherTime(ctx, OtherTime{UserID: max, Day: "2027-01-04", Start: "13:00", Minutes: 60, Note: "Besprechung", Work: true}))
 	id(st.SaveOtherTime(ctx, OtherTime{UserID: max, Day: "2027-01-04", Start: "14:00", Minutes: 30, Note: "Arzt"}))
 	id(st.SaveAppointment(ctx, Appointment{TicketID: tk, UserID: max, Day: "2027-01-05", Start: "13:30", Minutes: 60}, "Max"))
+	other := id(st.AddTicket(ctx, Ticket{Title: "Drucker", Status: StatusOpen, Priority: "normal"}, "Max"))
+	id(st.SaveAppointment(ctx, Appointment{Kind: Work, TicketID: other, UserID: max, Day: "2027-01-06", Start: "10:00", Minutes: 90}, "Max"))
+	id(st.SaveAppointment(ctx, Appointment{TicketID: other, UserID: max, Day: "2027-01-08", Start: "10:00", Minutes: 60}, "Max")) // goes on right now
 	id(st.SaveAbsence(ctx, Absence{UserID: max, From: "2027-01-07", To: "2027-01-07", Kind: "vacation"}))
 	for d, want := range map[string]string{
 		"04": "240/420 10:00-10:30 14:30-16:00",
-		"05": "540/420 08:00-12:00 13:00-16:00!",
-		"06": "0/420 08:00-12:00 13:00-16:00",
+		"05": "540/420 08:00-12:00 13:00-16:00", // what was planned has its time, even if at night
+		"06": "0/420 08:00-10:00 10:00-11:30! 11:30-12:00 13:00-16:00",
 		"07": "Urlaub 0/0",
-		"08": "0/420 08:00-10:20", // now
+		"08": "0/420 08:00-10:00", // now, and what goes on right now is not missing
 		"09": "0/0",
 	} {
 		if got := week()[d]; got != want {
 			t.Errorf("%s: %q, want %q", d, got, want)
 		}
+	}
+	plans := func(day string) (out string) {
+		t.Helper()
+		for _, w := range must[[]Workday](t)(st.Workdays(ctx, max, day, day)) {
+			for _, b := range w.Blocks {
+				if b.Kind == BlockPlan {
+					out += fmt.Sprint(worktime.Clock(b.From), " ", b.Recorded, " ", b.Open, ";")
+				} else if b.Planned != "" {
+					out += "planned " + b.Planned + ";"
+				}
+			}
+		}
+		return out
+	}
+	for d, want := range map[string]string{"2027-01-05": "13:30 true false;planned 13:30–14:30;", "2027-01-06": "10:00 false true;", "2027-01-08": "10:00 false false;"} {
+		if got := plans(d); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
+	}
+	ok(st.NoTime(ctx, max, other, "2027-01-06"))
+	if got := plans("2027-01-06"); got != "10:00 false false;" {
+		t.Errorf("nothing to record: %q", got)
+	}
+	if all := must[[]Workday](t)(st.PlannedDays(ctx, 0, "2027-01-04", "2027-01-08")); len(all) != 5 || len(all[1].Blocks) != 1 || len(all[0].Blocks) != 0 || all[2].Blocks[0].Open || all[2].Blocks[0].Date.User != "Max" {
+		t.Errorf("plans: %+v", all)
 	}
 	at("2027-01-05 09:00")
 	if got := week()["06"]; got != "0/420" {

@@ -12,7 +12,7 @@ import { templates } from './templates.js';
 import { loadWatches } from './watch.js';
 import { myDay } from './day.js';
 import { projects, project } from './projects.js';
-import { recorded } from './week.js';
+import { calendar } from './week.js';
 import { search } from './search.js';
 import { setMentions } from './mentions.js';
 import { resumeCall, dropCall } from './call.js';
@@ -30,8 +30,7 @@ const routes = [
   [/^\/projects\/(\d+)$/, 'projects', 'Projekt', project],
   [/^\/reports\/(\d+)$/, 'tickets', 'Arbeitsbericht', report.signed],
   [/^\/dispatch$/, 'dispatch', 'Disposition', planning.dispatch, ['plan']],
-  [/^\/calendar$/, 'calendar', 'Einsatzplan', planning.calendar],
-  [/^\/calendar\/times$/, 'calendar', 'Erfasste Zeiten', recorded],
+  [/^\/calendar(?:\/times)?$/, 'calendar', 'Einsatzplan', calendar],
   [/^\/times$/, 'times', 'Zeiten', pages.times],
   [/^\/inbox$/, 'inbox', 'Postfach', pages.inbox, ['plan']],
   [/^\/billing$/, 'billing', 'Abrechnung', billing, ['judge', 'handover']],
