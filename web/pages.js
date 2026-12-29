@@ -115,7 +115,7 @@ export async function aiLog(page, { query }) {
     <section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pk-segments" role="group" aria-label="Zeitraum">${[['today', 'Heute'], ['week', 'Woche'], ['month', 'Monat'], ['last', 'Letzter Monat']].map(([v, l]) => html`<button type="button" value="${v}" aria-pressed="${period(v).join() === [f.from, f.to].join()}">${l}</button>`)}</div>
       <form class="pk-filters"><div style="width: 150px"><input class="pk-input" type="date" name="from" value="${f.from}" aria-label="Von"></div><div style="width: 150px"><input class="pk-input" type="date" name="to" value="${f.to}" aria-label="Bis"></div><select class="pk-input" name="task" aria-label="Funktion">${c.options([['', 'Alle Funktionen'], ...d.tasks.map((t) => [t.id, t.name])], f.task)}</select></form></div></section>
     <div class="pk-stats"><section><h2>${day(f.from)} bis ${day(f.to)}</h2><div>${stat('euro', c.cost(total('cost')), 'Kosten', 'netto')}${stat('sparkles', count(calls), calls === 1 ? 'Aufruf' : 'Aufrufe', `${count(total('input') + total('output'))} Tokens`)}${stat('warn', count(failed), 'Fehler', 'ohne Antwort', failed ? 'pk-stat--yellow' : '')}</div></section></div>
-    ${f.ticket ? html`<div class="pk-note"><div>Nur die Aufrufe zu <a class="pk-link" href="/tickets/${f.ticket}">T-${Number(f.ticket) + 1000}</a>.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/ai">Alle zeigen</a></div>` : ''}
+    ${f.ticket ? html`<div class="pk-note"><div>Nur die Aufrufe zu <a class="pk-link" href="/tickets/${f.ticket}">${d.number || 'diesem Ticket'}</a>.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/ai">Alle zeigen</a></div>` : ''}
     ${unknown ? html`<div class="pk-note pk-note--yellow"><div><b>Bei ${unknown === 1 ? 'einem Aufruf' : `${unknown} Aufrufen`} sind die Kosten unbekannt</b>Entweder fehlt der Preis des Modells in den Einstellungen, oder die Verbindung brach vor der Antwort ab. In der Summe sind sie nicht enthalten.</div></div>` : ''}
     ${d.sums.length ? html`<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title">Wofür</h2></div><div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th>Funktion</th><th class="pk-table__num">Aufrufe</th><th class="pk-table__num">Eingabe</th><th class="pk-table__num">Ausgabe</th><th class="pk-table__num">Im Schnitt</th><th class="pk-table__num">Kosten</th></tr></thead><tbody>
       ${d.sums.map((x) => html`<tr><td><b>${name(x.task)}</b><small>${x.model}</small></td><td data-label="Aufrufe" class="pk-table__num">${count(x.calls)}</td><td data-label="Eingabe" class="pk-table__num">${count(x.input)}<small>${x.cached ? `${count(x.cached)} aus dem Cache` : ''}</small></td><td data-label="Ausgabe" class="pk-table__num">${count(x.output)}</td><td data-label="Im Schnitt" class="pk-table__num">${x.calls > x.unknown ? c.cost(x.cost / (x.calls - x.unknown)) : '–'}</td><td data-label="Kosten" class="pk-table__num"><b>${x.calls > x.unknown ? c.cost(x.cost) : 'unbekannt'}</b></td></tr>`)}</tbody></table></div></section>` : ''}
@@ -175,8 +175,9 @@ export async function portalAccess(x) {
   });
 }
 
-export async function editCustomer(x) {
-  const v = x || {};
+/** Resolves to true, for a new one to its id and name. */
+export async function editCustomer(x, preset = {}) {
+  const v = x || preset;
   return dialog({
     title: x ? x.name : 'Neuer Kunde', wide: true, button: x ? 'Speichern' : 'Anlegen',
     body: html`${field('Name', input('name', v.name, { required: true }), { required: true })}${field('Kundennummer', input('number', v.number))}
@@ -201,7 +202,7 @@ export async function editCustomer(x) {
       });
       el.querySelector('[data-token-off]')?.addEventListener('click', async () => { try { await api('DELETE', `/customers/${x.id}/alert-token`); x.alerts = false; shown.innerHTML = html`<p class="pk-help">Der Zugang ist entfernt.</p>`; } catch (error) { oops(error); } });
     },
-    save: async (f) => { const body = { ...v, ...f, interval: Number(f.interval), quota: c.minutesOf(f.quota, 'quota'), sla: f.sla_own ? { minutes: slaValues(f), always: f.sla_always } : null }; await api(x ? 'PUT' : 'POST', x ? `/customers/${x.id}` : '/customers', body); toast(x ? 'Gespeichert.' : 'Kunde angelegt.'); },
+    save: async (f) => { const body = { ...v, ...f, interval: Number(f.interval), quota: c.minutesOf(f.quota, 'quota'), sla: f.sla_own ? { minutes: slaValues(f), always: f.sla_always } : null }; const made = await api(x ? 'PUT' : 'POST', x ? `/customers/${x.id}` : '/customers', body); toast(x ? 'Gespeichert.' : 'Kunde angelegt.'); return x ? true : { id: made.id, name: f.name }; },
   });
 }
 

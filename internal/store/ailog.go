@@ -91,13 +91,11 @@ func (f AIFilter) args() []any { return []any{f.From, f.To, f.Task, f.Task, f.Ti
 // AICalls lists the calls, newest first. A mail leads to the ticket it became later.
 func (s *Store) AICalls(ctx context.Context, f AIFilter, limit int) ([]AICall, error) {
 	return list(ctx, s.db, func(row func(...any) error, c *AICall) error {
-		err := row(&c.ID, &c.Created, &c.Task, &c.Model, &c.UserID, &c.User, &c.TicketID, &c.MailID, &c.Subject, &c.Input, &c.Cached, &c.Output, &c.Duration, &c.Error, &c.Result, &c.HasText, &c.Cost)
-		if c.TicketID != 0 {
-			c.Number = Number(c.TicketID)
-		}
+		err := row(&c.ID, &c.Created, &c.Task, &c.Model, &c.UserID, &c.User, &c.TicketID, &c.MailID, &c.Subject, &c.Input, &c.Cached, &c.Output, &c.Duration, &c.Error, &c.Result, &c.HasText, &c.Cost, &c.Number)
 		return err
 	}, `SELECT l.id, l.created, l.task, l.model, COALESCE(l.user_id,0), COALESCE(u.name,''), COALESCE(l.ticket_id, m.ticket_id, 0), COALESCE(l.mail_id,0),
-		COALESCE(m.subject,''), l.input, l.cached, l.output, l.duration, l.error, l.result, EXISTS (SELECT 1 FROM ai_texts z WHERE z.call_id = l.id), l.cost
+		COALESCE(m.subject,''), l.input, l.cached, l.output, l.duration, l.error, l.result, EXISTS (SELECT 1 FROM ai_texts z WHERE z.call_id = l.id), l.cost,
+		COALESCE((SELECT t.number FROM tickets t WHERE t.id = COALESCE(l.ticket_id, m.ticket_id)),'')
 		FROM ai_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN mails m ON m.id = l.mail_id`+aiWhere+" ORDER BY l.created DESC, l.id DESC LIMIT ?",
 		append(f.args(), limit)...)
 }

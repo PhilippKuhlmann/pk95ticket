@@ -21,6 +21,7 @@ import (
 
 // smtpServer takes mails on this machine and keeps them.
 type smtpServer struct {
+	rcpt   []string
 	port   int
 	refuse bool
 	mu     sync.Mutex
@@ -62,8 +63,13 @@ func (s *smtpServer) serve(conn net.Conn) {
 			say("250 AUTH PLAIN")
 		case strings.HasPrefix(cmd, "AUTH"):
 			say("235 ok")
-		case strings.HasPrefix(cmd, "RCPT") && s.refuse:
+		case strings.HasPrefix(cmd, "RCPT") && (s.refuse || strings.Contains(line, "gibtsnicht")):
 			say("550 no such user")
+		case strings.HasPrefix(cmd, "RCPT"):
+			s.mu.Lock()
+			s.rcpt = append(s.rcpt, strings.Trim(strings.TrimSpace(line)[len("RCPT TO:"):], "<>"))
+			s.mu.Unlock()
+			say("250 ok")
 		case strings.HasPrefix(cmd, "DATA"):
 			say("354 go")
 			var b strings.Builder
@@ -148,6 +154,111 @@ func TestReply(t *testing.T) {
 	tech.do("POST", path+"/reply", mail, 200)
 	if last := smtp.mails[1]; !strings.Contains(last, "In-Reply-To: <a@example.org>") || !strings.Contains(last, got.MessageID) {
 		t.Errorf("thread: %s", last)
+	}
+}
+
+// An answer takes along what the customer wrote, like in every mail program.
+func TestReplyQuotes(t *testing.T) {
+	admin, tech := newServer(t)
+	smtp := newSMTP(t)
+	admin.do("PUT", "/api/settings", object{"company": "IT-Service", "smtp_on": true, "smtp_host": "127.0.0.1", "smtp_port": smtp.port, "smtp_security": "none",
+		"smtp_user": "support", "smtp_password": "geheim-2", "smtp_from": "support@example.com", "signature": "Viele Grüße"}, 200)
+	ctx := context.Background()
+	sent := time.Date(2026, 3, 4, 9, 5, 0, 0, time.Local)
+	receive := func(raw string) {
+		t.Helper()
+		m, _ := inbox.Parse([]byte(raw), sent)
+		if _, err := admin.st.AddMail(ctx, m, []byte(raw), store.Cursor{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&inbox.Worker{Store: admin.st}).Process(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := func(ticket int64, kind string) (id int64, text string) {
+		t.Helper()
+		for _, e := range tech.do("GET", ticketPath(ticket), nil, 200)["events"].([]any) { // newest first
+			if e := e.(map[string]any); e["kind"] == kind {
+				return int64(e["id"].(float64)), e["text"].(string)
+			}
+		}
+		t.Fatal("no entry of this kind:", kind)
+		return
+	}
+	receive("From: Erika Muster <erika@muster.example>\r\nSubject: Drucker\r\nMessage-ID: <q1@example.org>\r\n\r\nEr druckt nicht.\r\n\r\nWas tun?\r\n> alt\r\n")
+	asked, _ := entry(1, "mail")
+	if q := tech.do("GET", fmt.Sprintf("/api/tickets/1/quote/%d", asked), nil, 200); q["subject"] != "Drucker" || q["text"] != "Er druckt nicht.\n\nWas tun?\n> alt" || q["at"] != float64(sent.Unix()) {
+		t.Errorf("shown before: %v", q)
+	}
+	// who read along is asked to do so again, but never our own mailbox or the sender
+	receive("From: jonas@bau.example\r\nTo: support@example.com\r\nCc: Klaus Lager <klaus@bau.example>, =?utf-8?q?B=C3=BCro?= <buero@bau.example>, Support@example.com,\r\n Jonas@bau.example, klaus@bau.example\r\nSubject: Bagger\r\nMessage-ID: <q2@example.org>\r\n\r\nHallo\r\n")
+	copied, _ := entry(2, "mail")
+	if q := tech.do("GET", fmt.Sprintf("/api/tickets/2/quote/%d", copied), nil, 200); fmt.Sprint(q["cc"]) != "[klaus@bau.example buero@bau.example]" {
+		t.Errorf("copies: %v", q["cc"])
+	}
+	if q := tech.do("GET", fmt.Sprintf("/api/tickets/1/quote/%d", asked), nil, 200); len(q["cc"].([]any)) != 0 {
+		t.Errorf("no copies: %v", q["cc"])
+	}
+	mail := object{"to": "erika@muster.example", "subject": "Re: Drucker", "text": "Wir kommen.", "quote": asked}
+	tech.do("POST", "/api/tickets/1/reply", mail, 200)
+	got, _ := inbox.Parse([]byte(smtp.mails[0]), time.Now())
+	if want := "Wir kommen.\n\nViele Grüße\n\nAm 04.03.2026 um 09:05 schrieb Erika Muster <erika@muster.example>:\n> Er druckt nicht.\n>\n> Was tun?\n>> alt"; got.Text != want {
+		t.Errorf("mail:\n%s\nwant:\n%s", got.Text, want)
+	}
+	if _, text := entry(1, "reply"); strings.Contains(text, "druckt nicht") || !strings.Contains(text, "Darunter: die Nachricht vom 04.03.2026, 09:05\n\nWir kommen.") {
+		t.Errorf("the history names it, but does not repeat it: %s", text)
+	}
+
+	// without it, and never one that does not belong here
+	delete(mail, "quote")
+	tech.do("POST", "/api/tickets/1/reply", mail, 200)
+	if got, _ := inbox.Parse([]byte(smtp.mails[1]), time.Now()); strings.Contains(got.Text, "schrieb") {
+		t.Errorf("not asked for: %s", got.Text)
+	}
+	other := tech.id("POST", "/api/tickets", object{"title": "x"})
+	tech.do("POST", ticketPath(1)+"/notes", object{"text": "Geheim"}, 200)
+	secret, _ := entry(1, "note")
+	for path, quote := range map[string]int64{ticketPath(other): asked, ticketPath(1): secret} {
+		mail["quote"] = quote
+		tech.do("POST", path+"/reply", mail, 404)
+		tech.do("GET", fmt.Sprintf("%s/quote/%d", path, quote), nil, 404)
+	}
+	if len(smtp.mails) != 2 {
+		t.Errorf("mails: %d", len(smtp.mails))
+	}
+}
+
+func TestReplyCopies(t *testing.T) {
+	admin, tech := newServer(t)
+	smtp := newSMTP(t)
+	admin.do("PUT", "/api/settings", object{"company": "IT-Service", "smtp_on": true, "smtp_host": "127.0.0.1", "smtp_port": smtp.port, "smtp_security": "none",
+		"smtp_user": "support", "smtp_password": "geheim-2", "smtp_from": "support@example.com"}, 200)
+	path := ticketPath(tech.id("POST", "/api/tickets", object{"title": "Drucker"}))
+	mail := object{"to": "erika@muster.example", "subject": "Drucker", "text": "Wir kommen."}
+
+	for _, bad := range []string{"klaus", "klaus@muster.example, quatsch", "a@example.com\r\nBcc: b@example.com", "Support@example.com", strings.Repeat("x", 250) + "@example.com"} {
+		mail["cc"] = bad
+		if d := tech.do("POST", path+"/reply", mail, 422); d["fields"].(map[string]any)["cc"] == nil {
+			t.Errorf("%q: %v", bad, d)
+		}
+	}
+	mail["cc"] = "klaus@muster.example, gibtsnicht@muster.example"
+	if tech.do("POST", path+"/reply", mail, 502); len(smtp.mails) != 0 {
+		t.Error("one is refused: nobody gets it")
+	}
+
+	smtp.rcpt = nil
+	mail["cc"] = "Klaus Lager <klaus@muster.example>; chef@muster.example,\nKLAUS@muster.example, Erika@muster.example,"
+	tech.do("POST", path+"/reply", mail, 200)
+	if got := strings.Join(smtp.rcpt, " "); got != "erika@muster.example klaus@muster.example chef@muster.example" {
+		t.Errorf("each gets it once: %s", got)
+	}
+	if !strings.Contains(smtp.mails[0], "Cc: <klaus@muster.example>, <chef@muster.example>\r\n") {
+		t.Errorf("everybody sees them: %s", smtp.mails[0])
+	}
+	e := tech.do("GET", path, nil, 200)["events"].([]any)[0].(map[string]any)
+	if text := e["text"].(string); !strings.HasPrefix(text, "An: erika@muster.example\nCC: klaus@muster.example, chef@muster.example\n[T-1001] Drucker\n\n") {
+		t.Errorf("history: %s", text)
 	}
 }
 

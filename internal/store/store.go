@@ -304,6 +304,30 @@ CREATE TABLE other_times (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, start TEXT NOT NULL,
   minutes INTEGER NOT NULL, note TEXT NOT NULL, work INTEGER NOT NULL);
 CREATE INDEX other_times_day ON other_times(user_id, day);
+`, `
+ALTER TABLE tickets ADD COLUMN number TEXT NOT NULL DEFAULT '';
+UPDATE tickets SET number = 'T-' || (id + 1000);
+CREATE UNIQUE INDEX tickets_number ON tickets(number COLLATE NOCASE) WHERE number <> '';
+`, `
+CREATE TABLE persons (
+  id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '');
+CREATE INDEX persons_customer ON persons(customer_id);
+`, `
+CREATE TABLE watches2 (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  position_id INTEGER REFERENCES positions(id) ON DELETE SET NULL);
+CREATE TABLE watch_spans2 (
+  id INTEGER PRIMARY KEY, watch_id INTEGER NOT NULL REFERENCES watches2(id) ON DELETE CASCADE, start INTEGER NOT NULL, end INTEGER);
+INSERT INTO watches2 (id, user_id, ticket_id, position_id) SELECT id, user_id, ticket_id, position_id FROM watches;
+INSERT INTO watch_spans2 (id, watch_id, start, end) SELECT id, watch_id, start, end FROM watch_spans;
+DROP TABLE watch_spans;
+DROP TABLE watches;
+ALTER TABLE watches2 RENAME TO watches;
+ALTER TABLE watch_spans2 RENAME TO watch_spans;
+CREATE INDEX watch_spans_watch ON watch_spans(watch_id);
+CREATE INDEX watches_user ON watches(user_id, ticket_id);
 `}
 
 // Open opens the database in dir and brings it up to date.
@@ -443,6 +467,11 @@ type Settings struct {
 	Grouping string `json:"grouping"`
 
 	ReviewNew bool `json:"review_new"` // what comes in is checked by the dispatcher first
+	// What the numbers of new tickets look like, see numbers.go.
+	NumberFormat  string `json:"number_format"`
+	NumberRestart string `json:"number_restart"` // the count begins anew each day, month or year; "" = never
+	NumberDigits  int    `json:"number_digits"`  // at least so many digits, filled up with zeros
+
 	WatchMany bool `json:"watch_many"` // several stopwatches of one person may run at the same time
 
 	SLAOn    bool             `json:"sla_on"`   // new tickets get a time until which somebody has to react
@@ -559,8 +588,8 @@ func DefaultSettings() Settings {
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30, RemindDays: 5,
 		SMTPPort: 465, SMTPSecurity: "tls", MapKind: "osm", MapFind: "https://nominatim.openstreetmap.org", MapRoute: "https://routing.openstreetmap.de/routed-car", MapURL: "https://api.heigit.org", MapTiles: true,
-		AITasks:   map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
-		ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
+		AITasks:      map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
+		NumberFormat: DefaultNumber, ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14}
 }
 
 // Settings reads the settings.

@@ -6,7 +6,7 @@ import { shrink } from './pictures.js';
 const { html, icon, api, state, dialog, toast, oops, when } = c;
 
 /** Text with the numbers of tickets as links, and what stands in backticks to copy. */
-const linked = (text) => text.split(/(T-\d{4,9}\b|`[^`\n]+`)/).map((part, i) => i % 2 === 0 ? part : part[0] === '`' ? html`<code class="tk-code">${part.slice(1, -1)}</code>` : html`<a class="pk-link" href="/tickets/${Number(part.slice(2)) - 1000}" target="_blank" rel="noopener">${part}</a>`);
+const linked = (text) => text.split(new RegExp(`(\\b(?:${state.settings.number_pattern})\\b|\`[^\`\\n]+\`)`)).map((part, i) => i % 2 === 0 ? part : part[0] === '`' ? html`<code class="tk-code">${part.slice(1, -1)}</code>` : html`<a class="pk-link" href="/tickets/nr/${encodeURIComponent(part)}" target="_blank" rel="noopener">${part}</a>`);
 const stepsOf = (text) => text.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
 
 const isChat = (e) => e.kind === 'ai' && /^Lösungs(suche mit|vorschlag) der KI/.test(e.text);

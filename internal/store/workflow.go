@@ -49,10 +49,10 @@ func (s *Store) Merge(ctx context.Context, from, into int64, author string) erro
 			run("UPDATE "+table+" SET ticket_id = ? WHERE ticket_id = ?", into, from)
 		}
 		// who has a stopwatch on both goes on with one
-		run(`UPDATE watch_spans SET watch_id = (SELECT y.id FROM watches x JOIN watches y ON y.user_id = x.user_id AND y.ticket_id = ? WHERE x.id = watch_spans.watch_id)
-			WHERE watch_id IN (SELECT x.id FROM watches x JOIN watches y ON y.user_id = x.user_id AND y.ticket_id = ? WHERE x.ticket_id = ?)`, into, into, from)
-		run("UPDATE OR IGNORE watches SET ticket_id = ? WHERE ticket_id = ?", into, from)
-		run("DELETE FROM watches WHERE ticket_id = ?", from)
+		run(`UPDATE watch_spans SET watch_id = (SELECT y.id FROM watches x JOIN watches y ON y.user_id = x.user_id AND y.position_id IS x.position_id AND y.ticket_id = ? WHERE x.id = watch_spans.watch_id)
+			WHERE watch_id IN (SELECT x.id FROM watches x JOIN watches y ON y.user_id = x.user_id AND y.position_id IS x.position_id AND y.ticket_id = ? WHERE x.ticket_id = ?)`, into, into, from)
+		run("DELETE FROM watches WHERE ticket_id = ?1 AND EXISTS (SELECT 1 FROM watches y WHERE y.ticket_id = ?2 AND y.user_id = watches.user_id AND y.position_id IS watches.position_id)", from, into)
+		run("UPDATE watches SET ticket_id = ? WHERE ticket_id = ?", into, from)
 		run("INSERT OR IGNORE INTO links (a, b) SELECT MIN(x, ?1), MAX(x, ?1) FROM (SELECT CASE WHEN a = ?2 THEN b ELSE a END AS x FROM links WHERE a = ?2 OR b = ?2) WHERE x <> ?1", into, from)
 		run("DELETE FROM links WHERE a = ? OR b = ?", from, from)
 		run("DELETE FROM suggestions WHERE ticket_id IN (?,?)", from, into)
@@ -121,10 +121,9 @@ type Link struct {
 
 func linked(ctx context.Context, q querier, id int64) ([]Link, error) {
 	return list(ctx, q, func(row func(...any) error, l *Link) error {
-		err := row(&l.ID, &l.Title, &l.Status)
-		l.Number = Number(l.ID)
+		err := row(&l.ID, &l.Title, &l.Status, &l.Number)
 		return err
-	}, "SELECT t.id, t.title, t.status FROM links l JOIN tickets t ON t.id = CASE WHEN l.a = ?1 THEN l.b ELSE l.a END WHERE l.a = ?1 OR l.b = ?1 ORDER BY t.id", id)
+	}, "SELECT t.id, t.title, t.status, t.number FROM links l JOIN tickets t ON t.id = CASE WHEN l.a = ?1 THEN l.b ELSE l.a END WHERE l.a = ?1 OR l.b = ?1 ORDER BY t.id", id)
 }
 
 // AddLink links two tickets.

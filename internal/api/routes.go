@@ -75,10 +75,11 @@ func (s *Server) routes() {
 	s.handle("DELETE /api/tickets/{id}", admins, func(r *request) (any, error) { return done(s.Store.DeleteTicket(r.Context(), r.id())) })
 	s.handle("POST /api/tickets/{id}/notes", staff, s.addNote)
 	s.handle("POST /api/tickets/{id}/reply", workers, s.reply)
+	s.handle("GET /api/tickets/{id}/quote/{event}", workers, s.quote)
 	s.handle("POST /api/tickets/{id}/reply-draft", workers, s.replyDraft)
 	s.handle("DELETE /api/tickets/{id}/suggestion", workers, func(r *request) (any, error) { return done(s.Store.DropSuggestion(r.Context(), r.id())) })
 	s.handle("POST /api/tickets/{id}/positions", editors, s.addPosition)
-	s.handle("PUT /api/positions/{id}", editors, s.changePosition)
+	s.handle("PUT /api/positions/{id}", reviewers, s.changePosition) // a technician chooses a service, but never changes it
 	s.handle("DELETE /api/positions/{id}", editors, s.deletePosition)
 	s.handle("POST /api/tickets/{id}/times", editors, s.addTime)
 	s.handle("PUT /api/times/{id}", editors, s.changeTime)
@@ -113,8 +114,15 @@ func (s *Server) routes() {
 	s.handle("DELETE /api/roles/{id}", admins, s.deleteRole)
 
 	s.handle("GET /api/customers", staff, func(r *request) (any, error) { return s.Store.Customers(r.Context()) })
+	s.handle("GET /api/customers/find", staff, func(r *request) (any, error) {
+		return s.Store.FindCustomers(r.Context(), r.URL.Query().Get("q"), 30)
+	})
 	s.handle("GET /api/customers/{id}", staff, func(r *request) (any, error) { return s.Store.Customer(r.Context(), r.id()) })
 	s.handle("GET /api/customers/{id}/overview", staff, s.customerOverview)
+	s.handle("GET /api/customers/{id}/persons", staff, func(r *request) (any, error) { return s.Store.Persons(r.Context(), r.id()) })
+	s.handle("POST /api/customers/{id}/persons", workers+" "+catalog, s.savePerson) // whoever works there meets them first
+	s.handle("PUT /api/persons/{id}", catalog, s.savePerson)
+	s.handle("DELETE /api/persons/{id}", catalog, func(r *request) (any, error) { return done(s.Store.DeletePerson(r.Context(), r.id())) })
 	s.handle("POST /api/customers", catalog, s.saveCustomer)
 	s.handle("PUT /api/customers/{id}", catalog, s.saveCustomer)
 	s.handle("GET /api/services", staff, func(r *request) (any, error) { return s.Store.Services(r.Context()) })
@@ -138,6 +146,13 @@ func (s *Server) routes() {
 	s.handle("GET /api/ai/log", admins, s.aiLog)
 	s.handle("GET /api/ai/log.csv", admins, s.aiLogCSV)
 	s.handle("GET /api/ai/log/{id}", admins, s.aiText)
+	s.handle("GET /api/numbers/{number}", staff, func(r *request) (any, error) {
+		id, err := s.Store.ByNumber(r.Context(), r.PathValue("number"))
+		if err == nil && id == 0 {
+			err = store.ErrNotFound
+		}
+		return object{"id": id}, err
+	})
 	s.handle("GET /api/users", staff, func(r *request) (any, error) { return s.Store.Users(r.Context()) })
 	s.handle("POST /api/users", admins, s.saveUser)
 	s.handle("PUT /api/users/{id}", admins, s.saveUser)
@@ -212,6 +227,30 @@ func (c checks) email(name, value string) string {
 	return value
 }
 
+const maxCc = 20
+
+// emails reads a list of addresses as people type or paste it: separated by commas, semicolons or
+// lines, also with names. Each is in it once, and none of those in without.
+func (c checks) emails(name, value string, without ...string) []string {
+	out := []string{}
+	for _, v := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' || r == '\n' || r == '\r' }) {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		a, err := mail.ParseAddress(v)
+		if err != nil || len(a.Address) > 200 {
+			c.add(false, name, "„"+v+"“ ist keine E-Mail-Adresse. Mehrere trennst du mit einem Komma.")
+			return nil
+		}
+		known := func(x string) bool { return strings.EqualFold(x, a.Address) }
+		if !slices.ContainsFunc(out, known) && !slices.ContainsFunc(without, known) {
+			out = append(out, a.Address)
+		}
+	}
+	c.add(len(out) <= maxCc, name, fmt.Sprintf("Höchstens %d Adressen.", maxCc))
+	return out
+}
+
 // --- session and accounts ---
 
 func (s *Server) session(r *request) (any, error) {
@@ -234,7 +273,7 @@ func (s *Server) session(r *request) (any, error) {
 	}
 	set, err := s.Store.Settings(r.Context())
 	out["user"] = r.user
-	out["settings"] = object{"company": set.Company, "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
+	out["settings"] = object{"company": set.Company, "number_pattern": set.NumberPattern(), "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
 		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "ai_chat_note": s.Demo || assist.On(set, store.AIChatNote), "ai_call": s.callOn(set), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn, "map_on": set.MapOn}
 	return out, err
 }
@@ -564,6 +603,9 @@ func (s *Server) addPosition(r *request) (any, error) {
 		return nil, err
 	}
 	p := in.Position
+	if in.ServiceID == 0 && !r.user.Can(store.RightPlan, store.RightJudge) {
+		return nil, &problem{Status: http.StatusUnprocessableEntity, Text: "Bitte prüfe die Eingaben.", Fields: checks{"service_id": "Bitte wähle eine Leistung aus der Liste."}}
+	}
 	if in.ServiceID != 0 {
 		if p, err = s.fromCatalog(r.Context(), r.id(), in.ServiceID); err != nil {
 			return nil, err
@@ -1057,8 +1099,36 @@ func (s *Server) customerOverview(r *request) (any, error) {
 		return nil, err
 	}
 	plans, err := s.Store.Plans(ctx)
+	if err != nil {
+		return nil, err
+	}
 	plans = slices.DeleteFunc(plans, func(p store.Plan) bool { return p.CustomerID != id || !p.Active })
-	return object{"customer": c, "open": open, "done": finished, "appointments": dates, "quota": quota, "plans": plans}, err
+	persons, err := s.Store.Persons(ctx, id)
+	return object{"persons": persons, "customer": c, "open": open, "done": finished, "appointments": dates, "quota": quota, "plans": plans}, err
+}
+
+func (s *Server) savePerson(r *request) (any, error) {
+	p, err := decode[store.Person](r)
+	if err != nil {
+		return nil, err
+	}
+	p.ID, p.CustomerID = 0, r.id()
+	if r.Method == http.MethodPut {
+		old, err := s.Store.Person(r.Context(), r.id())
+		if err != nil {
+			return nil, err
+		}
+		p.ID, p.CustomerID = old.ID, old.CustomerID
+	} else if _, err := s.Store.Customer(r.Context(), p.CustomerID); err != nil {
+		return nil, err
+	}
+	c := checks{}
+	p.Name = c.require("name", oneLine(p.Name), 200, "Bitte einen Namen eingeben.")
+	p.Role, p.Phone, p.Email = c.limit("role", oneLine(p.Role), 100), c.limit("phone", p.Phone, 60), strings.ToLower(c.email("email", p.Email))
+	if err := c.err(); err != nil {
+		return nil, err
+	}
+	return created(s.Store.SavePerson(r.Context(), p))
 }
 
 func (s *Server) saveCustomer(r *request) (any, error) {
@@ -1268,7 +1338,11 @@ func (s *Server) settings(r *request) (any, error) {
 		return nil, err
 	}
 	telegram, err := s.Store.Secret(r.Context(), store.TelegramToken)
-	return object{"map_key_set": mapKey != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
+	if err != nil {
+		return nil, err
+	}
+	next, err := s.Store.NextNumbers(r.Context())
+	return object{"number_next": next, "map_key_set": mapKey != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
 }
 
 // settingsInput are the settings with new secrets; an empty secret keeps the stored one.
@@ -1324,6 +1398,12 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	}
 	in.Company, in.CompanyAddress = c.limit("company", in.Company, 200), c.limit("company_address", in.CompanyAddress, 500)
 	in.CompanyContact = c.limit("company_contact", in.CompanyContact, 500)
+	in.NumberFormat = strings.TrimSpace(in.NumberFormat)
+	c.add(slices.Contains([]string{"", "year", "month", "day"}, in.NumberRestart), "number_restart", "Das gibt es nicht.")
+	c.add(in.NumberDigits >= 0 && in.NumberDigits <= 8, "number_digits", "Bitte 0 bis 8 eingeben.")
+	if wrong := store.CheckNumber(in.NumberFormat, in.NumberRestart, in.NumberDigits); wrong != "" {
+		c.add(false, "number_format", wrong)
+	}
 	c.add(billing.ValidInterval(in.Interval), "interval", "Diesen Takt gibt es nicht.")
 	c.add(billing.ValidGrouping(billing.Grouping(in.Grouping)), "grouping", "Diese Zusammenfassung gibt es nicht.")
 

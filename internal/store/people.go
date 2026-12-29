@@ -243,6 +243,9 @@ func (s *Store) CustomerByMail(ctx context.Context, address string) (int64, erro
 	} else if !errors.Is(err, ErrNotFound) {
 		return 0, err
 	}
+	if id, err := s.customerOfPerson(ctx, address); err != nil || id != 0 {
+		return id, err
+	}
 	customers, err := s.Customers(ctx)
 	if err != nil {
 		return 0, err

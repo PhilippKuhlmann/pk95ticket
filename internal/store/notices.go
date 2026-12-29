@@ -179,17 +179,16 @@ type Solved struct {
 func (s *Store) Solved(ctx context.Context, limit int) ([]Solved, error) {
 	return list(ctx, s.db, func(row func(...any) error, v *Solved) error {
 		var found string
-		if err := row(&v.ID, &v.Title, &v.Description, &v.Customer, &v.Done, &v.Work, &found); err != nil {
+		if err := row(&v.ID, &v.Title, &v.Description, &v.Customer, &v.Done, &v.Work, &found, &v.Number); err != nil {
 			return err
 		}
-		v.Number = Number(v.ID)
 		if note := chatNote(found); note != "" { // found together with the AI, and it helped
 			v.Work = strings.TrimPrefix(v.Work+"; "+note, "; ")
 		}
 		return nil
 	}, `SELECT t.id, t.title, t.description, COALESCE(c.name,''), COALESCE(t.done,0), COALESCE((SELECT GROUP_CONCAT(note, '; ') FROM
 		(SELECT x.note FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id AND x.note <> '' ORDER BY x.day, x.start)), ''),
-		COALESCE((SELECT e.text FROM events e WHERE e.ticket_id = t.id AND e.kind = 'ai' AND e.chat_solved > 0 AND e.chat_summed > 0 ORDER BY e.id DESC LIMIT 1), '')
+		COALESCE((SELECT e.text FROM events e WHERE e.ticket_id = t.id AND e.kind = 'ai' AND e.chat_solved > 0 AND e.chat_summed > 0 ORDER BY e.id DESC LIMIT 1), ''), t.number
 		FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.status = 'done' AND t.merged_into IS NULL ORDER BY t.done DESC LIMIT ?`, limit)
 }
 

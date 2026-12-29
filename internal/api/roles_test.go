@@ -43,7 +43,11 @@ func TestRights(t *testing.T) {
 		{"POST", "/api/tickets", true, true, false, true},
 		{"PUT", "/api/tickets/1", true, true, false, true},
 		{"POST", "/api/tickets/1/reply", true, true, false, true},
+		{"GET", "/api/tickets/1/quote/1", true, true, false, true},
+		{"GET", "/api/numbers/T-1001", true, true, true, true},
 		{"POST", "/api/tickets/1/watch", true, true, false, true},
+		{"PUT", "/api/positions/9", false, true, true, true},
+		{"DELETE", "/api/positions/9", true, true, true, true},
 		{"POST", "/api/tickets/1/reports", true, true, false, true},
 		{"POST", "/api/tickets/1/times", true, true, true, true},
 		{"POST", "/api/tickets/1/accept", false, true, false, true},
@@ -65,6 +69,11 @@ func TestRights(t *testing.T) {
 		{"PUT", "/api/tasks/9", true, true, false, true},
 		{"DELETE", "/api/tasks/9", true, true, false, true},
 		{"GET", "/api/customers/1/overview", true, true, true, true},
+		{"GET", "/api/customers/find?q=x", true, true, true, true},
+		{"GET", "/api/customers/1/persons", true, true, true, true},
+		{"POST", "/api/customers/1/persons", true, true, true, true},
+		{"PUT", "/api/persons/9", false, true, true, true},
+		{"DELETE", "/api/persons/9", false, true, true, true},
 		{"GET", "/api/plans", true, true, true, true},
 		{"GET", "/api/quotas", true, true, true, true},
 		{"POST", "/api/plans", false, true, false, true},
@@ -227,7 +236,7 @@ func TestChargeAndJoin(t *testing.T) {
 		for i := 0; i < len(times); i += 2 {
 			list = append(list, object{"day": "2026-12-01", "start": times[i], "end": times[i+1], "note": title})
 		}
-		path := "/api/tickets/" + strings.TrimPrefix(store.Number(id), "T-100")
+		path := "/api/tickets/" + fmt.Sprint(id)
 		tech.do("POST", path+"/positions", object{"service_id": remote, "billable": false, "times": list}, 200)
 		return path
 	}
@@ -400,6 +409,37 @@ func TestStopwatches(t *testing.T) {
 	x := d["positions"].([]any)[0].(map[string]any)["times"].([]any)[0].(map[string]any)
 	if x["minutes"] != 105.0 || x["pause"] != 45.0 || d["bill"].(map[string]any)["billed"] != 105.0 || d["status"] != "open" {
 		t.Errorf("one time without the pause: %v", x)
+	}
+	// each service has one of its own, beside that of the ticket; the next one pauses the one before
+	set.WatchMany = false
+	if err := admin.st.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	mine := d["positions"].([]any)[0].(map[string]any)["id"]
+	for _, position := range []any{mine, 0, mine} {
+		tech.do("POST", "/api/tickets/1/watch", object{"position_id": position}, 200)
+	}
+	if w := watches(); len(w) != 3 || w[0].TicketID != 2 || fmt.Sprint(w[1].PositionID) != fmt.Sprint(mine) || !w[1].Running || len(w[1].Spans) != 2 || w[1].Service != "Fernwartung" || w[2].PositionID != 0 || w[2].Running || w[0].Running {
+		t.Errorf("one for each service: %+v", w)
+	}
+	tech.do("POST", "/api/tickets/2/watch", object{"position_id": mine}, 422) // a service of another ticket
+	for _, w := range watches()[1:] {
+		tech.do("DELETE", fmt.Sprintf("/api/watches/%d", w.ID), nil, 200)
+	}
+
+	// after a pause: two times in the same service
+	tech.do("POST", "/api/tickets/1/watch", object{}, 200)
+	again := object{}
+	for _, w := range watches() {
+		if w.TicketID == 1 {
+			again["id"] = w.ID
+		}
+	}
+	first := d["positions"].([]any)[0].(map[string]any)["id"]
+	tech.do("POST", fmt.Sprintf("/api/watches/%v/save", again["id"]), object{"position_id": first, "times": []object{
+		{"day": "2026-12-02", "start": "09:00", "end": "09:30", "note": "x"}, {"day": "2026-12-02", "start": "10:15", "end": "11:00", "note": "x"}}}, 200)
+	if p := tech.do("GET", "/api/tickets/1", nil, 200)["positions"].([]any); len(p) != 1 || len(p[0].(map[string]any)["times"].([]any)) != 3 {
+		t.Errorf("one service, a time for each run: %v", p)
 	}
 	tech.do("DELETE", "/api/watches/2", nil, 200)
 	if d := tech.do("GET", "/api/tickets/2", nil, 200); len(watches()) != 0 || len(d["positions"].([]any)) != 0 {

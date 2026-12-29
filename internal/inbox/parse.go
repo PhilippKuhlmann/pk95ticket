@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -94,6 +95,26 @@ func Parse(raw []byte, received time.Time) (store.Mail, []store.Upload) {
 		m.Text = tidy(htmlText(rich.String()))
 	}
 	return m, files
+}
+
+// Copies are the addresses in CC of a raw message, as they stand there: whoever sent it wrote them.
+func Copies(raw []byte) []string {
+	r, err := mail.CreateReader(bytes.NewReader(raw))
+	if r == nil || (err != nil && !message.IsUnknownCharset(err)) {
+		return nil
+	}
+	defer r.Close()
+	list, err := r.Header.AddressList("Cc")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range list[:min(len(list), 100)] {
+		if v := clean(oneLine(a.Address), 200); v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // Upload makes a safe attachment: a plain file name and a type that comes from the content.
@@ -187,4 +208,28 @@ func htmlText(s string) string {
 	}
 }
 
-var ticketNumber = regexp.MustCompile(`\bT-(\d{4,9})\b`)
+var (
+	inBrackets = regexp.MustCompile(`\[\s*([^\[\]\s]{1,40})\s*\]`)
+	oneWord    = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]`)
+)
+
+// numbersIn finds what may be the number of a ticket in a subject. The owner chooses what numbers look
+// like, so whether it is one only the store knows. In brackets, as we send it, everything counts;
+// elsewhere only what has a letter and a digit: a customer writes numbers of their own.
+func numbersIn(subject string) []string {
+	var out []string
+	add := func(v string) {
+		if len(out) < 20 && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	for _, m := range inBrackets.FindAllStringSubmatch(subject, 10) {
+		add(m[1])
+	}
+	for _, v := range oneWord.FindAllString(subject, 40) {
+		if strings.ContainsAny(v, "0123456789") && strings.ContainsFunc(v, unicode.IsLetter) {
+			add(v)
+		}
+	}
+	return out
+}

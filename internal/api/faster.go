@@ -104,13 +104,13 @@ func (s *Server) changeMany(r *request) (any, error) {
 		case err == nil:
 			changed++
 		case errors.As(err, &p):
-			refused = append(refused, store.Number(id)+": "+p.Text)
+			refused = append(refused, s.Store.Number(r.Context(), id)+": "+p.Text)
 		case errors.Is(err, store.ErrLocked):
-			refused = append(refused, store.Number(id)+": schon übergeben")
+			refused = append(refused, s.Store.Number(r.Context(), id)+": schon übergeben")
 		case errors.Is(err, store.ErrMerged):
-			refused = append(refused, store.Number(id)+": zusammengeführt")
+			refused = append(refused, s.Store.Number(r.Context(), id)+": zusammengeführt")
 		case errors.Is(err, store.ErrNotFound):
-			refused = append(refused, store.Number(id)+": gibt es nicht mehr")
+			refused = append(refused, fmt.Sprintf("Ticket %d gibt es nicht mehr", id))
 		default:
 			return nil, err
 		}

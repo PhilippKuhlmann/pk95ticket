@@ -57,9 +57,12 @@ SQLite, Oberfläche im PK95-Design.
   Rückfrage bereit; fehlt nichts, steht der Grund im Verlauf. Verschickt wird nur, was du selbst abschickst.
 - **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Wiedervorlage, Erwähnung,
   Probleme mit Postfach oder Sicherung.
+- **Ansprechpartner:** beliebig viele je Kunde. Im Ticket wechselst du mit einem Klick auf den Namen, Telefon und E-Mail kommen mit.
+- **Ticketnummern** sehen aus, wie du willst, auf Wunsch mit Datum: **Einstellungen → Allgemein → Ticketnummer**, zum Beispiel
+  `T-20261229-01`. Vorhandene Tickets behalten ihre Nummer, keine wird zweimal vergeben.
 - **Stoppuhren:** eine je Ticket, mit Pause. Startest du die nächste, pausiert die andere; mehrere gleichzeitig erlaubst du unter
-  **Einstellungen → Allgemein → Ablauf**. Beim Beenden speicherst du die Zeit oder verwirfst
-  sie. Was an einem Tag gemessen wurde, wird ein Eintrag mit Von, Bis und Pause.
+  **Einstellungen → Allgemein → Ablauf**. Beim Beenden speicherst du die Zeit oder verwirfst sie. Nach einer Pause werden es
+  mehrere Zeiten in derselben Leistung, jede mit Von und Bis.
 - **Ähnliche Tickets** zeigen, wie ein Problem früher gelöst wurde; gesucht wird nur auf deinem Server.
 - **PK95 Monitoring:** Störungen werden von selbst zu Tickets, siehe unten.
 - **Anmeldung** mit Passwort oder Passkey, auf Wunsch nur noch mit Passkey. **Sicherung** jede Nacht.
@@ -143,7 +146,7 @@ Benutzer des Dienstes geben und wieder starten.
 
 | Rolle | Darf |
 |---|---|
-| Techniker | Tickets anlegen und bearbeiten, eigene Zeiten eintragen, Tickets übernehmen, auch von Kollegen |
+| Techniker | Tickets anlegen und bearbeiten, Leistungen aus der Liste auswählen, aber nicht ändern, eigene Zeiten eintragen, Tickets übernehmen, auch von Kollegen |
 | Disposition | dazu den Eingang prüfen, Personen zuordnen, Priorität, Fälligkeit, Kundentermine, Postfach, Stammdaten |
 | Abrechnung | entscheiden, was berechnet wird, Zeiten anderer berichtigen, zusammenfassen und übergeben, Stammdaten |
 | Administrator | alles, dazu Einstellungen, KI, Benutzer und Rollen |
@@ -251,6 +254,16 @@ abschicken, ändern oder verwerfen. In der Ticketliste erkennst du sie an „Rü
 sobald jemand antwortet, der Kunde wieder schreibt oder das Ticket erledigt ist.
 
 Eine Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
+
+**„Antworten“ an einer Nachricht** verhält sich wie im Mailprogramm: Betreff mit „Re:“, und die Nachricht des Kunden geht unter Text
+und Signatur wieder mit. Vorher ist zu sehen, was mitgeht, und das Häkchen lässt sich entfernen. Geht die E-Mail an jemand anderen als
+den Absender, ist es von selbst aus. Anhänge des Kunden gehen nicht mit zurück.
+
+**CC:** bis zu 20 Adressen, getippt oder aus den Ansprechpartnern des Kunden gewählt. Wen der Kunde selbst in CC hatte, der steht beim
+Antworten schon da. Lehnt der Mailserver eine davon ab, geht die E-Mail an
+niemanden. Das eigene Support-Postfach geht nicht, sonst käme die E-Mail von dort zurück ins Ticket.
+
+**Farben im Verlauf:** Nachricht des Kunden blau, Antwort grün, interne Notiz gelb, KI violett.
 
 ## Die KI und ihre Kosten
 

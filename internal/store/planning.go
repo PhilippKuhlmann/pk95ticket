@@ -58,12 +58,11 @@ type Appointment struct {
 }
 
 const appointmentSelect = `SELECT a.kind, a.id, a.ticket_id, t.title, COALESCE(c.name,''), TRIM(COALESCE(c.street || ', ' || c.zip || ' ' || c.city,''), ', '),
-	a.user_id, u.name, a.day, a.start, a.minutes, a.note, t.status = 'done', COALESCE(a.told,0), a.answer, a.answer_note
+	a.user_id, u.name, a.day, a.start, a.minutes, a.note, t.status = 'done', COALESCE(a.told,0), a.answer, a.answer_note, t.number
 	FROM appointments a JOIN tickets t ON t.id = a.ticket_id JOIN users u ON u.id = a.user_id LEFT JOIN customers c ON c.id = t.customer_id `
 
 func scanAppointment(row func(...any) error, a *Appointment) error {
-	err := row(&a.Kind, &a.ID, &a.TicketID, &a.Title, &a.Customer, &a.Address, &a.UserID, &a.User, &a.Day, &a.Start, &a.Minutes, &a.Note, &a.Done, &a.Told, &a.Answer, &a.Wish)
-	a.Number = Number(a.TicketID)
+	err := row(&a.Kind, &a.ID, &a.TicketID, &a.Title, &a.Customer, &a.Address, &a.UserID, &a.User, &a.Day, &a.Start, &a.Minutes, &a.Note, &a.Done, &a.Told, &a.Answer, &a.Wish, &a.Number)
 	return err
 }
 

@@ -101,10 +101,9 @@ func (s *Store) AddNoteTo(ctx context.Context, ticket int64, author User, text s
 // Mentions are those a user has not seen yet, the latest first.
 func (s *Store) Mentions(ctx context.Context, user int64) ([]Mention, error) {
 	return list(ctx, s.db, func(row func(...any) error, m *Mention) error {
-		err := row(&m.ID, &m.TicketID, &m.Title, &m.Author, &m.Text, &m.Created)
-		m.Number = Number(m.TicketID)
+		err := row(&m.ID, &m.TicketID, &m.Title, &m.Author, &m.Text, &m.Created, &m.Number)
 		return err
-	}, `SELECT m.id, t.id, t.title, e.author, e.text, e.created FROM mentions m JOIN events e ON e.id = m.event_id JOIN tickets t ON t.id = e.ticket_id
+	}, `SELECT m.id, t.id, t.title, e.author, e.text, e.created, t.number FROM mentions m JOIN events e ON e.id = m.event_id JOIN tickets t ON t.id = e.ticket_id
 		WHERE m.user_id = ? AND m.seen = 0 ORDER BY m.id DESC LIMIT 50`, user)
 }
 

@@ -38,6 +38,7 @@ type Message struct {
 	FromName string
 	From     string
 	To       string
+	Cc       []string // everybody sees them
 	Subject  string
 	Text     string
 	Thread   []string // message ids it answers to, oldest first
@@ -117,8 +118,10 @@ func Send(ctx context.Context, a Account, m Message) (string, error) {
 	if err := c.Mail(m.From); err != nil {
 		return "", &Error{"Der Mailserver nimmt den Absender " + m.From + " nicht an.", err}
 	}
-	if err := c.Rcpt(m.To); err != nil {
-		return "", &Error{"Der Mailserver nimmt den Empfänger " + m.To + " nicht an.", err}
+	for _, to := range append([]string{m.To}, m.Cc...) { // one that is refused, and nobody gets it
+		if err := c.Rcpt(to); err != nil {
+			return "", &Error{"Der Mailserver nimmt den Empfänger " + to + " nicht an.", err}
+		}
 	}
 	w, err := c.Data()
 	if err == nil {
@@ -144,6 +147,13 @@ func build(m Message, now time.Time) (string, []byte, error) {
 	h.SetDate(now)
 	h.SetAddressList("From", []*mail.Address{{Name: m.FromName, Address: m.From}})
 	h.SetAddressList("To", []*mail.Address{{Address: m.To}})
+	if len(m.Cc) > 0 {
+		var cc []*mail.Address
+		for _, to := range m.Cc {
+			cc = append(cc, &mail.Address{Address: to})
+		}
+		h.SetAddressList("Cc", cc)
+	}
 	h.SetSubject(strings.Join(strings.Fields(m.Subject), " "))
 	h.SetMessageID(id)
 	if n := len(m.Thread); n > 0 {

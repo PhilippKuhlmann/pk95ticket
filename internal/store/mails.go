@@ -38,15 +38,13 @@ type Mail struct {
 	Attempts  int      `json:"attempts"`
 }
 
-const mailSelect = `SELECT id, message_id, refs, from_name, from_email, subject, text, received, path, state, COALESCE(ticket_id,0), info, attempts FROM mails `
+const mailSelect = `SELECT id, message_id, refs, from_name, from_email, subject, text, received, path, state, COALESCE(ticket_id,0), info, attempts,
+	COALESCE((SELECT t.number FROM tickets t WHERE t.id = mails.ticket_id),'') FROM mails `
 
 func scanMail(row func(...any) error, m *Mail) error {
 	var refs string
-	if err := row(&m.ID, &m.MessageID, &refs, &m.FromName, &m.FromEmail, &m.Subject, &m.Text, &m.Received, &m.Path, &m.State, &m.TicketID, &m.Info, &m.Attempts); err != nil {
+	if err := row(&m.ID, &m.MessageID, &refs, &m.FromName, &m.FromEmail, &m.Subject, &m.Text, &m.Received, &m.Path, &m.State, &m.TicketID, &m.Info, &m.Attempts, &m.Number); err != nil {
 		return err
-	}
-	if m.TicketID != 0 {
-		m.Number = Number(m.TicketID)
 	}
 	return json.Unmarshal([]byte(refs), &m.Refs)
 }
@@ -134,7 +132,7 @@ func (s *Store) IgnoreMail(ctx context.Context, id int64, info string) error {
 // ThreadTicket finds the ticket a mail answers to: by the message ids it refers to, or by a ticket
 // number in the subject. A number is easy to guess, so it only counts from the ticket's own
 // sender or customer. 0 if there is none, or if the ticket is billed.
-func (s *Store) ThreadTicket(ctx context.Context, m *Mail, numbers []int64, customer int64) (int64, error) {
+func (s *Store) ThreadTicket(ctx context.Context, m *Mail, numbers []string, customer int64) (int64, error) {
 	for _, ref := range m.Refs {
 		var id int64
 		err := s.db.QueryRowContext(ctx, `SELECT t.id FROM (SELECT message_id, ticket_id FROM mails UNION ALL
@@ -147,7 +145,11 @@ func (s *Store) ThreadTicket(ctx context.Context, m *Mail, numbers []int64, cust
 		}
 	}
 	for _, n := range numbers {
-		t, err := s.Ticket(ctx, IDOfNumber(n))
+		id, err := s.ByNumber(ctx, n)
+		if err != nil {
+			return 0, err
+		}
+		t, err := s.Ticket(ctx, id)
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
@@ -199,7 +201,7 @@ func (s *Store) MailToTicket(ctx context.Context, m *Mail, t Ticket, services []
 			if m.FromName != "" {
 				from = m.FromName + " <" + m.FromEmail + ">"
 			}
-			if err := s.addEvent(ctx, tx, id, Event{Kind: "mail", Author: from, Text: strings.TrimSpace(m.Subject + "\n\n" + m.Text)}); err != nil {
+			if err := s.addEvent(ctx, tx, id, Event{Kind: "mail", Author: from, Text: mailText(m)}); err != nil {
 				return err
 			}
 			if t.ID != 0 { // an answer: the ticket needs attention again
@@ -252,6 +254,46 @@ func (s *Store) Thread(ctx context.Context, ticket int64) ([]string, error) {
 		SELECT message_id, received AS at, 1 AS theirs FROM mails WHERE ticket_id = ? AND message_id NOT LIKE 'sha256:%' UNION ALL
 		SELECT message_id, created, 0 FROM sent WHERE ticket_id = ? ORDER BY at DESC, theirs DESC LIMIT 20) ORDER BY at, theirs`, ticket, ticket)
 }
+
+// Quote is what a customer wrote, to go back below our answer.
+type Quote struct {
+	From    string `json:"from"` // "Name <address>"
+	At      int64  `json:"at"`
+	Subject string `json:"subject"` // "" = written in the portal
+	Text    string `json:"text"`
+	Mail    *Mail  `json:"-"` // nil = written in the portal, or no longer to be told which one
+}
+
+// Quote returns what a customer wrote in an entry of the history of this ticket.
+func (s *Store) Quote(ctx context.Context, ticket, event int64) (*Quote, error) {
+	var kind string
+	q := &Quote{}
+	err := s.db.QueryRowContext(ctx, "SELECT kind, author, text, created FROM events WHERE id = ? AND ticket_id = ? AND kind IN ('mail','portal')", event, ticket).Scan(&kind, &q.From, &q.Text, &q.At)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil || kind == "portal" {
+		return q, err
+	}
+	// the entry has subject and text in one; the mail itself knows them apart, and when it was sent
+	mails, err := list(ctx, s.db, scanMail, mailSelect+"WHERE ticket_id = ? ORDER BY id DESC", ticket)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range mails {
+		if mailText(&m) == q.Text && strings.Contains(q.From, m.FromEmail) {
+			q.At, q.Subject, q.Text, q.Mail = m.Received, m.Subject, m.Text, &m
+			return q, nil
+		}
+	}
+	if subject, text, ok := strings.Cut(q.Text, "\n\n"); ok {
+		q.Subject, q.Text = subject, text
+	}
+	return q, nil
+}
+
+// mailText is how a mail stands in the history.
+func mailText(m *Mail) string { return strings.TrimSpace(m.Subject + "\n\n" + m.Text) }
 
 // AddSent notes a mail that was sent to the customer.
 func (s *Store) AddSent(ctx context.Context, ticket int64, messageID, author, text string, uploads []Upload) error {

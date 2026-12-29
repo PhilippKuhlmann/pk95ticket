@@ -16,15 +16,7 @@
 .tk-service__head small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
 .tk-service__head > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .tk-service__head > .pk-actions { flex: none; flex-wrap: nowrap; gap: 2px; }
-.tk-times { margin: 8px 0 0; padding: 0; list-style: none; }
-.tk-times li { display: grid; grid-template-columns: 150px 70px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 4px 0; border-top: 1px dashed var(--pk-line-soft); }
-.tk-times small { color: var(--pk-muted); font-size: var(--pk-text-small); }
-.tk-times .pk-actions { flex-wrap: nowrap; gap: 0; }
 .tk-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (max-width: 700px) {
-  .tk-times li { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .tk-times li > :nth-child(3) { grid-row: 2; grid-column: 1 / -1; }
-}
 
 /* Date, from and to: on a phone the date stands above the two times */
 .tk-when { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--pk-space-3); }
@@ -323,4 +315,106 @@ button.tk-block { cursor: pointer; }
 .tk-chip--priority [data-index="1"] { --tk-dot: var(--pk-red); }
 .tk-chip--priority [data-index="2"] { --tk-dot: var(--pk-blue); }
 .tk-clockwork { gap: 6px var(--pk-space-3); justify-content: flex-end; }
-.tk-service__head .pk-link { margin-right: 6px; }
+.tk-number { color: var(--pk-blue-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tk-number::after { content: ''; display: inline-block; width: 8px; }
+.tk-facts { font-size: var(--pk-text-small); }
+.tk-facts > .pk-link { font-size: var(--pk-text); }
+.tk-reach { gap: var(--pk-space-2); }
+.pk .tk-reach > .pk-btn { justify-content: flex-start; width: 100%; font-weight: 500; }
+.tk-reach > .pk-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-reach > .pk-btn .pk-icon { color: var(--pk-blue-text); }
+.tk-closed { flex-wrap: wrap; }
+.tk-closed > .pk-panel__title { white-space: nowrap; }
+.tk-persons > summary { display: flex; justify-content: space-between; margin: -6px -8px; padding: 6px 8px; border-radius: var(--pk-radius); }
+.tk-persons > summary:hover { background: var(--pk-hover); }
+.tk-persons > summary > .pk-icon { width: 18px; height: 18px; color: var(--pk-muted); }
+.tk-persons > .pk-menu__box { right: 0; left: 0; max-height: 360px; overflow-y: auto; }
+.tk-persons .pk-menu__box button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tk-persons .pk-menu__box b { display: block; font-weight: 600; }
+.tk-persons .pk-menu__box small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-persons [aria-current] .pk-icon { color: var(--pk-blue-text); }
+/* the customer of a ticket: the name opens their page, the arrow beside it chooses another one */
+.tk-customer { display: inline-block; vertical-align: middle; }
+.pk .tk-customer .pk-combo__button { width: auto; min-height: 24px; padding: 3px; border-color: transparent; background: transparent; box-shadow: none; }
+.pk .tk-customer .pk-combo__button:hover { background: var(--pk-hover); }
+.tk-customer:not(.tk-customer--none) .pk-combo__button > span { display: none; }
+.pk .tk-customer--none .pk-combo__button { padding: 4px 10px; background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); font-size: var(--pk-text); font-weight: 600; }
+.tk-customer--none .pk-combo__button .pk-icon { color: inherit; }
+.tk-customer .pk-popup { min-width: min(300px, 90vw); }
+@media (pointer: coarse) { .pk .tk-customer .pk-combo__button { min-height: 36px; padding: 9px; } }
+.tk-pickcustomer .pk-search, .tk-pickcustomer .pk-search .pk-input { width: 100%; max-width: none; }
+.tk-pickcustomer .tk-results { max-height: min(50vh, 420px); }
+.tk-pickcustomer .tk-results button { align-items: center; min-height: 44px; }
+.tk-pickcustomer .tk-results button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.tk-pickcustomer .tk-results b { font-weight: 600; }
+.tk-pickcustomer .tk-results [aria-selected="true"] { background: var(--pk-blue-soft); }
+.tk-pickcustomer .tk-results [data-row] > small { flex: none; }
+.tk-pickcustomer [data-new] { display: inline-flex; align-items: center; gap: 6px; }
+.tk-pickcustomer [data-new] .pk-icon { width: 16px; height: 16px; }
+.pk .tk-also { display: flex; align-items: center; gap: var(--pk-space-2); padding: 10px 14px; color: var(--pk-ink-2); font-weight: 500; text-decoration: none; }
+.pk .tk-also:hover { background: var(--pk-hover); color: var(--pk-ink); }
+.tk-also > span:first-of-type { flex: 1; min-width: 0; }
+.tk-also .pk-icon { width: 18px; height: 18px; flex: none; color: var(--pk-blue-text); }
+/* A card for each service of a ticket */
+.tk-cards { display: grid; gap: var(--pk-space-3); padding: var(--pk-space-3) var(--pk-space-4) var(--pk-space-4); }
+.tk-card { container-type: inline-size; overflow: hidden; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); }
+.tk-card__head { display: flex; align-items: center; justify-content: space-between; gap: var(--pk-space-3); padding: 12px 16px; background: var(--pk-blue-soft); }
+.tk-card__head > :first-child { flex: 1; min-width: 0; }
+.tk-card__title { display: block; font-size: var(--pk-text-section); font-weight: 600; line-height: 1.35; white-space: pre-line; overflow-wrap: anywhere; }
+.tk-card__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tk-card__facts:not(:empty) { margin-top: 4px; }
+.tk-card__facts small, .tk-card__sum small { color: var(--pk-muted); font-size: var(--pk-text-small); font-weight: 400; }
+.tk-card__sum { flex: none; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+summary.tk-card__head { cursor: pointer; list-style: none; }
+summary.tk-card__head::-webkit-details-marker { display: none; }
+summary.tk-card__head > .pk-icon { width: 18px; height: 18px; flex: none; color: var(--pk-muted); transition: transform .15s; }
+.tk-card[open] > summary > .pk-icon { transform: rotate(180deg); }
+.tk-runs { margin: 0; padding: 0; list-style: none; }
+.tk-runs li { display: grid; grid-template-columns: 48px 92px minmax(0, 1fr) auto 40px; align-items: center; gap: 2px 12px; min-height: 40px; padding: 4px 16px; border-top: 1px solid var(--pk-line-soft); }
+.tk-runs li:first-child { border-top: 0; }
+.tk-runs li > :first-child { color: var(--pk-muted); }
+.tk-runs .tk-same { opacity: 0; } /* the day of the line above */
+.tk-runs b { font-weight: 600; text-align: right; }
+.tk-runs small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-runs__what { overflow-wrap: anywhere; }
+.tk-runs .pk-actions { flex-wrap: nowrap; justify-content: flex-end; gap: 0; }
+.tk-card__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 40px; padding: 4px 8px 4px 16px; border-top: 1px solid var(--pk-line-soft); }
+.tk-card__foot .pk-link { display: inline-flex; align-items: center; gap: 6px; }
+.tk-card__foot .pk-link .pk-icon { width: 16px; height: 16px; }
+.tk-card__foot .pk-actions { gap: 0; margin-left: auto; }
+/* what changes a time shows up on its line; without a mouse it is always there */
+@media (hover: hover) { .tk-runs li:not(:hover, :focus-within) .pk-iconbtn { opacity: 0; } }
+@container (max-width: 520px) { /* the comment has a line of its own, and every line says its day */
+  .tk-runs li { grid-template-columns: 48px minmax(0, 1fr) auto 40px; padding-block: 8px; }
+  .tk-runs li > .tk-runs__what { grid-row: 2; grid-column: 1 / -1; }
+  .tk-runs .tk-same { opacity: 1; }
+}
+
+/* The history: who wrote it is to be seen at a glance. The design package has no colour for the AI. */
+:root { --tk-ai: light-dark(#7c3aed, #a78bfa); --tk-ai-bg: light-dark(#ede4ff, #46307f); --tk-ai-ink: light-dark(#5b21b6, #ddd0ff); }
+.tk-log { margin: 12px -20px -20px; }
+.tk-log > li { --tk-side: transparent; padding-left: 20px; padding-right: 20px; box-shadow: inset 4px 0 var(--tk-side); }
+.tk-log > li:last-child { border-radius: 0 0 var(--pk-radius-panel) var(--pk-radius-panel); }
+.tk-log > li:not(.tk-log--event) { border-top-color: var(--pk-panel); border-top-width: 3px; background: color-mix(in srgb, var(--tk-tone) var(--tk-strength), var(--pk-panel)); --tk-strength: 50%; }
+.tk-log > .tk-log--note { --tk-side: var(--pk-yellow); --tk-tone: var(--pk-yellow-bg); }
+.tk-log > .tk-log--ai { --tk-side: var(--tk-ai); --tk-tone: var(--tk-ai-bg); }
+.tk-log > .tk-log--mail, .tk-log > .tk-log--portal { --tk-side: var(--pk-blue); --tk-tone: var(--pk-blue-bg); }
+.tk-log > .tk-log--reply { --tk-side: var(--pk-green-text); --tk-tone: var(--pk-green-bg); }
+.tk-badge--ai { background: var(--tk-ai-bg); color: var(--tk-ai-ink); }
+.tk-log .pk-more { margin-top: 8px; background: var(--pk-panel); }
+.tk-before > div { max-height: 320px; overflow: auto; color: var(--pk-muted); }
+.tk-quote { display: grid; gap: 8px; }
+.tk-quote[hidden] { display: none; }
+.tk-quote .tk-text { max-height: 240px; overflow: auto; color: var(--pk-muted); }
+[data-reply-form] > .pk-form { row-gap: var(--pk-space-3); }
+.tk-cc { position: relative; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.tk-cc > .pk-menu { position: static; }
+.tk-cc > .pk-menu > summary { min-height: 40px; }
+.tk-cc .pk-menu__box { width: min(340px, 100%); max-height: 320px; overflow-y: auto; }
+.tk-cc [data-copy] > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tk-cc > .pk-field { flex: 1 1 240px; }
+.tk-cc [data-copy] .pk-icon { visibility: hidden; margin-left: auto; }
+.tk-cc [data-copy][aria-pressed=true] .pk-icon { visibility: visible; }
+.tk-cc [data-copy] small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); font-weight: 400; }
+.tk-cc > small { flex: 1 0 100%; margin-top: -4px; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.tk-cc > small[hidden] { display: none; }

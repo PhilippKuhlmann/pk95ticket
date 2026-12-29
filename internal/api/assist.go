@@ -7,12 +7,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"pk95ticket/internal/ai"
 	"pk95ticket/internal/assist"
+	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/outbox"
 	"pk95ticket/internal/store"
 )
@@ -39,6 +41,54 @@ func (s *Server) checkSMTP(r *request) (any, error) {
 	return object{"ok": true}, nil
 }
 
+// quote shows what goes back to the customer with an answer, and who read along: they get the answer too.
+func (s *Server) quote(r *request) (any, error) {
+	event, _ := strconv.ParseInt(r.PathValue("event"), 10, 64)
+	q, err := s.Store.Quote(r.Context(), r.id(), event)
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		*store.Quote
+		Cc []string `json:"cc"`
+	}{q, []string{}}
+	if q.Mail == nil {
+		return out, nil
+	}
+	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	raw, err := s.Store.RawMail(q.Mail)
+	if err != nil { // the answer can still be written
+		slog.Error("raw mail is missing, its copies are not known", "mail", q.Mail.ID, "error", err)
+		return out, nil
+	}
+	for _, v := range inbox.Copies(raw) {
+		if !strings.EqualFold(v, q.Mail.FromEmail) && !ours(set, v) {
+			out.Cc = append(out.Cc, v)
+		}
+	}
+	return out, nil
+}
+
+// ours is whether a mail to this address comes back into our own mailbox.
+func ours(set store.Settings, address string) bool {
+	return strings.EqualFold(address, set.SMTPFrom) || strings.EqualFold(address, set.MailUser)
+}
+
+// quoted is what the customer wrote as mail programs put it below an answer.
+func quoted(q *store.Quote) string {
+	at := time.Unix(q.At, 0)
+	lines := strings.Split(q.Text, "\n")
+	for i, line := range lines {
+		if lines[i] = "> " + line; line == "" || strings.HasPrefix(line, ">") {
+			lines[i] = ">" + line
+		}
+	}
+	return "Am " + at.Format("02.01.2006") + " um " + at.Format("15:04") + " schrieb " + q.From + ":\n" + strings.Join(lines, "\n")
+}
+
 // reply sends a mail to the customer and writes it to the history.
 func (s *Server) reply(r *request) (any, error) {
 	in, err := readReply(r)
@@ -48,6 +98,7 @@ func (s *Server) reply(r *request) (any, error) {
 	c := checks{}
 	in.To = c.require("to", in.To, 200, "Bitte die E-Mail-Adresse eingeben.")
 	in.To = c.email("to", in.To)
+	cc := c.emails("cc", in.Cc, in.To)
 	in.Subject = c.require("subject", in.Subject, 300, "Bitte einen Betreff eingeben.")
 	in.Text = c.require("text", in.Text, 50000, "Bitte einen Text eingeben.")
 	if err := c.err(); err != nil {
@@ -92,8 +143,25 @@ func (s *Server) reply(r *request) (any, error) {
 	if set.Signature != "" {
 		text += "\n\n" + set.Signature
 	}
+	copies := ""
+	if len(cc) > 0 {
+		if slices.ContainsFunc(cc, func(v string) bool { return ours(set, v) }) {
+			return nil, &problem{Status: http.StatusUnprocessableEntity, Text: "Bitte prüfe die Eingaben.", Fields: checks{"cc": "Das ist euer eigenes Postfach. Die E-Mail käme von dort wieder in dieses Ticket."}}
+		}
+		copies = "\nCC: " + strings.Join(cc, ", ")
+	}
 	var files []outbox.File
-	note := ""
+	note, sent := "", text
+	if in.Quote != 0 {
+		q, err := s.Store.Quote(r.Context(), t.ID, in.Quote)
+		if err != nil {
+			return nil, err
+		}
+		if q.Text != "" { // the history has it already, so there it is only named
+			sent += "\n\n" + quoted(q)
+			note += "\nDarunter: die Nachricht vom " + time.Unix(q.At, 0).Format("02.01.2006, 15:04")
+		}
+	}
 	for _, f := range in.files {
 		files = append(files, outbox.File{Name: f.Name, Mime: f.Mime, Data: f.Data})
 		note += "\nAnhang: " + f.Name
@@ -101,7 +169,7 @@ func (s *Server) reply(r *request) (any, error) {
 	// whoever closes the page now still wants it sent, and above all noted
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 90*time.Second)
 	defer cancel()
-	id, err := outbox.Send(ctx, smtpAccount(set, password), outbox.Message{FromName: set.Company, From: set.SMTPFrom, To: in.To, Subject: in.Subject, Text: text, Thread: thread, Files: files})
+	id, err := outbox.Send(ctx, smtpAccount(set, password), outbox.Message{FromName: set.Company, From: set.SMTPFrom, To: in.To, Cc: cc, Subject: in.Subject, Text: sent, Thread: thread, Files: files})
 	if err != nil {
 		var failed *outbox.Error
 		if errors.As(err, &failed) {
@@ -110,7 +178,7 @@ func (s *Server) reply(r *request) (any, error) {
 		}
 		return nil, err
 	}
-	if err := s.Store.AddSent(ctx, t.ID, id, r.user.Name, "An: "+in.To+"\n"+in.Subject+note+"\n\n"+text, in.files); err != nil {
+	if err := s.Store.AddSent(ctx, t.ID, id, r.user.Name, "An: "+in.To+copies+"\n"+in.Subject+note+"\n\n"+text, in.files); err != nil {
 		slog.Error("reply sent but not noted", "ticket", t.Number, "error", err)
 		return nil, bad(http.StatusInternalServerError, "Die E-Mail ist verschickt, steht aber nicht im Verlauf. Bitte nicht noch einmal senden.")
 	}
@@ -184,7 +252,7 @@ func (s *Server) aiLog(r *request) (any, error) {
 		return nil, err
 	}
 	sums, err := s.Store.AISums(r.Context(), f)
-	return object{"items": calls, "sums": sums, "tasks": append(append([]assist.Task{}, assist.Tasks...), checkTask)}, err
+	return object{"items": calls, "sums": sums, "tasks": append(append([]assist.Task{}, assist.Tasks...), checkTask), "number": s.Store.Number(r.Context(), f.Ticket)}, err
 }
 
 func (s *Server) aiText(r *request) (any, error) {

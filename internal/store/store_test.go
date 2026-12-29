@@ -90,6 +90,13 @@ func TestUpgradeKeepsStopwatch(t *testing.T) {
 	if err != nil || len(w) != 1 || !w[0].Running || w[0].TicketID != 7 || w[0].Spans[0].Start != 1000 {
 		t.Errorf("stopwatch: %+v, %v", w, err)
 	}
+	if err := st.DropWatch(context.Background(), w[0].ID, 3); err != nil {
+		t.Error(err)
+	}
+	var left int
+	if err := st.db.QueryRow("SELECT COUNT(*) FROM watch_spans").Scan(&left); err != nil || left != 0 {
+		t.Error("its spans go with it, also after the tables were made anew", left, err)
+	}
 	if u, _ := st.User(context.Background(), 3); !u.Can(RightWork) || u.Can(RightPlan, RightJudge, RightAdmin) {
 		t.Errorf("technician: %+v", u)
 	}

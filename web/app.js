@@ -18,6 +18,7 @@ import { setMentions } from './mentions.js';
 import { resumeCall, dropCall } from './call.js';
 import * as settings from './settings.js';
 import { passkeyProblem, usePasskey } from './passkey.js';
+import './pickcustomer.js';
 
 const routes = [
   [/^\/day$/, 'day', 'Mein Tag', myDay],
@@ -25,6 +26,7 @@ const routes = [
   [/^\/search$/, 'search', 'Suche', search],
   [/^\/tickets$/, 'tickets', 'Tickets', tickets.list],
   [/^\/tickets\/(\d+)$/, 'tickets', 'Ticket', tickets.detail],
+  [/^\/tickets\/nr\/([^/]+)$/, 'tickets', 'Ticket', async (page, { params }) => { const { id } = await api('GET', `/numbers/${params[0]}`); go(`/tickets/${id}`, true); }],
   [/^\/tickets\/(\d+)\/report$/, 'tickets', 'Arbeitsbericht', report.preview],
   [/^\/projects$/, 'projects', 'Projekte', projects],
   [/^\/projects\/(\d+)$/, 'projects', 'Projekt', project],

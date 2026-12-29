@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql/driver"
-	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -63,7 +62,40 @@ const everything = `(SELECT id AS ticket_id, 'description' AS kind, description 
 	UNION ALL SELECT ticket_id, 'material', number || ' ' || name || ' ' || note, 0 FROM ticket_materials
 	UNION ALL SELECT ticket_id, 'file', name, created FROM files)`
 
-var ticketHead = fmt.Sprintf("'T-' || (t.id + %d) || ' ' || t.title || ' ' || COALESCE(c.name,'') || ' ' || t.contact || ' ' || t.email || ' ' || t.phone", firstNumber)
+const ticketHead = "t.number || ' ' || t.title || ' ' || COALESCE(c.name,'') || ' ' || t.contact || ' ' || t.email || ' ' || t.phone"
+
+// customerText is what a customer is found by, those one can talk to included.
+const customerText = `name || ' ' || number || ' ' || contact || ' ' || email || ' ' || phone || ' ' || street || ' ' || zip || ' ' || city || ' ' || note
+		|| ' ' || COALESCE((SELECT GROUP_CONCAT(p.name || ' ' || p.role || ' ' || p.email || ' ' || p.phone, ' ') FROM persons p WHERE p.customer_id = customers.id),'')`
+
+// CustomerHit is a customer to choose from.
+type CustomerHit struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Number string `json:"number"`
+	City   string `json:"city"`
+	Person string `json:"person"` // who was found, "" = the customer itself
+}
+
+// FindCustomers finds customers by what somebody types, the best first. Without words these are the ones
+// that had something to do last.
+func (s *Store) FindCustomers(ctx context.Context, query string, limit int) ([]CustomerHit, error) {
+	scan := func(row func(...any) error, h *CustomerHit) error {
+		return row(&h.ID, &h.Name, &h.Number, &h.City, &h.Person)
+	}
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 {
+		return list(ctx, s.db, scan, `SELECT id, name, number, city, '' FROM customers WHERE archived = 0
+			ORDER BY (SELECT COALESCE(MAX(t.updated),0) FROM tickets t WHERE t.customer_id = customers.id) DESC, id DESC LIMIT ?`, limit)
+	}
+	where, args := words("WHERE archived = 0", nil, query, customerText)
+	begin := strings.Join(terms, " ")
+	args = append([]any{terms[0], terms[0]}, args...)
+	return list(ctx, s.db, scan, `SELECT id, name, number, city, CASE WHEN instr(fold(name || ' ' || number || ' ' || city), ?) > 0 THEN '' ELSE
+			COALESCE((SELECT p.name FROM persons p WHERE p.customer_id = customers.id AND instr(fold(p.name || ' ' || p.role || ' ' || p.email || ' ' || p.phone), ?) > 0 ORDER BY p.id LIMIT 1), contact) END
+		FROM customers `+where+` ORDER BY fold(number) = ? DESC, instr(fold(name), ?) = 1 DESC, instr(fold(name), ?) = 0, name COLLATE NOCASE LIMIT ?`,
+		append(args, begin, begin, terms[0], limit)...)
+}
 
 // Search looks through everything. Each word has to be in the text or in the head of its ticket, so
 // "sommer toner" finds the toner in a note at this customer. mails: also those that are no ticket.
@@ -74,7 +106,7 @@ func (s *Store) Search(ctx context.Context, query string, mails bool) (*Found, e
 		return out, nil
 	}
 	var err error
-	where, args := words("WHERE 1=1", nil, query, `name || ' ' || number || ' ' || contact || ' ' || email || ' ' || phone || ' ' || street || ' ' || zip || ' ' || city || ' ' || note`)
+	where, args := words("WHERE 1=1", nil, query, customerText)
 	if out.Customers, err = list(ctx, s.db, scanCustomer, "SELECT "+customerColumns+" FROM customers "+where+" ORDER BY archived, name COLLATE NOCASE LIMIT 10", args...); err != nil {
 		return nil, err
 	}

@@ -261,7 +261,7 @@ func (s *Server) alert(w http.ResponseWriter, r *http.Request) {
 	s.Inbox.Wake()
 	out := object{"ok": true}
 	if id != 0 {
-		out["ticket"] = store.Number(id)
+		out["ticket"] = s.Store.Number(r.Context(), id)
 	}
 	reply(w, http.StatusOK, out)
 }
@@ -308,8 +308,10 @@ const maxReplyFiles = 20 << 20 // together; many mail servers take no more
 
 type replyInput struct {
 	To, Subject, Text string
-	Appointment       int64 // goes along as a file for the calendar
-	Wait              bool  // the ticket then waits for the customer
+	Cc                string // any number of addresses, separated by commas
+	Appointment       int64  // goes along as a file for the calendar
+	Wait              bool   // the ticket then waits for the customer
+	Quote             int64  // the entry of the history it answers: what the customer wrote goes back with it
 	files             []store.Upload
 }
 
@@ -319,8 +321,9 @@ func readReply(r *request) (replyInput, error) {
 		return decode[replyInput](r)
 	}
 	fields, files, err := readForm(r, maxReplyFiles, "Die Anhänge sind zusammen größer als 20 MB. So große E-Mails nehmen viele Server nicht an.")
-	in := replyInput{To: fields["to"], Subject: fields["subject"], Text: fields["text"], Wait: fields["wait"] != "", files: files}
+	in := replyInput{To: fields["to"], Cc: fields["cc"], Subject: fields["subject"], Text: fields["text"], Wait: fields["wait"] != "", files: files}
 	in.Appointment, _ = strconv.ParseInt(fields["appointment"], 10, 64)
+	in.Quote, _ = strconv.ParseInt(fields["quote"], 10, 64)
 	return in, err
 }
 

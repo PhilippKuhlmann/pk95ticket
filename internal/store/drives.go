@@ -91,10 +91,9 @@ type Trip struct {
 // Trip returns where a user is going, nil = nowhere.
 func (s *Store) Trip(ctx context.Context, user int64) (*Trip, error) {
 	t, err := one(ctx, s.db, func(row func(...any) error, t *Trip) error {
-		err := row(&t.TicketID, &t.Title, &t.Customer, &t.Start)
-		t.Number = Number(t.TicketID)
+		err := row(&t.TicketID, &t.Title, &t.Customer, &t.Start, &t.Number)
 		return err
-	}, "SELECT t.id, t.title, COALESCE(c.name,''), r.start FROM trips r JOIN tickets t ON t.id = r.ticket_id LEFT JOIN customers c ON c.id = t.customer_id WHERE r.user_id = ?", user)
+	}, "SELECT t.id, t.title, COALESCE(c.name,''), r.start, t.number FROM trips r JOIN tickets t ON t.id = r.ticket_id LEFT JOIN customers c ON c.id = t.customer_id WHERE r.user_id = ?", user)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}

@@ -632,3 +632,34 @@ func TestRemind(t *testing.T) {
 		t.Errorf("the ticket says why: %+v, %v", d.Events[0], err)
 	}
 }
+
+// Whatever numbers look like: an answer finds its ticket, and numbers of the customer's own do not.
+func TestAnswerWithOtherNumbers(t *testing.T) {
+	for subject, want := range map[string]string{
+		"AW: [T-20261229-01] Drucker":     "[T-20261229-01]",
+		"Re: [2026-1001] Drucker":         "[2026-1001]",
+		"Rechnung 2026-1001":              "[]",
+		"Frage zu T-1001, bitte":          "[T-1001]",
+		"WG: AW: [ 1001 ] Drucker (HP 4)": "[1001]",
+		"Drucker":                         "[]",
+	} {
+		if got := fmt.Sprint(numbersIn(subject)); got != want {
+			t.Errorf("%q: %s, want %s", subject, got, want)
+		}
+	}
+
+	x := newWorld(t)
+	set, err := x.st.Settings(x.ctx)
+	x.ok(err)
+	set.NumberFormat, set.NumberRestart, set.NumberDigits = "{JAHR}{MONAT}{TAG}-{NR}", "day", 2
+	x.ok(x.st.SaveSettings(x.ctx, set))
+	x.ai.answer = suggestion(nil)
+	x.box.deliver(t, first)
+	x.run()
+	tk := x.tickets()[0]
+	x.box.deliver(t, "From: "+tk.Email+"\nSubject: AW: ["+tk.Number+"] Drucker\nMessage-ID: <second@muster.example>\n\nGeht wieder.\n")
+	x.run()
+	if d, err := x.st.Detail(x.ctx, tk.ID); err != nil || len(x.tickets()) != 1 || len(d.Events) < 3 || len(tk.Number) != 11 {
+		t.Errorf("%s: %d tickets, %v", tk.Number, len(x.tickets()), err)
+	}
+}

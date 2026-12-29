@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,15 +26,6 @@ var StatusNames = map[string]string{StatusNew: "Neu", StatusOpen: "In Arbeit", S
 
 // PriorityNames are the priorities with their German names.
 var PriorityNames = map[string]string{"low": "Niedrig", "normal": "Normal", "high": "Hoch", "urgent": "Dringend"}
-
-// firstNumber is added to the id: the first ticket is T-1001.
-const firstNumber = 1000
-
-// Number is the number people use for a ticket.
-func Number(id int64) string { return fmt.Sprintf("T-%d", id+firstNumber) }
-
-// IDOfNumber is the reverse for the digits of a number, 0 if it cannot be one.
-func IDOfNumber(n int64) int64 { return max(n-firstNumber, 0) }
 
 // Ticket is one order from the first message to the bill.
 type Ticket struct {
@@ -72,7 +62,8 @@ type Ticket struct {
 	Tasks       int    `json:"tasks"` // of the checklist
 	TasksDone   int    `json:"tasks_done"`
 	MergedInto  int64  `json:"merged_into"` // the ticket it went into, 0 = none
-	Snooze      string `json:"snooze"`      // rests until this day, "" = does not
+	MergedNo    string `json:"merged_number"`
+	Snooze      string `json:"snooze"` // rests until this day, "" = does not
 	SnoozeNote  string `json:"snooze_note"`
 	Woken       int64  `json:"woken"`        // when it last came back
 	SuggestKind string `json:"suggest_kind"` // of the mail that is ready, "" = none
@@ -88,15 +79,15 @@ const ticketSelect = `SELECT t.id, COALESCE(t.customer_id,0), COALESCE(c.name,''
 	EXISTS (SELECT 1 FROM suggestions g WHERE g.ticket_id = t.id), t.accepted, t.charge, t.charge_note, COALESCE(t.handover_id,0),
 	COALESCE(t.plan_id,0), COALESCE(t.contact_id,0), t.hidden, COALESCE(t.respond_by,0), COALESCE(t.responded,0),
 	(SELECT COUNT(*) FROM tasks k WHERE k.ticket_id = t.id), (SELECT COUNT(k.done) FROM tasks k WHERE k.ticket_id = t.id), COALESCE(t.merged_into,0), t.snooze, t.snooze_note, t.woken,
-	COALESCE((SELECT g.kind FROM suggestions g WHERE g.ticket_id = t.id),''), t.planned, COALESCE(t.project_id,0), COALESCE((SELECT p.title FROM projects p WHERE p.id = t.project_id),'')
+	COALESCE((SELECT g.kind FROM suggestions g WHERE g.ticket_id = t.id),''), t.planned, COALESCE(t.project_id,0), COALESCE((SELECT p.title FROM projects p WHERE p.id = t.project_id),''),
+	t.number, COALESCE((SELECT z.number FROM tickets z WHERE z.id = t.merged_into),'')
 	FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id `
 
 func scanTicket(row func(...any) error, t *Ticket) error {
-	err := row(&t.ID, &t.CustomerID, &t.Customer, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Assignee,
+	return row(&t.ID, &t.CustomerID, &t.Customer, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Assignee,
 		&t.Contact, &t.Email, &t.Phone, &t.Due, &t.Source, &t.Created, &t.Updated, &t.Done, &t.Billed, &t.Minutes, &t.Suggested, &t.Accepted, &t.Charge, &t.ChargeNote, &t.HandoverID,
-		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto, &t.Snooze, &t.SnoozeNote, &t.Woken, &t.SuggestKind, &t.Planned, &t.ProjectID, &t.Project)
-	t.Number = Number(t.ID)
-	return err
+		&t.PlanID, &t.ContactID, &t.Hidden, &t.RespondBy, &t.Responded, &t.Tasks, &t.TasksDone, &t.MergedInto, &t.Snooze, &t.SnoozeNote, &t.Woken, &t.SuggestKind, &t.Planned, &t.ProjectID, &t.Project,
+		&t.Number, &t.MergedNo)
 }
 
 // words adds one condition per word of query: all have to be in expr.
@@ -176,7 +167,7 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 	} else if f.Assignee < 0 {
 		where += " AND t.assignee_id IS NULL"
 	}
-	where, args = words(where, args, f.Query, fmt.Sprintf("'T-' || (t.id + %d) || ' ' || t.title || ' ' || COALESCE(c.name,'') || ' ' || t.contact || ' ' || t.email || ' ' || t.description", firstNumber))
+	where, args = words(where, args, f.Query, ticketHead+" || ' ' || t.description")
 	if f.Limit <= 0 {
 		f.Limit = 500
 	}
@@ -267,6 +258,9 @@ func (s *Store) DeleteAIEntry(ctx context.Context, id int64) error {
 	return err
 }
 
+// nextID is never one that was used before, even if that ticket is gone.
+const nextID = "1 + MAX(COALESCE((SELECT MAX(id) FROM tickets),0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'ticket.last'),0))"
+
 func (s *Store) insertTicket(ctx context.Context, q querier, t Ticket) (int64, error) {
 	now := s.now().Unix()
 	var done, responded any
@@ -280,10 +274,14 @@ func (s *Store) insertTicket(ctx context.Context, q querier, t Ticket) (int64, e
 	if t.Status != StatusNew {
 		by, responded = 0, now
 	}
-	return inserted(q.ExecContext(ctx, `INSERT INTO tickets (id, customer_id, title, description, status, priority, assignee_id, contact, email,
+	id, err := inserted(q.ExecContext(ctx, `INSERT INTO tickets (id, customer_id, title, description, status, priority, assignee_id, contact, email,
 		phone, due, source, created, updated, done, accepted, plan_id, contact_id, hidden, respond_by, responded)
-		VALUES (1 + MAX(COALESCE((SELECT MAX(id) FROM tickets),0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'ticket.last'),0)), ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, null(t.CustomerID), t.Title, t.Description, t.Status,
+		VALUES (`+nextID+`, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, null(t.CustomerID), t.Title, t.Description, t.Status,
 		t.Priority, null(t.AssigneeID), t.Contact, t.Email, t.Phone, t.Due, t.Source, now, now, done, t.Accepted, null(t.PlanID), null(t.ContactID), t.Hidden, null(by), responded))
+	if err != nil {
+		return 0, err
+	}
+	return id, s.giveNumber(ctx, q, id)
 }
 
 // AddTicket stores a new ticket.
@@ -383,6 +381,7 @@ func (s *Store) UpdateTicket(ctx context.Context, t Ticket, author string) error
 			{old.Priority, now.Priority, "Priorität: " + PriorityNames[now.Priority]},
 			{old.Assignee, now.Assignee, "Zuständig: " + orNone(now.Assignee)},
 			{old.Customer, now.Customer, "Kunde: " + orNone(now.Customer)},
+			{old.Contact, now.Contact, "Ansprechpartner: " + orNone(now.Contact)},
 		} {
 			if c.old != c.new {
 				if err := s.addEvent(ctx, tx, t.ID, Event{Kind: "event", Author: author, Text: c.text}); err != nil {
@@ -577,15 +576,13 @@ type Time struct {
 }
 
 const timeSelect = `SELECT x.id, x.position_id, x.user_id, u.name, x.day, x.start, x.minutes, x.pause, x.note, x.billable, x.billable AND p.billable,
-	t.id, t.title, COALESCE(t.customer_id,0), COALESCE(c.name,''), p.name, t.billed IS NOT NULL
+	t.id, t.title, COALESCE(t.customer_id,0), COALESCE(c.name,''), p.name, t.billed IS NOT NULL, t.number
 	FROM times x JOIN positions p ON p.id = x.position_id JOIN tickets t ON t.id = p.ticket_id
 	JOIN users u ON u.id = x.user_id LEFT JOIN customers c ON c.id = t.customer_id `
 
 func scanTime(row func(...any) error, x *Time) error {
-	err := row(&x.ID, &x.PositionID, &x.UserID, &x.User, &x.Day, &x.Start, &x.Minutes, &x.Pause, &x.Note, &x.Billable, &x.Charged,
-		&x.TicketID, &x.Ticket, &x.CustomerID, &x.Customer, &x.Service, &x.Locked)
-	x.Number = Number(x.TicketID)
-	return err
+	return row(&x.ID, &x.PositionID, &x.UserID, &x.User, &x.Day, &x.Start, &x.Minutes, &x.Pause, &x.Note, &x.Billable, &x.Charged,
+		&x.TicketID, &x.Ticket, &x.CustomerID, &x.Customer, &x.Service, &x.Locked, &x.Number)
 }
 
 // Time returns one recorded time.

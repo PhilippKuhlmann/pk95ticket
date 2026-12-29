@@ -110,16 +110,15 @@ func (s *Store) Gaps(ctx context.Context, user int64) ([]Gap, error) {
 	now := s.now()
 	from, today := now.AddDate(0, 0, -gapDays), now.Format(time.DateOnly)
 	out, err := list(ctx, s.db, func(row func(...any) error, g *Gap) error {
-		err := row(&g.TicketID, &g.Title, &g.Customer, &g.Day, &g.Start, &g.Minutes)
-		g.Number = Number(g.TicketID)
+		err := row(&g.TicketID, &g.Title, &g.Customer, &g.Day, &g.Start, &g.Minutes, &g.Number)
 		return err
-	}, `SELECT t.id, t.title, COALESCE(c.name,''), a.day, a.start, a.minutes FROM appointments a JOIN tickets t ON t.id = a.ticket_id LEFT JOIN customers c ON c.id = t.customer_id
+	}, `SELECT t.id, t.title, COALESCE(c.name,''), a.day, a.start, a.minutes, t.number FROM appointments a JOIN tickets t ON t.id = a.ticket_id LEFT JOIN customers c ON c.id = t.customer_id
 		WHERE a.user_id = ?1 AND a.day BETWEEN ?2 AND ?3 AND t.billed IS NULL AND t.merged_into IS NULL
 		AND NOT EXISTS (SELECT 1 FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id AND x.user_id = ?1 AND x.day = a.day)
 		AND NOT EXISTS (SELECT 1 FROM no_times n WHERE n.user_id = ?1 AND n.ticket_id = t.id AND n.day = a.day)
 		GROUP BY t.id, a.day
 		UNION ALL
-		SELECT t.id, t.title, COALESCE(c.name,''), CAST(t.done AS TEXT), '', 0 FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id
+		SELECT t.id, t.title, COALESCE(c.name,''), CAST(t.done AS TEXT), '', 0, t.number FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id
 		WHERE t.assignee_id = ?1 AND t.status = 'done' AND t.done >= ?4 AND t.billed IS NULL AND t.merged_into IS NULL
 		AND NOT EXISTS (SELECT 1 FROM times x JOIN positions p ON p.id = x.position_id WHERE p.ticket_id = t.id)
 		AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.ticket_id = t.id AND a.user_id = ?1 AND a.day BETWEEN ?2 AND ?3)

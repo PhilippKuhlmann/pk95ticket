@@ -16,20 +16,25 @@ Features and rules for users: `README.md` (German, keep current).
   its cost, also failed ones. A new use = constant in `store`, entry in `assist.Tasks`, prompt and parser in
   `ai/tasks.go`, method in `assist`. Internal notes and working hours never go to the AI; what
   was done (the texts of the times) only for solving and summing up, similar tickets without their customer.
-- `internal/outbox` sends only what a person has just sent; no automatic mails to customers.
+- `internal/outbox` sends only what a person has just sent; no automatic mails to customers. What the customer wrote goes back below an
+  answer (`Quote`), by itself only to its sender; the history names it and does not repeat it.
 - What the AI was asked and answered (`ai_texts`) is customer data: administrators only, gone after `ai_keep` days and with
-  its ticket. Ticket numbers are never used twice (`ticket.last`).
+  its ticket.
+- A ticket gets its number when it is made (`store/numbers.go`, `tickets.number`) and keeps it: customers answer with it. The settings
+  only say what new ones look like. Never compute a number from the id, never use one twice (`ticket.last`, `ticket.count`).
 - A prompt is `Rules` (built in, the owner may replace them: `AITask.Base`) and `Fixed` (protection and form of the answer,
   always last, never editable). Whatever a parser needs belongs into `Fixed`.
 - Cost of the AI: billionths of a euro; prices: millionths of a euro per million tokens; unknown is null, never 0.
 - Rights, not roles, are checked (`store.Right…`, `User.Can`, in the browser `can()`); a role is a set of them, only role 1
   has `admin`. A new route needs a line in `TestRights`. Technicians never decide what is charged: the server ignores
-  `billable` from them.
+  `billable` from them. They choose services from the catalog and never change one (`reviewers`).
 - A done ticket is judged (`charge`), then joined with others into a hand-over. Everything that goes through `edit` resets
   the decision. Numbers of hand-overs are never used twice.
 - Portal (`internal/api/portal.go`, `store/contacts.go`, `web/portal.*`): for strangers. A `Contact` is never a `User`; own
   tables, cookie and routes (`s.portal`). Every ticket goes through `theirs`, every answer is put together field by field:
   never send a store type out. New things in a ticket stay inside until `TestPortalKeepsSecrets` says otherwise.
+- A `Person` (`store/persons.go`, `web/persons.js`) is a name in our address book, any number for a customer; a `Contact` has access to the portal.
+  `Persons` shows both and the main one of the customer. A ticket keeps name, address and phone as text.
 - A merged ticket stays as an empty row (`merged_into`): `unlocked` refuses it, lists and numbers leave it out, answers to its
   number go to the other. A new table with a `ticket_id` belongs into `Merge`.
 - `GET /api/calendar/{token}` is the only page of a user without a session: read only, a token of its own, only its hash is kept.
@@ -66,5 +71,7 @@ Features and rules for users: `README.md` (German, keep current).
 - Passkeys: `internal/api/passkeys.go`, as in PK95 Monitoring. `passkey_only` is lifted only by a new password from an
   administrator or `reset-login`.
 - `POST /api/alerts` takes the JSON webhook of PK95 Monitoring; the token belongs to one customer.
+- There may be hundreds of customers: every `<select>` named `customer` or `customer_id` opens a window to search in (`web/pickcustomer.js`,
+  `FindCustomers`). The value stays in the `<select>`, forms need nothing for it.
 - `web/`: `html\`…\`` in `core.js` escapes every value; never build HTML another way. `web/ui` is an unchanged copy
   of `~/code/pk95design/ui`. Avoid the package's attribute names (`data-hint`, `data-state` …) for own purposes.

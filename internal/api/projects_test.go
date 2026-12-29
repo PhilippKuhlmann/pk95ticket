@@ -58,7 +58,8 @@ func TestPlanning(t *testing.T) {
 		t.Errorf("responded: %v", d["responded"])
 	}
 
-	free := tech.do("GET", "/api/free?user=2&minutes=60", nil, 200)
+	// from tomorrow on: what is left of today depends on when the test runs
+	free := tech.do("GET", "/api/free?user=2&minutes=60&from="+time.Now().AddDate(0, 0, 1).Format(time.DateOnly), nil, 200)
 	if len(free["slots"].([]any)) != 5 || len(free["parts"].([]any)) != 0 {
 		t.Errorf("free: %v", free)
 	}

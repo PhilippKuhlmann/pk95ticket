@@ -40,14 +40,30 @@ function tester(form, path, read, answer) {
   });
 }
 
+// what the number of a ticket may look like: format, when the count begins anew, digits
+const numberForms = [
+  ['plain', 'Nur fortlaufend', 'T-{NR}', '', 0], ['year', 'Mit Jahr', 'T-{JAHR}-{NR}', '', 0], ['date', 'Mit Datum', 'T-{JAHR}{MONAT}{TAG}-{NR}', '', 0],
+  ['daily', 'Mit Datum, jeden Tag ab 1', 'T-{JAHR}{MONAT}{TAG}-{NR}', 'day', 2], ['yearly', 'Mit Jahr, jedes Jahr ab 1', 'T-{JAHR}-{NR}', 'year', 4],
+];
+/** The number a ticket would get now. */
+function sampleNumber(format, restart, digits, next) {
+  const [y, m, d] = c.isoDay(new Date()).split('-');
+  return format.replaceAll('{JAHR}', y).replaceAll('{JJ}', y.slice(2)).replaceAll('{MONAT}', m).replaceAll('{TAG}', d).replaceAll('{NR}', String(next[restart]).padStart(digits, '0'));
+}
+
 async function general(el) {
-  const { settings: s } = await api('GET', '/settings');
+  const { settings: s, number_next: next } = await api('GET', '/settings');
+  const form = numberForms.find(([, , f, r, n]) => f === s.number_format && r === s.number_restart && n === s.number_digits)?.[0] || 'own';
   el.innerHTML = html`${panel('Ablauf', html`${check('review_new', 'Neue Tickets prüft zuerst die Disposition', s.review_new, 'Tickets aus E-Mail, Monitoring und von Technikern stehen dann im Eingang, bis sie jemand annimmt. Bearbeiten kann man sie trotzdem schon.')}${check('watch_many', 'Mehrere Stoppuhren gleichzeitig', s.watch_many, 'Ohne Häkchen läuft bei jedem nur eine: Startest du die nächste, pausiert die andere von selbst.')}`)}
+    ${panel('Ticketnummer', html`${field('Aussehen', select('form', [...numberForms.map(([id, label, f, r, n]) => [id, label, sampleNumber(f, r, n, next)]), ['own', 'Eigenes Format', '']], form), { wide: true })}
+      <div class="pk-form__wide pk-form" data-own hidden>${field('Format', input('number_format', s.number_format, { maxlength: 60 }), { wide: true, help: 'Platzhalter: {NR} laufende Nummer, {JAHR}, {JJ} Jahr mit zwei Stellen, {MONAT}, {TAG}. Dazu Buchstaben, Ziffern, Punkt und Bindestrich.' })}
+        ${field('Zählung beginnt neu', select('number_restart', [['', 'Nie'], ['year', 'Jedes Jahr'], ['month', 'Jeden Monat'], ['day', 'Jeden Tag']], s.number_restart))}${field('Mindestens so viele Stellen', input('number_digits', s.number_digits, { type: 'number', min: 0, max: 8 }), { help: '4 macht aus 7 eine 0007.' })}</div>
+      <div class="pk-note pk-form__wide" data-number></div>`)}
     ${panel('Berechnete Zeit', html`${field('Abrechnungstakt', select('interval', c.intervals, s.interval), { help: 'Auf diesen Takt wird aufgerundet, bevor die Zeiten ans Abrechnungssystem gehen. Leistung und Kunde können einen eigenen haben, der des Kunden geht vor.' })}
       ${field('Zusammenfassen', select('grouping', c.groupings, s.grouping), { help: 'Was zusammengezählt wird, bevor aufgerundet wird.' })}
       <div class="pk-note pk-form__wide" data-example></div>`)}
     ${panel('Deine Firma', html`${field('Name', input('company', s.company), { wide: true })}${field('Anschrift', area('company_address', s.company_address, { rows: 3 }))}${field('Kontakt', area('company_contact', s.company_contact, { rows: 3 }), { help: 'Steht mit Name und Anschrift auf dem Arbeitsbericht.' })}`)}`;
-  const [flow, bill, company] = el.querySelectorAll('form'), box = el.querySelector('[data-example]');
+  const [flow, numbers, bill, company] = el.querySelectorAll('form'), box = el.querySelector('[data-example]');
   // the same four times under every rule, so the choice explains itself
   const example = () => {
     const step = Number(bill.elements.interval.value), up = (m) => Math.ceil(m / step) * step;
@@ -56,6 +72,25 @@ async function general(el) {
   };
   example();
   bill.addEventListener('change', example);
+  const chosen = () => { // of the form chosen, or what was typed
+    const x = numbers.elements, known = numberForms.find(([id]) => id === x.form.value);
+    return known ? { number_format: known[2], number_restart: known[3], number_digits: known[4] } : { number_format: x.number_format.value.trim(), number_restart: x.number_restart.value, number_digits: Number(x.number_digits.value || 0) };
+  };
+  const showNumber = () => {
+    const f = chosen();
+    const own = numbers.elements.form.value === 'own';
+    numbers.querySelector('[data-own]').hidden = !own;
+    for (const k of ['number_format', 'number_restart', 'number_digits']) {
+      const x = numbers.elements[k];
+      if (!own && x.value !== String(f[k])) { x.value = f[k]; x.setCustomValidity(''); x.dispatchEvent(new Event('change')); } // where an own format begins
+      x.disabled = !own; // what is not shown must not keep the form from being saved
+    }
+    numbers.querySelector('[data-number]').innerHTML = html`<div><b>So heißt ein neues Ticket: ${sampleNumber(f.number_format, f.number_restart, f.number_digits, next)}</b>Vorhandene Tickets behalten ihre Nummer. So kommen Antworten von Kunden weiter im richtigen Ticket an.</div>`;
+  };
+  showNumber();
+  numbers.addEventListener('input', showNumber);
+  numbers.addEventListener('change', showNumber);
+  c.onSubmit(numbers, () => save(chosen()));
   c.onSubmit(flow, (f) => save(f));
   c.onSubmit(bill, (f) => save({ ...f, interval: Number(f.interval) }));
   c.onSubmit(company, (f) => save(f));

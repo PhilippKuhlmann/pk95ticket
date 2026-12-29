@@ -60,6 +60,14 @@ func Seed(ctx context.Context, st *store.Store) error {
 	bau := id(st.SaveCustomer(ctx, store.Customer{Name: "Bauer Bau KG", Number: "K-1003", Contact: "Jonas Bauer", Email: "jonas@bauer-bau.example", Phone: "030 5550130",
 		Street: "Ziegelhof 7", Zip: "12349", City: "Musterstadt", MailMatch: "bauer-bau.example"}))
 
+	for _, p := range []store.Person{
+		{CustomerID: muster, Name: "Klaus Lager", Role: "Lagerleitung", Phone: "030 5550112"},
+		{CustomerID: muster, Name: "Sabine Zahl", Role: "Buchhaltung", Phone: "030 5550113", Email: "buchhaltung@muster.example"},
+		{CustomerID: praxis, Name: "Dr. Sommer", Role: "Praxisinhaber", Phone: "030 5550122"},
+	} {
+		id(st.SavePerson(ctx, p))
+	}
+
 	remote := id(st.SaveService(ctx, store.Service{Name: "Fernwartung", Unit: "hour"}))
 	onsite := id(st.SaveService(ctx, store.Service{Name: "Techniker vor Ort", Unit: "hour"}))
 	id(st.SaveService(ctx, store.Service{Name: "Projektarbeit", Unit: "hour", Interval: 60}))
@@ -163,7 +171,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 		}
 		return m
 	}
-	m := raw("Petra Klein <empfang@praxis-sommer.example>", "Hilfe!!", "demo-1",
+	m := raw("Petra Klein <empfang@praxis-sommer.example>\r\nCc: Jana Labor <labor@praxis-sommer.example>", "Hilfe!!", "demo-1",
 		"Guten Morgen,\n\nseit heute früh kommen wir alle nicht mehr ins Praxisprogramm. Es kommt die Meldung \"Datenbank nicht erreichbar\". Das Wartezimmer ist voll!\n\nBitte dringend zurückrufen: 030 5550121\n\nPetra Klein\nPraxis Dr. Sommer", 40*time.Minute)
 	id(st.MailToTicket(ctx, &m, store.Ticket{CustomerID: praxis, Title: "Praxisprogramm: Datenbank nicht erreichbar, alle Arbeitsplätze betroffen", Status: "new", Priority: "urgent",
 		Contact: "Petra Klein", Phone: "030 5550121", Email: m.FromEmail, Source: "ai",
@@ -199,7 +207,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 	if k != nil {
 		t = id(st.PortalMessage(ctx, k, store.Ticket{Title: "Neuer Mitarbeiter ab Januar", Description: "Zum 15. Januar fängt Herr Beispiel im Einkauf an. Er braucht ein Notebook, ein Postfach und Zugriff auf die Warenwirtschaft.", Priority: "normal"},
 			"Zum 15. Januar fängt Herr Beispiel im Einkauf an. Er braucht ein Notebook, ein Postfach und Zugriff auf die Warenwirtschaft.", nil))
-		ok(st.AddSent(ctx, t, "demo-reply@example.com", "Dora Disposition", "An: erika@muster.example\n["+store.Number(t)+"] Neuer Mitarbeiter ab Januar\n\nGuten Tag Frau Muster,\n\ndas richten wir gern ein. Soll das Notebook eine Dockingstation bekommen?\n\n"+set.Signature, nil))
+		ok(st.AddSent(ctx, t, "demo-reply@example.com", "Dora Disposition", "An: erika@muster.example\n["+st.Number(ctx, t)+"] Neuer Mitarbeiter ab Januar\n\nGuten Tag Frau Muster,\n\ndas richten wir gern ein. Soll das Notebook eine Dockingstation bekommen?\n\n"+set.Signature, nil))
 	}
 
 	// what comes up often, and who is away
@@ -219,7 +227,7 @@ func Seed(ctx context.Context, st *store.Store) error {
 	// somebody is addressed, a customer does not answer, a ticket rests, and a time is missing
 	_, err = st.AddNoteTo(ctx, 1, store.User{ID: anna, Name: "Anna Techniker"}, "@Max Die Messung in Halle 2 ist fertig, die Werte liegen im Büro. Bestellst du den zweiten Access Point?")
 	ok(err)
-	ok(st.AddSent(ctx, 2, "demo-ask@example.com", "Anna Techniker", "An: empfang@praxis-sommer.example\n["+store.Number(2)+"] Neuer Arbeitsplatz am Empfang\n\nGuten Tag Frau Klein,\n\nwelcher Drucker soll am neuen Arbeitsplatz der Standard sein, der am Empfang oder der im Büro?\n\n"+set.Signature, nil))
+	ok(st.AddSent(ctx, 2, "demo-ask@example.com", "Anna Techniker", "An: empfang@praxis-sommer.example\n["+st.Number(ctx, 2)+"] Neuer Arbeitsplatz am Empfang\n\nGuten Tag Frau Klein,\n\nwelcher Drucker soll am neuen Arbeitsplatz der Standard sein, der am Empfang oder der im Büro?\n\n"+set.Signature, nil))
 	if due, err := st.Reminders(ctx, 0); err != nil || len(due) == 0 {
 		ok(err)
 	} else {

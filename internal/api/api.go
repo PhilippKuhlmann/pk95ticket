@@ -96,6 +96,7 @@ const (
 	workers   access = store.RightWork + " " + store.RightPlan
 	editors   access = store.RightWork + " " + store.RightPlan + " " + store.RightJudge
 	planners  access = store.RightPlan
+	reviewers access = store.RightPlan + " " + store.RightJudge // who may change what others chose
 	catalog   access = store.RightCatalog
 	judges    access = store.RightJudge
 	billers   access = store.RightJudge + " " + store.RightHandover

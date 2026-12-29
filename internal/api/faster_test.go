@@ -46,7 +46,7 @@ func TestMerge(t *testing.T) {
 	if l := d["links"].([]any); len(l) != 1 || l[0].(map[string]any)["id"] != float64(linked) {
 		t.Errorf("links go along, but not to itself: %v", l)
 	}
-	if text := d["events"].([]any)[0].(map[string]any)["text"].(string); !strings.Contains(text, store.Number(from)) || !strings.Contains(text, "Papierstau") {
+	if text := d["events"].([]any)[0].(map[string]any)["text"].(string); !strings.Contains(text, admin.st.Number(ctx, from)) || !strings.Contains(text, "Papierstau") {
 		t.Errorf("history: %s", text)
 	}
 	if w, _ := admin.st.Watches(ctx, 2); len(w) != 1 || w[0].TicketID != into || len(w[0].Spans) != 2 {
@@ -73,7 +73,7 @@ func TestMerge(t *testing.T) {
 		}
 	}
 	// an answer to the old number arrives at the other
-	if got, err := admin.st.ThreadTicket(ctx, &store.Mail{FromEmail: "a@kunde.example"}, []int64{from + 1000}, mine); err != nil || got != into {
+	if got, err := admin.st.ThreadTicket(ctx, &store.Mail{FromEmail: "a@kunde.example"}, []string{admin.st.Number(ctx, from)}, mine); err != nil || got != into {
 		t.Errorf("an answer goes to %d, %v", got, err)
 	}
 	if got, err := admin.st.ThreadTicket(ctx, &store.Mail{Refs: []string{"sent@x"}}, nil, 0); err != nil || got != into {
@@ -266,7 +266,7 @@ func TestAIHelp(t *testing.T) {
 		return tech.do("GET", ticketPath(id), nil, 200)["events"].([]any)[0].(map[string]any)
 	}
 	entry := tech.id("POST", ticketPath(id)+"/solve", nil)
-	begun := "Der Dienst steht.\n\nWelche IP hat er?\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + store.Number(old)
+	begun := "Der Dienst steht.\n\nWelche IP hat er?\n\n- Dienst prüfen\n- Dienst starten\n\nStützt sich auf " + admin.st.Number(context.Background(), old)
 	e := latest()
 	if e["id"] != float64(entry) || e["kind"] != "ai" || e["text"] != store.ChatHead || e["author"] != "KI, gefragt von Technik" || len(e["chat"].([]any)) != 1 {
 		t.Fatalf("the conversation stands in the history: %v", e)
@@ -448,4 +448,101 @@ func TestCustomerOverview(t *testing.T) {
 		t.Errorf("only theirs, and what is still to come: %v", d)
 	}
 	tech.do("GET", "/api/customers/99/overview", nil, 404)
+}
+
+// Any number of persons for a customer, those of the portal among them; a ticket names one of them.
+func TestPersons(t *testing.T) {
+	admin, tech := newServer(t)
+	ctx := context.Background()
+	mine := admin.id("POST", "/api/customers", object{"name": "Muster", "contact": "Erika", "email": "erika@muster.example", "phone": "1"})
+	other := admin.id("POST", "/api/customers", object{"name": "Andere"})
+	path := fmt.Sprintf("/api/customers/%d/persons", mine)
+	klaus := tech.id("POST", path, object{"name": " Klaus  Lager ", "role": "Lager", "phone": "2"})
+	tech.id("POST", path, object{"name": "Anna", "email": "Anna@Privat.example"})
+	tech.do("POST", path, object{"name": ""}, 422)
+	tech.do("POST", path, object{"name": "x", "email": "kaputt"}, 422)
+	tech.do("POST", "/api/customers/99/persons", object{"name": "x"}, 404)
+	for _, mail := range []string{"petra@muster.example", "anna@privat.example"} {
+		admin.id("POST", fmt.Sprintf("/api/customers/%d/contacts", mine), object{"name": "P", "email": mail})
+	}
+	names := func() (out string) {
+		for _, p := range must(admin.st.Persons(ctx, mine)) {
+			out += p.Name + "/" + p.Source + " "
+		}
+		return out
+	}
+	if got := names(); got != "Erika/main Anna/ Klaus Lager/ P/portal " {
+		t.Error("everybody once:", got)
+	}
+
+	// a mail of a person belongs to the customer, unless two customers know them
+	if id := must(admin.st.CustomerByMail(ctx, "ANNA@privat.example")); id != mine {
+		t.Error("whose address is it", id)
+	}
+	tech.id("POST", path, object{"name": "Bote", "email": "bote@kurier.example"})
+	if id := must(admin.st.CustomerByMail(ctx, "bote@kurier.example")); id != mine {
+		t.Error("the only one who knows them", id)
+	}
+	tech.id("POST", fmt.Sprintf("/api/customers/%d/persons", other), object{"name": "Bote", "email": "bote@kurier.example"})
+	if id := must(admin.st.CustomerByMail(ctx, "bote@kurier.example")); id != 0 {
+		t.Error("nobody knows which one", id)
+	}
+
+	ticket := admin.id("POST", "/api/tickets", object{"title": "x", "customer_id": mine, "contact": "Erika", "email": "erika@muster.example"})
+	d := tech.do("GET", ticketPath(ticket), nil, 200)
+	d["contact"], d["email"], d["phone"] = "Klaus Lager", "", "2"
+	tech.do("PUT", ticketPath(ticket), d, 200)
+	d = tech.do("GET", ticketPath(ticket), nil, 200)
+	if text := fmt.Sprint(d["events"]); d["contact"] != "Klaus Lager" || !strings.Contains(text, "Ansprechpartner: Klaus Lager") {
+		t.Error("the history says it:", text)
+	}
+	admin.do("PUT", fmt.Sprintf("/api/persons/%d", klaus), object{"name": "Klaus", "customer_id": other}, 200)
+	if got := names(); !strings.Contains(got, "Klaus/ ") {
+		t.Error("stays at the customer:", got)
+	}
+	if f := must(admin.st.Search(ctx, "klaus", false)); len(f.Customers) != 1 {
+		t.Error("a search finds the customer by a person", f.Customers)
+	}
+	admin.do("DELETE", fmt.Sprintf("/api/persons/%d", klaus), nil, 200)
+	if d := tech.do("GET", ticketPath(ticket), nil, 200); d["contact"] != "Klaus Lager" {
+		t.Error("the ticket keeps the name")
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// A technician chooses a service from the list, but does not make up or change one.
+func TestTechnicianChoosesServices(t *testing.T) {
+	admin, tech := newServer(t)
+	dispo, bill := admin.as("dispo", store.RoleDispatcher), admin.as("bill", store.RoleBilling)
+	service := admin.id("POST", "/api/services", object{"name": "Fernwartung", "unit": "hour", "interval": 15})
+	ticket := tech.id("POST", "/api/tickets", object{"title": "x"})
+	path := ticketPath(ticket) + "/positions"
+
+	tech.do("POST", path, object{"name": "Erfunden", "unit": "hour", "interval": 60}, 422)
+	id := tech.id("POST", path, object{"service_id": service, "name": "Erfunden", "interval": 60, "note": "VMs umziehen"})
+	get := func() map[string]any {
+		t.Helper()
+		return tech.do("GET", ticketPath(ticket), nil, 200)["positions"].([]any)[0].(map[string]any)
+	}
+	if p := get(); p["name"] != "Fernwartung" || p["interval"] != 15.0 || p["note"] != "VMs umziehen" {
+		t.Error("name and interval come from the list:", p)
+	}
+	change := object{"name": "Vor Ort", "unit": "hour", "interval": 60, "note": "anders"}
+	tech.do("PUT", fmt.Sprintf("/api/positions/%d", id), change, 403)
+	if p := get(); p["name"] != "Fernwartung" {
+		t.Error("changed anyway:", p)
+	}
+	for _, c := range []*client{dispo, bill, admin} {
+		c.do("PUT", fmt.Sprintf("/api/positions/%d", id), change, 200)
+	}
+	tech.do("POST", ticketPath(ticket)+"/times", object{"position_id": id, "day": "2026-12-01", "start": "09:00", "end": "09:30"}, 200)
+	tech.do("DELETE", fmt.Sprintf("/api/positions/%d", id), nil, 409) // it has a time
+	wrong := tech.id("POST", path, object{"service_id": service})
+	tech.do("DELETE", fmt.Sprintf("/api/positions/%d", wrong), nil, 200) // the wrong one was chosen
 }

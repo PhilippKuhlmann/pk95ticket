@@ -110,6 +110,7 @@ type Plan struct {
 	Checklist   string `json:"checklist"`
 	Active      bool   `json:"active"`
 	LastID      int64  `json:"last_id"` // the latest ticket
+	LastNumber  string `json:"last_number"`
 	LastStatus  string `json:"last_status"`
 
 	anchor int // the day of the month it was planned for: the 31st stays the 31st after a February
@@ -117,12 +118,13 @@ type Plan struct {
 
 const planSelect = `SELECT p.id, p.customer_id, c.name, p.title, p.description, p.priority, COALESCE(p.assignee_id,0), COALESCE(u.name,''),
 	COALESCE(p.service_id,0), COALESCE(v.name,''), p.unit, p.step, p.next, p.anchor, p.lead, p.checklist, p.active,
-	COALESCE((SELECT MAX(id) FROM tickets WHERE plan_id = p.id),0), COALESCE((SELECT status FROM tickets WHERE plan_id = p.id ORDER BY id DESC LIMIT 1),'')
+	COALESCE((SELECT MAX(id) FROM tickets WHERE plan_id = p.id),0), COALESCE((SELECT status FROM tickets WHERE plan_id = p.id ORDER BY id DESC LIMIT 1),''),
+	COALESCE((SELECT number FROM tickets WHERE plan_id = p.id ORDER BY id DESC LIMIT 1),'')
 	FROM plans p JOIN customers c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.assignee_id LEFT JOIN services v ON v.id = p.service_id `
 
 func scanPlan(row func(...any) error, p *Plan) error {
 	return row(&p.ID, &p.CustomerID, &p.Customer, &p.Title, &p.Description, &p.Priority, &p.AssigneeID, &p.Assignee, &p.ServiceID, &p.Service,
-		&p.Unit, &p.Step, &p.Next, &p.anchor, &p.Lead, &p.Checklist, &p.Active, &p.LastID, &p.LastStatus)
+		&p.Unit, &p.Step, &p.Next, &p.anchor, &p.Lead, &p.Checklist, &p.Active, &p.LastID, &p.LastStatus, &p.LastNumber)
 }
 
 // Plans lists the plans, the next one first.

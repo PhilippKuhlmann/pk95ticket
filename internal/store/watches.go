@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // Span is a stretch a stopwatch ran, in unix seconds; End 0 = it still does.
@@ -20,21 +21,21 @@ type Watch struct {
 	TicketID   int64  `json:"ticket_id"`
 	Number     string `json:"number"`
 	Title      string `json:"title"`
-	PositionID int64  `json:"position_id"`
+	PositionID int64  `json:"position_id"` // the service it is for, 0 = chosen when it ends
+	Service    string `json:"service"`     // what that is about
 	Spans      []Span `json:"spans"`
 	Running    bool   `json:"running"`
 }
 
-const watchSelect = `SELECT w.id, w.user_id, w.ticket_id, t.title, COALESCE(w.position_id,0),
+const watchSelect = `SELECT w.id, w.user_id, w.ticket_id, t.title, COALESCE(w.position_id,0), t.number, COALESCE(NULLIF(v.note,''), v.name, ''),
 	(SELECT json_group_array(json_object('start', p.start, 'end', COALESCE(p.end,0))) FROM (SELECT * FROM watch_spans WHERE watch_id = w.id ORDER BY start, id) p)
-	FROM watches w JOIN tickets t ON t.id = w.ticket_id `
+	FROM watches w JOIN tickets t ON t.id = w.ticket_id LEFT JOIN positions v ON v.id = w.position_id `
 
 func scanWatch(row func(...any) error, w *Watch) error {
 	var spans string
-	if err := row(&w.ID, &w.UserID, &w.TicketID, &w.Title, &w.PositionID, &spans); err != nil {
+	if err := row(&w.ID, &w.UserID, &w.TicketID, &w.Title, &w.PositionID, &w.Number, &w.Service, &spans); err != nil {
 		return err
 	}
-	w.Number = Number(w.TicketID)
 	err := json.Unmarshal([]byte(spans), &w.Spans)
 	for _, p := range w.Spans {
 		w.Running = w.Running || p.End == 0
@@ -52,7 +53,8 @@ func (s *Store) Watch(ctx context.Context, id, user int64) (*Watch, error) {
 	return one(ctx, s.db, scanWatch, watchSelect+"WHERE w.id = ? AND w.user_id = ?", id, user)
 }
 
-// StartWatch starts the stopwatch of a ticket, or lets a paused one go on. The others of this person
+// StartWatch starts the stopwatch of a service, or that of the whole ticket (position 0), or lets a paused
+// one go on: there is one for each. The others of this person
 // pause, unless the settings allow several at the same time.
 func (s *Store) StartWatch(ctx context.Context, user, ticket, position int64) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -68,16 +70,21 @@ func (s *Store) startWatch(ctx context.Context, tx *sql.Tx, user, ticket, positi
 	if err != nil {
 		return err
 	}
+	var id int64
+	err = tx.QueryRowContext(ctx, "SELECT id FROM watches WHERE user_id = ? AND ticket_id = ? AND position_id IS ? ORDER BY id LIMIT 1", user, ticket, null(position)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		id, err = inserted(tx.ExecContext(ctx, "INSERT INTO watches (user_id, ticket_id, position_id) VALUES (?,?,?)", user, ticket, null(position)))
+	}
+	if err != nil {
+		return err
+	}
 	if !set.WatchMany {
-		if _, err := tx.ExecContext(ctx, "UPDATE watch_spans SET end = ? WHERE end IS NULL AND watch_id IN (SELECT id FROM watches WHERE user_id = ? AND ticket_id <> ?)", s.now().Unix(), user, ticket); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE watch_spans SET end = ? WHERE end IS NULL AND watch_id IN (SELECT id FROM watches WHERE user_id = ? AND id <> ?)", s.now().Unix(), user, id); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO watches (user_id, ticket_id, position_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", user, ticket, null(position)); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO watch_spans (watch_id, start) SELECT id, ? FROM watches w WHERE user_id = ? AND ticket_id = ?
-		AND NOT EXISTS (SELECT 1 FROM watch_spans p WHERE p.watch_id = w.id AND p.end IS NULL)`, s.now().Unix(), user, ticket)
+	_, err = tx.ExecContext(ctx, `INSERT INTO watch_spans (watch_id, start) SELECT ?1, ?2
+		WHERE NOT EXISTS (SELECT 1 FROM watch_spans WHERE watch_id = ?1 AND end IS NULL)`, id, s.now().Unix())
 	return err
 }
 

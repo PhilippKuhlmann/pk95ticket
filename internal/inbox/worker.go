@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -276,12 +275,7 @@ func (w *Worker) process(ctx context.Context, set store.Settings, m *store.Mail,
 		slog.Error("inbox: raw mail is missing, its attachments are lost", "mail", m.ID, "error", err)
 	}
 
-	var numbers []int64
-	for _, match := range ticketNumber.FindAllStringSubmatch(m.Subject, 5) {
-		n, _ := strconv.ParseInt(match[1], 10, 64)
-		numbers = append(numbers, n)
-	}
-	ticket, err := w.Store.ThreadTicket(ctx, m, numbers, customer)
+	ticket, err := w.Store.ThreadTicket(ctx, m, numbersIn(m.Subject), customer)
 	if err != nil {
 		return err
 	}
@@ -362,7 +356,7 @@ func (w *Worker) finish(id int64, err error) error {
 		return nil
 	}
 	if err == nil {
-		slog.Info("inbox: mail is a ticket", "ticket", store.Number(id))
+		slog.Info("inbox: mail is a ticket", "ticket", id)
 	}
 	return err
 }
