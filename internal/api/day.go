@@ -27,9 +27,18 @@ func (s *Server) dayRoutes() {
 	s.handle("POST /api/calls", workers, s.saveCall)
 }
 
-const maxTiles = 60
+const (
+	maxTiles    = 60
+	gridColumns = 12
+	maxRows     = 40 // of one tile
+	lastRow     = 2000
+)
 
-var tileName = regexp.MustCompile(`^([a-z]{1,30}|view:[0-9]{1,18})$`)
+var (
+	tileName    = regexp.MustCompile(`^([a-z]{1,30}|view:[0-9]{1,18}|own:[0-9]{1,18})$`)
+	tileTones   = []string{"", "blue", "green", "yellow", "red"}
+	tileSources = []string{"tickets", "today", "week", "missing", "balance", "dates"}
+)
 
 // saveLayout keeps how a user has arranged the page of the day. What the tiles mean only the page knows.
 func (s *Server) saveLayout(r *request) (any, error) {
@@ -37,15 +46,36 @@ func (s *Server) saveLayout(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	for _, list := range [][]string{in.Left, in.Right, in.Off} {
-		for _, name := range list {
-			if seen[name] || !tileName.MatchString(name) || len(seen) >= maxTiles {
-				return nil, bad(http.StatusUnprocessableEntity, "Diese Anordnung lässt sich nicht speichern.")
-			}
-			seen[name] = true
+	wrong := bad(http.StatusUnprocessableEntity, "Diese Anordnung lässt sich nicht speichern.")
+	own := map[string]bool{}
+	for i := range in.Own {
+		v := &in.Own[i]
+		var ok bool
+		if v.Query, ok = cleanQuery(v.Query); !ok || !strings.HasPrefix(v.Key, "own:") || !tileName.MatchString(v.Key) || own[v.Key] || len(in.Own) > maxTiles ||
+			!slices.Contains(tileTones, v.Tone) || !slices.Contains(tileSources, v.Source) || !slices.Contains([]string{"count", "list"}, v.Show) || (v.Show == "list" && v.Source != "tickets") {
+			return nil, wrong
 		}
+		if v.Title = strings.TrimSpace(v.Title); v.Title == "" || len([]rune(v.Title)) > 60 {
+			return nil, bad(http.StatusUnprocessableEntity, "Jede Kachel braucht einen Namen mit höchstens 60 Zeichen.")
+		}
+		own[v.Key] = true
 	}
+	seen := map[string]bool{}
+	for _, v := range in.Tiles {
+		if seen[v.Key] || !tileName.MatchString(v.Key) || (strings.HasPrefix(v.Key, "own:") && !own[v.Key]) || len(seen) >= maxTiles ||
+			v.W < 1 || v.H < 1 || v.H > maxRows || v.X < 0 || v.X+v.W > gridColumns || v.Y < 0 || v.Y > lastRow {
+			return nil, wrong
+		}
+		seen[v.Key] = true
+	}
+	listed := map[string]bool{}
+	for _, key := range in.Phone {
+		if !seen[key] || listed[key] {
+			return nil, wrong
+		}
+		listed[key] = true
+	}
+	in.Left, in.Right, in.Off = nil, nil, nil // those are of an older version
 	return done(s.Store.SetLayout(r.Context(), r.user.ID, &in))
 }
 

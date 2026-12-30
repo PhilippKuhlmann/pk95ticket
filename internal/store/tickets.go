@@ -102,7 +102,7 @@ func words(where string, args []any, query, expr string) (string, []any) {
 // Filter narrows the list of tickets.
 type Filter struct {
 	Asleep   bool   // also those that rest; a search and the list of one customer always have them
-	State    string // open (default), incoming, new, waiting, asleep, overdue, respond, suggested, done (not handed over), finished (all done), judge, ready, free, billed, all
+	State    string // open (default), incoming, new, working, waiting, asleep, overdue, respond, suggested, done (not handed over), finished (all done), judge, ready, free, billed, all
 	Query    string
 	Customer int64
 	Assignee int64 // -1 = nobody
@@ -110,16 +110,18 @@ type Filter struct {
 	Limit    int
 }
 
-// Tickets lists tickets, the most urgent first; the finished ones by date.
-func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
-	where, args := "WHERE 1=1", []any{}
-	order := "ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.due = '', t.due, t.id"
+// filter makes the condition and the order of a Filter.
+func (s *Store) filter(f Filter) (where, order string, args []any) {
+	where = "WHERE 1=1"
+	order = "ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.due = '', t.due, t.id"
 	switch f.State {
 	case "", "open":
 		where += " AND t.status IN ('new','open','waiting')"
 	case StatusNew, StatusWaiting:
 		where += " AND t.status = ?"
 		args = append(args, f.State)
+	case "working":
+		where += " AND t.status = 'open'"
 	case "asleep":
 		where += " AND t.snooze <> ''"
 		order = "ORDER BY t.snooze, t.id"
@@ -153,7 +155,7 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 		where += " AND t.merged_into IS NULL"
 	}
 	switch f.State {
-	case "", "open", StatusNew, StatusWaiting:
+	case "", "open", "working", StatusNew, StatusWaiting:
 		if !f.Asleep && f.Customer <= 0 && strings.TrimSpace(f.Query) == "" {
 			where += " AND t.snooze = ''"
 		}
@@ -173,10 +175,22 @@ func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
 		args = append(args, f.Priority)
 	}
 	where, args = words(where, args, f.Query, ticketHead+" || ' ' || t.description")
+	return where, order, args
+}
+
+// Tickets lists tickets, the most urgent first; the finished ones by date.
+func (s *Store) Tickets(ctx context.Context, f Filter) ([]Ticket, error) {
+	where, order, args := s.filter(f)
 	if f.Limit <= 0 {
 		f.Limit = 500
 	}
 	return list(ctx, s.db, scanTicket, ticketSelect+where+" "+order+" LIMIT ?", append(args, f.Limit)...)
+}
+
+// CountTickets says how many there are, without a limit.
+func (s *Store) CountTickets(ctx context.Context, f Filter) (n int, err error) {
+	where, _, args := s.filter(f)
+	return n, s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assignee_id "+where, args...).Scan(&n)
 }
 
 // Ticket returns one ticket.

@@ -71,6 +71,7 @@ func (s *Server) routes() {
 
 	s.handle("GET /api/overview", staff, s.overview)
 	s.handle("GET /api/tickets", staff, s.tickets)
+	s.handle("GET /api/tickets/count", staff, s.countTickets)
 	s.handle("POST /api/tickets", workers, s.saveTicket)
 	s.handle("GET /api/tickets/{id}", staff, func(r *request) (any, error) { return s.Store.Detail(r.Context(), r.id()) })
 	s.handle("PUT /api/tickets/{id}", workers, s.saveTicket)
@@ -483,9 +484,17 @@ func (s *Server) overview(r *request) (any, error) {
 	return object{"counts": counts, "mine": mine, "unassigned": free, "mail_error": cur.Error, "appointments": dates}, err
 }
 
-func (s *Server) tickets(r *request) (any, error) {
+func filterOf(r *request) store.Filter {
 	q := r.URL.Query()
-	return s.Store.Tickets(r.Context(), store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee"), Priority: q.Get("priority"), Asleep: q.Get("asleep") != ""})
+	return store.Filter{State: q.Get("state"), Query: q.Get("q"), Customer: r.number("customer"), Assignee: r.number("assignee"), Priority: q.Get("priority"), Asleep: q.Get("asleep") != ""}
+}
+
+func (s *Server) tickets(r *request) (any, error) { return s.Store.Tickets(r.Context(), filterOf(r)) }
+
+// countTickets is for a tile that shows nothing but the number.
+func (s *Server) countTickets(r *request) (any, error) {
+	n, err := s.Store.CountTickets(r.Context(), filterOf(r))
+	return object{"count": n}, err
 }
 
 func (s *Server) saveTicket(r *request) (any, error) {

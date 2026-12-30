@@ -467,28 +467,52 @@ summary.tk-card__head > .pk-icon { width: 18px; height: 18px; flex: none; color:
 .tk-droppeople b { padding: 10px 16px; border: 1px dashed var(--pk-blue); border-radius: var(--pk-radius); font-weight: 600; }
 .tk-droppeople .tk-over { background: var(--pk-blue); color: #fff; }
 
+/* The page of the day: two columns as usual, or a grid as somebody has arranged it. */
+.tk-daybox { container: day / inline-size; }
+.tk-tile { container: tile / inline-size; min-width: 0; }
 .tk-tile > .pk-panel { margin: 0; }
 .tk-tile[hidden] { display: none; }
+.tk-slim { display: none; }
 .tk-narrow .pk-actions { margin-top: 6px; }
-.tk-arrange [data-column] { align-content: start; min-height: 160px; padding: 8px; border: 2px dashed var(--pk-line); border-radius: var(--pk-radius-panel); }
-.tk-arrange .tk-tile { overflow: hidden; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); }
-.tk-tilebar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--pk-blue-soft); cursor: grab; }
-.tk-tilebar b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-.tk-tilebar .pk-actions { flex: none; flex-wrap: nowrap; gap: 0; }
-.tk-grip { cursor: grab; touch-action: none; }
-.tk-tilebody { max-height: 110px; overflow: hidden; opacity: .55; pointer-events: none; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
-.tk-tilebody > .pk-panel { border: 0; box-shadow: none; }
-.tk-tilebody > p { padding: 12px 16px; }
-.tk-arrange .tk-held { border-color: var(--pk-blue); box-shadow: var(--pk-shadow-dialog); }
-.tk-held .tk-tilebar { background: var(--pk-blue-bg); }
-.tk-tray { display: grid; gap: 14px; }
-.tk-tilebody .pk-panel__head, .tk-tilebody .pk-panel__title { display: none; }
-.tk-daybox { container-type: inline-size; }
+@container tile (max-width: 460px) { .tk-roomy { display: none; } .tk-slim { display: block; } }
 .tk-day { display: grid; gap: var(--pk-space-3); align-items: start; }
 .tk-day > * { min-width: 0; }
-@container (min-width: 820px) {
-  .tk-day { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
-  .tk-arrange .tk-day { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container day (min-width: 820px) { .tk-day { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); } }
+.tk-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 40px; gap: 12px; }
+.tk-grid > .tk-tile { grid-column: calc(var(--x) + 1) / span var(--w); grid-row: calc(var(--y) + 1) / span var(--h); min-height: 0; container-type: size; }
+.tk-grid > .tk-tile > .pk-panel { height: 100%; overflow: auto; overscroll-behavior: contain; }
+.tk-grid .pk-panel--flush > .pk-panel__head { position: sticky; top: 0; z-index: 2; background: var(--pk-panel); }
+.pk .tk-number { display: grid; align-content: center; justify-items: center; gap: 2px; height: 100%; padding: 6px 10px; overflow: hidden; border-color: transparent; color: var(--pk-ink); text-align: center; text-decoration: none; }
+.tk-number b { font-size: clamp(24px, min(52cqh, 30cqw), 160px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.tk-number--long b { font-size: clamp(20px, min(46cqh, 21cqw), 130px); }
+.tk-number span { max-width: 100%; overflow: hidden; font-size: clamp(12px, 9cqh, 20px); font-weight: 500; line-height: 1.25; text-overflow: ellipsis; }
+.pk .tk-number--blue { background: var(--pk-blue-bg); color: var(--pk-blue-ink); }
+.pk .tk-number--green { background: var(--pk-green-bg); color: var(--pk-green-ink); }
+.pk .tk-number--yellow { background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
+.pk .tk-number--red { background: var(--pk-red-bg); color: var(--pk-red-ink); }
+.pk a.tk-number:hover { border-color: currentcolor; }
+@container day (max-width: 699px) {
+  .tk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; }
+  .tk-grid > .tk-tile { grid-column: 1 / -1; grid-row: auto; container-type: inline-size; }
+  .tk-grid > .tk-tile > .pk-panel { height: auto; max-height: calc(var(--h) * 52px); }
+  .tk-grid > .tk-small { grid-column: span 1; height: 112px; container-type: size; }
+  .tk-grid > .tk-small > .pk-panel { height: 100%; }
 }
-.tk-arrange [data-column]::before { padding: 2px 4px; color: var(--pk-muted); font-size: var(--pk-text-small); content: 'Linke Spalte, am Handy oben'; }
-.tk-arrange [data-column=right]::before { content: 'Rechte Spalte, am Handy darunter'; }
+
+.tk-stacked { display: none; }
+.tk-arrange .tk-grid { padding-bottom: 180px; }
+.tk-arrange .tk-tile { position: relative; overflow: hidden; border: 1px solid var(--pk-blue-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); cursor: grab; }
+.tk-tilebar { position: absolute; top: 0; right: 0; left: 0; z-index: 4; display: flex; align-items: center; height: 34px; padding: 0 2px; background: var(--pk-blue-bg); color: var(--pk-blue-ink); }
+.tk-tilebar b { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.tk-tilebar .pk-iconbtn { width: 30px; height: 30px; }
+.tk-tilebar .pk-actions { flex: none; flex-wrap: nowrap; gap: 0; }
+.tk-grip { cursor: grab; touch-action: none; }
+.tk-tilebody { height: 100%; padding-top: 34px; opacity: .7; pointer-events: none; }
+.tk-tilebody > .pk-panel { height: 100%; margin: 0; overflow: hidden; border: 0; box-shadow: none; }
+.tk-tilebody .pk-panel__head, .tk-tilebody .pk-panel__title, .tk-tilebody .tk-number span { display: none; }
+.tk-corner { position: absolute; right: 0; bottom: 0; z-index: 4; width: 26px; height: 26px; background: linear-gradient(135deg, transparent 50%, var(--pk-blue) 50%); cursor: nwse-resize; touch-action: none; }
+.tk-arrange .tk-held { z-index: 6; border-color: var(--pk-blue); box-shadow: var(--pk-shadow-dialog); }
+.tk-tray { display: grid; gap: 12px; }
+.tk-traypart { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: baseline; gap: 6px 12px; }
+.tk-traypart b { font-weight: 600; }
+@media (max-width: 700px) { .tk-traypart { grid-template-columns: 1fr; } .tk-arrange .tk-stacked { display: block; } .tk-arrange .pk-iconbtn.tk-stacked { display: inline-grid; } .tk-arrange :is(.tk-corner, .tk-grip) { display: none; } .tk-tilebar b { padding-left: 10px; } }

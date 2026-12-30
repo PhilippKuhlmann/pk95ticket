@@ -5,12 +5,36 @@ import (
 	"encoding/json"
 )
 
-// Layout is how somebody has arranged the page of the day: the tiles in both columns, from top to bottom.
+// Layout is how somebody has arranged the page of the day: tiles in a grid of twelve columns. Left, Right
+// and Off are the two columns it was before 0.16; the page makes a grid of them once it is arranged again.
 type Layout struct {
-	Left  []string `json:"left"`
-	Right []string `json:"right"`
-	Off   []string `json:"off"`  // put away; a tile named nowhere is newer than the layout
-	Home  bool     `json:"home"` // begin there after signing in
+	Tiles []Tile    `json:"tiles,omitempty"`
+	Own   []OwnTile `json:"own,omitempty"`
+	Home  bool      `json:"home"`            // begin there after signing in
+	Phone []string  `json:"phone,omitempty"` // the order on a phone, if it is not that of the grid
+
+	Left  []string `json:"left,omitempty"`
+	Right []string `json:"right,omitempty"`
+	Off   []string `json:"off,omitempty"`
+}
+
+// Tile is where one stands and how large it is, in columns and rows.
+type Tile struct {
+	Key string `json:"key"`
+	X   int    `json:"x"`
+	Y   int    `json:"y"`
+	W   int    `json:"w"`
+	H   int    `json:"h"`
+}
+
+// OwnTile is one somebody has made: a number or a list.
+type OwnTile struct {
+	Key    string `json:"key"`
+	Title  string `json:"title"`
+	Show   string `json:"show"`   // count or list
+	Source string `json:"source"` // tickets, or a number of the day
+	Query  string `json:"query"`  // of the tickets, as in the address of their list
+	Tone   string `json:"tone"`   // colour, "" = none
 }
 
 // Layout returns that of a user, nil if they never changed it.

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pk95ticket/internal/store"
 )
 
 func TestDayAndMentions(t *testing.T) {
@@ -140,18 +142,41 @@ func TestLayout(t *testing.T) {
 	if get(tech) != "<nil>" || home(tech) != false {
 		t.Errorf("nobody has changed it: %s", get(tech))
 	}
+	tile := func(key string, x, y, w, h int) object { return object{"key": key, "x": x, "y": y, "w": w, "h": h} }
+	own := func(change object) object {
+		o := object{"key": "own:1", "title": "Dringend", "show": "count", "source": "tickets", "query": "priority=urgent&evil=1", "tone": "red"}
+		for k, v := range change {
+			o[k] = v
+		}
+		return o
+	}
+	many := []object{}
+	for i := range 61 {
+		many = append(many, tile(fmt.Sprintf("view:%d", i), 0, i*2, 2, 2))
+	}
 	for name, bad := range map[string]object{
-		"twice":  {"left": []string{"first"}, "right": []string{"first"}},
-		"script": {"left": []string{`"><script>`}},
-		"many":   {"off": strings.Split(strings.Repeat("a,", 100)+"b", ",")},
+		"twice":     {"tiles": []object{tile("first", 0, 0, 6, 3), tile("first", 6, 0, 6, 3)}},
+		"script":    {"tiles": []object{tile(`"><script>`, 0, 0, 6, 3)}},
+		"too wide":  {"tiles": []object{tile("first", 7, 0, 6, 3)}},
+		"nowhere":   {"tiles": []object{tile("first", -1, 0, 6, 3)}},
+		"no height": {"tiles": []object{tile("first", 0, 0, 6, 0)}},
+		"too high":  {"tiles": []object{tile("first", 0, 0, 6, 41)}},
+		"unknown":   {"tiles": []object{tile("own:7", 0, 0, 6, 3)}},
+		"many":      {"tiles": many},
+		"phone":     {"tiles": []object{tile("first", 0, 0, 6, 3)}, "phone": []string{"open"}},
+		"no name":   {"own": []object{own(object{"title": " "})}},
+		"colour":    {"own": []object{own(object{"tone": "red; background: url(x)"})}},
+		"source":    {"own": []object{own(object{"source": "passwords"})}},
+		"list":      {"own": []object{own(object{"source": "today", "show": "list"})}},
+		"name":      {"own": []object{own(object{"key": "first"})}},
 	} {
 		tech.do("PUT", "/api/day/layout", bad, 422)
 		if get(tech) != "<nil>" {
 			t.Errorf("%s was kept", name)
 		}
 	}
-	tech.do("PUT", "/api/day/layout", object{"left": []string{"today", "view:3"}, "right": []string{"first"}, "off": []string{"waiting"}, "home": true}, 200)
-	if got := get(tech); got != "map[home:true left:[today view:3] off:[waiting] right:[first]]" || home(tech) != true {
+	tech.do("PUT", "/api/day/layout", object{"tiles": []object{tile("own:1", 0, 0, 3, 2), tile("today", 3, 0, 9, 5)}, "own": []object{own(nil)}, "home": true, "phone": []string{"today", "own:1"}}, 200)
+	if got := get(tech); got != "map[home:true own:[map[key:own:1 query:priority=urgent show:count source:tickets title:Dringend tone:red]] phone:[today own:1] tiles:[map[h:2 key:own:1 w:3 x:0 y:0] map[h:5 key:today w:9 x:3 y:0]]]" || home(tech) != true {
 		t.Errorf("layout: %s", got)
 	}
 	if get(admin) != "<nil>" || home(admin) != false {
@@ -160,5 +185,30 @@ func TestLayout(t *testing.T) {
 	tech.do("DELETE", "/api/day/layout", nil, 200)
 	if get(tech) != "<nil>" || home(tech) != false {
 		t.Error("back to the usual one")
+	}
+
+	// the two columns of 0.15 are still understood
+	if err := admin.st.SetLayout(context.Background(), 2, &store.Layout{Left: []string{"today"}, Right: []string{"first"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(tech); got != "map[home:false left:[today] right:[first]]" {
+		t.Errorf("an older layout: %s", got)
+	}
+}
+
+// A number counts the same tickets as the list behind it.
+func TestCountTickets(t *testing.T) {
+	_, tech := newServer(t)
+	ids := []int64{}
+	for i, priority := range []string{"urgent", "normal", "normal", "low"} {
+		ids = append(ids, tech.id("POST", "/api/tickets", object{"title": fmt.Sprint("Ticket ", i), "priority": priority}))
+	}
+	tech.do("POST", ticketPath(ids[1])+"/watch", object{}, 200)
+	tech.do("PUT", ticketPath(ids[3])+"/snooze", object{"until": time.Now().AddDate(0, 0, 3).Format(time.DateOnly)}, 200)
+	for query, want := range map[string]int{"": 3, "state=all": 4, "priority=urgent": 1, "state=asleep": 1, "q=ticket+2": 2, "assignee=2": 0, "state=working": -1, "state=new": -1, "state=waiting": 0} {
+		n := int(tech.do("GET", "/api/tickets/count?"+query, nil, 200)["count"].(float64))
+		if list := tech.list("/api/tickets?" + query); n != len(list) || (want >= 0 && n != want) {
+			t.Errorf("%q: %d, the list has %d, want %d", query, n, len(list), want)
+		}
 	}
 }

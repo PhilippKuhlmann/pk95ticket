@@ -61,7 +61,7 @@ export async function overview(page) {
   page.querySelector('[data-time]')?.addEventListener('click', () => recordTime({}).then((ok) => ok && reload()).catch(oops));
 }
 
-const states = [['open', 'Offen'], ['incoming', 'Ungeprüft'], ['new', 'Neu'], ['waiting', 'Wartet'], ['asleep', 'Ruht'], ['overdue', 'Überfällig'], ['respond', 'Reaktion steht aus'], ['suggested', 'E-Mail bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
+export const states = [['open', 'Offen'], ['incoming', 'Ungeprüft'], ['new', 'Neu'], ['working', 'In Arbeit'], ['waiting', 'Wartet'], ['asleep', 'Ruht'], ['overdue', 'Überfällig'], ['respond', 'Reaktion steht aus'], ['suggested', 'E-Mail bereit'], ['done', 'Erledigt'], ['billed', 'Übergeben'], ['all', 'Alle']];
 
 export async function list(page, { query }) {
   const [customers, users] = await Promise.all([api('GET', '/customers'), api('GET', '/users')]);

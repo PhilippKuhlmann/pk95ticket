@@ -143,6 +143,20 @@ func (s *Server) again(r *request) (any, error) {
 
 var viewKeys = []string{"state", "q", "customer", "assignee", "priority"}
 
+// cleanQuery leaves of a filter what the list of tickets knows: it becomes a link in a browser.
+func cleanQuery(raw string) (string, bool) {
+	q, err := url.ParseQuery(raw)
+	if err != nil || len(raw) > 1000 {
+		return "", false
+	}
+	for key := range q {
+		if !slices.Contains(viewKeys, key) {
+			q.Del(key)
+		}
+	}
+	return q.Encode(), true
+}
+
 // ownView is one the user may change: the own ones, and for administrators those of everybody.
 func (s *Server) ownView(r *request) (*store.View, error) {
 	v, err := s.Store.View(r.Context(), r.id())
@@ -168,14 +182,9 @@ func (s *Server) saveView(r *request) (any, error) {
 	}
 	c := checks{}
 	v.Name = c.require("name", in.Name, 60, "Bitte einen Namen eingeben.")
-	q, err := url.ParseQuery(in.Query)
-	c.add(err == nil && len(in.Query) <= 1000, "name", "Diesen Filter gibt es nicht.")
-	for key := range q { // it becomes a link in the browser of others
-		if !slices.Contains(viewKeys, key) {
-			q.Del(key)
-		}
-	}
-	v.Query = q.Encode()
+	query, ok := cleanQuery(in.Query)
+	c.add(ok, "name", "Diesen Filter gibt es nicht.")
+	v.Query = query
 	c.add(!in.Shared || r.user.Can(store.RightPlan), "shared", "Ansichten für alle legt die Disposition an.")
 	v.Shared = in.Shared
 	if err := c.err(); err != nil {
