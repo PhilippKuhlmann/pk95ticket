@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,12 +17,36 @@ import (
 func (s *Server) dayRoutes() {
 	s.handle("GET /api/day", staff, s.day)
 	s.handle("POST /api/day/no-time", staff, s.noTime)
+	s.handle("PUT /api/day/layout", staff, s.saveLayout)
+	s.handle("DELETE /api/day/layout", staff, func(r *request) (any, error) { return done(s.Store.SetLayout(r.Context(), r.user.ID, nil)) })
 	s.handle("GET /api/search", staff, s.search)
 	s.handle("GET /api/mentions", staff, func(r *request) (any, error) { return s.Store.Mentions(r.Context(), r.user.ID) })
 	s.handle("POST /api/mentions/seen", staff, s.seeMentions)
 	s.handle("PUT /api/tickets/{id}/snooze", workers, s.snooze)
 	s.handle("POST /api/calls/draft", workers, s.draftCall)
 	s.handle("POST /api/calls", workers, s.saveCall)
+}
+
+const maxTiles = 60
+
+var tileName = regexp.MustCompile(`^([a-z]{1,30}|view:[0-9]{1,18})$`)
+
+// saveLayout keeps how a user has arranged the page of the day. What the tiles mean only the page knows.
+func (s *Server) saveLayout(r *request) (any, error) {
+	in, err := decode[store.Layout](r)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, list := range [][]string{in.Left, in.Right, in.Off} {
+		for _, name := range list {
+			if seen[name] || !tileName.MatchString(name) || len(seen) >= maxTiles {
+				return nil, bad(http.StatusUnprocessableEntity, "Diese Anordnung lässt sich nicht speichern.")
+			}
+			seen[name] = true
+		}
+	}
+	return done(s.Store.SetLayout(r.Context(), r.user.ID, &in))
 }
 
 // day is everything of a user that counts today.
@@ -90,7 +115,11 @@ func (s *Server) day(r *request) (any, error) {
 			rest = append(rest, t)
 		}
 	}
-	return object{"first": first, "open": rest, "waiting": waiting, "resting": resting, "appointments": dates, "times": times, "gaps": gaps, "missing": missing, "mentions": mentions,
+	layout, err := s.Store.Layout(ctx, me)
+	if err != nil {
+		return nil, err
+	}
+	return object{"layout": layout, "first": first, "open": rest, "waiting": waiting, "resting": resting, "appointments": dates, "times": times, "gaps": gaps, "missing": missing, "mentions": mentions,
 		"today": counts.Today, "week": counts.Week, "unassigned": counts.Unassigned}, nil
 }
 

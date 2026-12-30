@@ -27,6 +27,8 @@ SQLite, Oberfläche im PK95-Design.
   bei diesem Kunden sonst noch offen ist; ein Klick übernimmt es oder startet dort die Stoppuhr.
 - **Mein Tag:** Termine, was zuerst dran ist, Erwähnungen und fehlende Zeiten. Techniker beginnen damit, alle anderen mit der
   Übersicht.
+  Unter „Anpassen“ gestaltet sich jeder seine Seite selbst: Kacheln verschieben, ausblenden, weitere dazunehmen, auch eigene Ansichten der
+  Ticketliste, und auf Wunsch nach dem Anmelden dort beginnen.
 - **Projekte** wie „Neuer Server“ mit eigenen Tickets darunter: Fortschritt, geplanter und gebrauchter Aufwand, Reihenfolge.
   Ein Ticket kann auf andere warten: Es ruht, bis sie erledigt sind, und ist dann von selbst dran.
   Ein Projekt lässt sich als Vorlage für das nächste kopieren.

@@ -342,6 +342,8 @@ CREATE TABLE views (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, query TEXT NOT NULL,
   shared INTEGER NOT NULL);
 CREATE INDEX views_user ON views(user_id);
+`, `
+ALTER TABLE users ADD COLUMN layout TEXT NOT NULL DEFAULT '';
 `}
 
 // Open opens the database in dir and brings it up to date.

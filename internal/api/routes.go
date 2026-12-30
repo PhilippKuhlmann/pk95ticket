@@ -275,6 +275,11 @@ func (s *Server) session(r *request) (any, error) {
 		return out, err
 	}
 	set, err := s.Store.Settings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	layout, err := s.Store.Layout(r.Context(), r.user.ID)
+	out["home"] = layout != nil && layout.Home
 	out["user"] = r.user
 	out["settings"] = object{"company": set.Company, "number_pattern": set.NumberPattern(), "interval": set.Interval, "grouping": set.Grouping, "mail_on": set.MailOn,
 		"ai_mail": assist.On(set, store.AIMail), "ai_reply": s.Demo || assist.On(set, store.AIReply), "smtp_on": s.Demo || set.SMTPOn, "ai_polish": s.Demo || assist.On(set, store.AIPolish), "ai_solve": s.Demo || assist.On(set, store.AISolve), "ai_summary": s.Demo || assist.On(set, store.AISummary), "ai_chat_note": s.Demo || assist.On(set, store.AIChatNote), "ai_call": s.callOn(set), "signature": set.Signature, "portal_on": set.PortalOn, "sla_on": set.SLAOn, "map_on": set.MapOn}

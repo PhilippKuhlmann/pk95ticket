@@ -131,3 +131,34 @@ func TestReplyWaits(t *testing.T) {
 		t.Errorf("reminders: %+v, %v", due, err)
 	}
 }
+
+// Everybody arranges the page of the day for themselves.
+func TestLayout(t *testing.T) {
+	admin, tech := newServer(t)
+	get := func(c *client) string { t.Helper(); return fmt.Sprint(c.do("GET", "/api/day", nil, 200)["layout"]) }
+	home := func(c *client) any { t.Helper(); return c.do("GET", "/api/session", nil, 200)["home"] }
+	if get(tech) != "<nil>" || home(tech) != false {
+		t.Errorf("nobody has changed it: %s", get(tech))
+	}
+	for name, bad := range map[string]object{
+		"twice":  {"left": []string{"first"}, "right": []string{"first"}},
+		"script": {"left": []string{`"><script>`}},
+		"many":   {"off": strings.Split(strings.Repeat("a,", 100)+"b", ",")},
+	} {
+		tech.do("PUT", "/api/day/layout", bad, 422)
+		if get(tech) != "<nil>" {
+			t.Errorf("%s was kept", name)
+		}
+	}
+	tech.do("PUT", "/api/day/layout", object{"left": []string{"today", "view:3"}, "right": []string{"first"}, "off": []string{"waiting"}, "home": true}, 200)
+	if got := get(tech); got != "map[home:true left:[today view:3] off:[waiting] right:[first]]" || home(tech) != true {
+		t.Errorf("layout: %s", got)
+	}
+	if get(admin) != "<nil>" || home(admin) != false {
+		t.Error("it is that of one user only")
+	}
+	tech.do("DELETE", "/api/day/layout", nil, 200)
+	if get(tech) != "<nil>" || home(tech) != false {
+		t.Error("back to the usual one")
+	}
+}

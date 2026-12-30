@@ -52,6 +52,8 @@ Features and rules for users: `README.md` (German, keep current).
 - A call (`web/call.js`, `api/day.go`) stays in the browser (`localStorage`) until it is saved with `AddCall`; the draft stores nothing.
 - A project (`store/projects.go`) is for us only: the portal knows nothing of it. All its tickets belong to its customer; who
   changes the customer of a ticket takes it out (`leaveProject`).
+- "Mein Tag" (`web/day.js`) is made of tiles, `users.layout` says where they stand (`web/tiles.js`); the server knows only their names. A new tile
+  goes into `tiles`: it shows up at its usual place for everybody, with `extra` only for those who take it.
 - The trash (`store/trash.go`): a deleted ticket leaves all tables and lies in `trash` in one piece, so nothing can show it. A new table that
   belongs to a ticket goes into `theirRows`, `pointTo` or `notKept` (`TestTrashKnowsEveryTable`); an id kept outside of a foreign key needs a
   line in `Restore`.

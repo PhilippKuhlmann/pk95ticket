@@ -52,7 +52,7 @@ const routes = [
   [/^\/settings(?:\/([a-z-]+))?$/, 'settings', 'Einstellungen', settings.page],
 ];
 const nav = [
-  ['/day', 'day', 'sun', 'Mein Tag', ['work']], ['/overview', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/projects', 'projects', 'rocket', 'Projekte'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
+  ['/day', 'day', 'sun', 'Mein Tag'], ['/overview', 'overview', 'home', 'Übersicht'], ['/tickets', 'tickets', 'list', 'Tickets'], ['/projects', 'projects', 'rocket', 'Projekte'], ['/dispatch', 'dispatch', 'apps', 'Disposition', ['plan']], ['/calendar', 'calendar', 'calendar', 'Einsatzplan'],
   ['/times', 'times', 'clock', 'Zeiten'], ['/inbox', 'inbox', 'mail', 'Postfach', ['plan']], ['/contracts', 'contracts', 'sync', 'Verträge'], ['/billing', 'billing', 'upload', 'Abrechnung', ['judge', 'handover']], ['/stats', 'stats', 'chart', 'Auswertung', ['plan', 'judge', 'handover']],
   'Stammdaten', ['/customers', 'customers', 'user', 'Kunden'], ['/services', 'services', 'briefcase', 'Leistungen', ['catalog']], ['/materials', 'materials', 'box', 'Material', ['catalog']], ['/templates', 'templates', 'copy', 'Vorlagen', ['catalog']],
   ['Verwaltung', ['admin']], ['/ai', 'ai', 'sparkles', 'KI-Protokoll', ['admin']], ['/settings', 'settings', 'cog', 'Einstellungen', ['admin']],
@@ -91,8 +91,8 @@ let visit = 0;
 /** Shows the page of the current address. */
 export async function show() {
   const mine = ++visit;
-  // technicians begin with their own work, everybody else with the whole
-  if (location.pathname === '/') history.replaceState(null, '', can('plan', 'judge', 'handover') || !can('work') ? '/overview' : '/day');
+  // technicians begin with their own work, everybody else with the whole, unless they chose otherwise
+  if (location.pathname === '/') history.replaceState(null, '', !state.home && (can('plan', 'judge', 'handover') || !can('work')) ? '/overview' : '/day');
   const path = location.pathname.replace(/(.)\/$/, '$1');
   const route = routes.find(([pattern]) => pattern.test(path));
   const main = document.getElementById('main');
@@ -119,7 +119,7 @@ export async function show() {
 
 let rev = '';
 const live = ['day', 'overview', 'tickets', 'inbox', 'dispatch', 'calendar'];
-const busy = () => document.querySelector('dialog[open], details.pk-menu[open]') || document.getElementById('main').contains(document.activeElement) && document.activeElement.matches('input, textarea, select, button')
+const busy = () => document.querySelector('dialog[open], details.pk-menu[open], .tk-arrange') || document.getElementById('main').contains(document.activeElement) && document.activeElement.matches('input, textarea, select, button')
   || document.querySelector('[data-pick]:checked')
   || [...document.querySelectorAll('#main textarea')].some((t) => t.value !== t.defaultValue);
 async function pulse() {
