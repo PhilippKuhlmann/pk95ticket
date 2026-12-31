@@ -68,7 +68,7 @@ SQLite, Oberfläche im PK95-Design.
   Dinge zuerst. Screenshots, Fotos und Protokolldateien hängst du dort an oder fügst sie ein. Dabei nutzt sie, was in ähnlichen Tickets geholfen hat. Danach
   steht eine Kurzfassung im Verlauf; was das Problem gelöst hat, hakst du an. Lange Tickets fasst sie zusammen.
   Beides steht danach als „KI“ gekennzeichnet im Verlauf und lässt sich dort löschen. Kunden sehen es nicht.
-- **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP ab, eine KI macht daraus von selbst Tickets.
+- **Support-Postfach:** Neue E-Mails holt PK95 Ticket per IMAP oder aus Microsoft 365 ab, eine KI macht daraus von selbst Tickets.
 - **Antworten** an den Kunden direkt an der Nachricht im Verlauf. Fehlen Angaben, legt die KI von selbst eine fertige
   Rückfrage bereit; fehlt nichts, steht der Grund im Verlauf. Verschickt wird nur, was du selbst abschickst.
 - **Benachrichtigungen** aufs Handy über Telegram oder ntfy: neues Ticket, Antwort eines Kunden, Wiedervorlage, Erwähnung,
@@ -252,8 +252,8 @@ Pauschalen und Material, unter **Zeiten** jede einzelne Zeit ungerundet mit Datu
 ## Postfach und KI einrichten
 
 1. **Einstellungen → Postfach:** IMAP-Server, Benutzername und Passwort eintragen und „Verbindung prüfen“. Beim ersten
-   Abruf bleibt liegen, was schon im Postfach ist. Microsoft 365 nimmt keine Anmeldung mit Passwort mehr an und geht
-   deshalb noch nicht.
+   Abruf bleibt liegen, was schon im Postfach ist. Liegt das Postfach bei
+   Microsoft 365, siehe [unten](#postfach-bei-microsoft-365).
 2. In der [Hetzner Console](https://console.hetzner.com/) im Projekt unter **Inference** ein Inference-Token anlegen.
    Ein niedriges Ausgabenlimit genügt.
 3. **Einstellungen → KI:** Token eintragen, „KI testen“, einschalten.
@@ -281,7 +281,7 @@ Nach jeder E-Mail eines Kunden prüft die KI außerdem, ob Angaben fehlen. Wenn 
 abschicken, ändern oder verwerfen. In der Ticketliste erkennst du sie an „Rückfrage bereit“. Der Vorschlag verschwindet,
 sobald jemand antwortet, der Kunde wieder schreibt oder das Ticket erledigt ist.
 
-Eine Kopie steht im Verlauf, nicht im Gesendet-Ordner des Postfachs.
+Eine Kopie steht im Verlauf, beim Versand über SMTP nicht im Gesendet-Ordner des Postfachs.
 
 **„Antworten“ an einer Nachricht** verhält sich wie im Mailprogramm: Betreff mit „Re:“, und die Nachricht des Kunden geht unter Text
 und Signatur wieder mit. Vorher ist zu sehen, was mitgeht, und das Häkchen lässt sich entfernen. Geht die E-Mail an jemand anderen als
@@ -292,6 +292,27 @@ Antworten schon da. Lehnt der Mailserver eine davon ab, geht die E-Mail an
 niemanden. Das eigene Support-Postfach geht nicht, sonst käme die E-Mail von dort zurück ins Ticket.
 
 **Farben im Verlauf:** Nachricht des Kunden blau, Antwort grün, interne Notiz gelb, KI violett.
+
+## Postfach bei Microsoft 365
+
+Microsoft lässt fremde Programme nicht mehr mit Benutzername und Passwort in ein Postfach. PK95 Ticket benutzt deshalb **Microsoft Graph**, zum Abrufen und zum
+Verschicken. Verbunden wird einmal unter **Einstellungen → Microsoft 365**. Danach wählst du unter **Postfach** bei „Wo liegt das Postfach?“ und bei „Versand über“
+jeweils Microsoft 365, beides unabhängig voneinander.
+
+| Zugang | Wofür | Was du brauchst |
+|---|---|---|
+| **App-Zugang der Firma** | Firmen, auch gemeinsame Postfächer wie support@firma.de | einmal die Anmeldung eines globalen Administrators |
+| **Mit einem Konto anmelden** | ein einzelnes Postfach, auch ein privates bei Outlook.com | App-Registrierung ohne Schlüssel, einmal anmelden mit einem Code |
+
+- **Automatisch einrichten:** Ein globaler Administrator meldet sich einmal mit einem Code bei Microsoft an. PK95 Ticket legt die App „PK95 Ticket“ mit den
+  Rechten `Mail.Read` und `Mail.Send` und einem Schlüssel für zwei Jahre an. Die Anmeldung wird nicht gespeichert; geht etwas schief, wird die angefangene App
+  wieder gelöscht. 30 Tage bevor der Schlüssel abläuft, steht es in der Übersicht.
+- **Nur bestimmte Postfächer:** Die Rechte dafür vergibt Exchange. PK95 Ticket zeigt die fertigen Befehle für die PowerShell.
+- **Abrufen:** Beim ersten Mal bleibt liegen, was schon da ist. Danach wird alles Neue im Ordner zum Ticket, auch eine ältere E-Mail, die du dorthin verschiebst.
+  Das Postfach bleibt unverändert, als gelesen markiert wird dort nichts.
+- **Antworten gehen an:** nur nötig, wenn PK95 Ticket ein anderes Postfach abruft als das, mit dem es verschickt.
+- **Anhänge** in Antworten gehen nur bis zusammen etwa 2 MB, mehr erlaubt Microsoft mit diesem Recht nicht. Eine Kopie jeder Antwort liegt unter „Gesendet“.
+- Der Server muss `login.microsoftonline.com` und `graph.microsoft.com` erreichen (Port 443).
 
 ## Die KI und ihre Kosten
 

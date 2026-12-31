@@ -35,6 +35,21 @@ func (s *Server) checkSMTP(r *request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
+	if in.SMTPVia == store.ViaGraph { // only a real mail shows whether the app may send from there
+		c := checks{}
+		to := c.email("test_to", in.TestTo)
+		c.add(to != "", "test_to", "Bitte eingeben, wohin die Testmail geht.")
+		c.add(in.Sender() != "" && connected(in), "smtp_via", "Verbinde zuerst Microsoft 365 und trag die Absenderadresse ein.")
+		if err := c.err(); err != nil {
+			return nil, err
+		}
+		_, err := s.sendGraph(ctx, in.Settings, in.GraphSecret, outbox.Message{FromName: in.Company, From: in.Sender(), ReplyTo: in.SMTPReply, To: to, Subject: "Testmail von PK95 Ticket", Text: "Der Versand über Microsoft 365 klappt."})
+		if failed, ok := errors.AsType[*outbox.Error](err); ok {
+			slog.Warn("test mail not sent", "error", failed.Err)
+			return nil, bad(http.StatusBadGateway, failed.Text)
+		}
+		return object{"sent": to}, err
+	}
 	if err := outbox.Check(ctx, smtpAccount(in.Settings, in.SMTPPassword)); err != nil {
 		return nil, bad(http.StatusBadGateway, err.Error())
 	}
@@ -74,7 +89,7 @@ func (s *Server) quote(r *request) (any, error) {
 
 // ours is whether a mail to this address comes back into our own mailbox.
 func ours(set store.Settings, address string) bool {
-	return strings.EqualFold(address, set.SMTPFrom) || strings.EqualFold(address, set.MailUser)
+	return slices.ContainsFunc([]string{set.Sender(), set.Mailbox(), set.SMTPReply}, func(v string) bool { return v != "" && strings.EqualFold(address, v) })
 }
 
 // quoted is what the customer wrote as mail programs put it below an answer.
@@ -117,10 +132,6 @@ func (s *Server) reply(r *request) (any, error) {
 	}
 	if !set.SMTPOn {
 		return nil, bad(http.StatusConflict, "Der Versand ist ausgeschaltet. Einschalten kann ihn ein Administrator unter Einstellungen, Postfach.")
-	}
-	password, err := s.Store.Secret(r.Context(), store.SMTPPassword)
-	if err != nil {
-		return nil, err
 	}
 	thread, err := s.Store.Thread(r.Context(), t.ID)
 	if err != nil {
@@ -169,7 +180,7 @@ func (s *Server) reply(r *request) (any, error) {
 	// whoever closes the page now still wants it sent, and above all noted
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 90*time.Second)
 	defer cancel()
-	id, err := outbox.Send(ctx, smtpAccount(set, password), outbox.Message{FromName: set.Company, From: set.SMTPFrom, To: in.To, Cc: cc, Subject: in.Subject, Text: sent, Thread: thread, Files: files})
+	id, err := s.send(ctx, set, outbox.Message{To: in.To, Cc: cc, Subject: in.Subject, Text: sent, Thread: thread, Files: files})
 	if err != nil {
 		var failed *outbox.Error
 		if errors.As(err, &failed) {

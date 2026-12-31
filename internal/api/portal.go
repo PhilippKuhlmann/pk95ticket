@@ -562,10 +562,6 @@ func (s *Server) invite(r *request) (any, error) {
 	if !in.Mail {
 		return out, nil
 	}
-	password, err := s.Store.Secret(r.Context(), store.SMTPPassword)
-	if err != nil {
-		return nil, err
-	}
 	text := fmt.Sprintf("Guten Tag %s,\n\nim Kundenportal können Sie uns Anliegen schreiben und jederzeit sehen, wie weit wir sind. Mit diesem Link legen Sie Ihr Passwort fest:\n\n%s\n\nDer Link gilt bis zum %s und nur einmal. Danach melden Sie sich mit Ihrer E-Mail-Adresse %s an: %s/portal",
 		k.Name, link, until.Format("02.01.2006"), k.Email, s.address(r, set))
 	if set.Signature != "" {
@@ -577,7 +573,7 @@ func (s *Server) invite(r *request) (any, error) {
 	if set.Company != "" {
 		subject += " von " + set.Company
 	}
-	if _, err := outbox.Send(ctx, smtpAccount(set, password), outbox.Message{FromName: set.Company, From: set.SMTPFrom, To: k.Email, Subject: subject, Text: text}); err != nil {
+	if _, err := s.send(ctx, set, outbox.Message{To: k.Email, Subject: subject, Text: text}); err != nil {
 		var failed *outbox.Error
 		if errors.As(err, &failed) {
 			slog.Warn("invitation not sent", "contact", k.ID, "error", failed.Err)

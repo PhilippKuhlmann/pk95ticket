@@ -218,8 +218,7 @@ func load(c *client.Client, uid uint32) ([]byte, time.Time, error) {
 	}
 	raw, err := io.ReadAll(body)
 	if first.Size > maxMail {
-		raw = append([]byte("Content-Type: text/plain; charset=utf-8\r\n"), stripMIME(raw)...)
-		raw = append(raw, []byte("Diese E-Mail ist zu groß und wurde ohne Inhalt übernommen. Sie liegt weiter im Postfach.\r\n")...)
+		raw = headOnly(raw)
 	}
 	return raw, first.InternalDate, err
 }

@@ -39,6 +39,7 @@ type Message struct {
 	From     string
 	To       string
 	Cc       []string // everybody sees them
+	ReplyTo  string   // where answers go, if not to the sender
 	Subject  string
 	Text     string
 	Thread   []string // message ids it answers to, oldest first
@@ -106,7 +107,7 @@ func Check(ctx context.Context, a Account) error {
 
 // Send sends a mail and returns its message id. After an error it was not accepted.
 func Send(ctx context.Context, a Account, m Message) (string, error) {
-	id, raw, err := build(m, time.Now())
+	id, raw, err := Build(m, time.Now())
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +136,7 @@ func Send(ctx context.Context, a Account, m Message) (string, error) {
 	return id, nil
 }
 
-func build(m Message, now time.Time) (string, []byte, error) {
+func Build(m Message, now time.Time) (string, []byte, error) {
 	_, domain, ok := strings.Cut(m.From, "@")
 	if !ok {
 		return "", nil, &Error{"Die Absenderadresse ist ungültig.", nil}
@@ -153,6 +154,9 @@ func build(m Message, now time.Time) (string, []byte, error) {
 			cc = append(cc, &mail.Address{Address: to})
 		}
 		h.SetAddressList("Cc", cc)
+	}
+	if m.ReplyTo != "" && !strings.EqualFold(m.ReplyTo, m.From) {
+		h.SetAddressList("Reply-To", []*mail.Address{{Address: m.ReplyTo}})
 	}
 	h.SetSubject(strings.Join(strings.Fields(m.Subject), " "))
 	h.SetMessageID(id)

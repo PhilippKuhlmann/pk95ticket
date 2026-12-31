@@ -18,6 +18,11 @@ Features and rules for users: `README.md` (German, keep current).
   was done (the texts of the times) only for solving and summing up, similar tickets without their customer.
 - `internal/outbox` sends only what a person has just sent; no automatic mails to customers. What the customer wrote goes back below an
   answer (`Quote`), by itself only to its sender; the history names it and does not repeat it.
+- `internal/graph` (from PK95 DMS): Microsoft 365, by an app with a secret or by a person who typed in a code (`api/microsoft.go`). `Server.send` picks the way out; the
+  mail is the same MIME as over SMTP, so thread and attachments stay. `inbox/graph.go` fetches by a delta query for `created` and only reads. There is one `Client` for all
+  (`Worker.Graph`): Microsoft changes the long token of a person with each use, `Keep` it first. Only the server says who signed in and what it made (`GraphAccount`,
+  `GraphObject`); secret and long token belong to one tenant and app. The token goes to `Client.API` only (`ours`), also with links Graph gives us, and no redirect is
+  followed. `Settings.Mailbox` and `Sender` are our addresses. `graphtest` plays Microsoft; what it does was read in the docs, not seen for real yet.
 - What the AI was asked and answered (`ai_texts`) is customer data: administrators only, gone after `ai_keep` days and with
   its ticket.
 - A ticket gets its number when it is made (`store/numbers.go`, `tickets.number`) and keeps it: customers answer with it. The settings

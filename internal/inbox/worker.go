@@ -16,6 +16,7 @@ import (
 	"pk95ticket/internal/ai"
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/billing"
+	"pk95ticket/internal/graph"
 	"pk95ticket/internal/notify"
 	"pk95ticket/internal/store"
 )
@@ -27,7 +28,8 @@ var waits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
 type Worker struct {
 	Store *store.Store
 	AI    *assist.Service
-	Off   bool // demo: no connections to anywhere
+	Graph *graph.Client // the one for all of the program: the long token of a person changes with each use
+	Off   bool          // demo: no connections to anywhere
 
 	// One fetch and one round with the AI at a time, but neither waits for the other.
 	fetching, processing sync.Mutex
@@ -115,14 +117,24 @@ func (w *Worker) Fetch(ctx context.Context) error {
 		return err
 	}
 	now := time.Now()
-	next, err := fetch(ctx, AccountOf(set, password), cur, now, func(raw []byte, received time.Time, c store.Cursor) error {
+	save := func(raw []byte, received time.Time, c store.Cursor) error {
 		m, _ := Parse(raw, received)
 		added, err := w.Store.AddMail(ctx, m, raw, c)
 		if added {
 			slog.Info("inbox: mail stored", "uid", c.UID)
 		}
 		return err
-	})
+	}
+	var next store.Cursor
+	if set.MailVia == store.ViaGraph {
+		secret, err2 := w.Store.Secret(ctx, store.GraphSecret)
+		if err2 != nil {
+			return err2
+		}
+		next, err = w.fetchGraph(ctx, set, secret, cur, save)
+	} else {
+		next, err = fetch(ctx, AccountOf(set, password), cur, now, save)
+	}
 	next.Time, next.Error, next.Failed = now.Unix(), "", 0
 	if err != nil {
 		if ctx.Err() != nil {
@@ -359,6 +371,12 @@ func (w *Worker) finish(id int64, err error) error {
 		slog.Info("inbox: mail is a ticket", "ticket", id)
 	}
 	return err
+}
+
+// headOnly is what is taken of a mail that is too large.
+func headOnly(head []byte) []byte {
+	raw := append([]byte("Content-Type: text/plain; charset=utf-8\r\n"), stripMIME(head)...)
+	return append(raw, []byte("Diese E-Mail ist zu groß und wurde ohne Inhalt übernommen. Sie liegt weiter im Postfach.\r\n")...)
 }
 
 // stripMIME removes the content headers of a mail whose body is left out.

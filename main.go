@@ -28,13 +28,14 @@ import (
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/backup"
 	"pk95ticket/internal/demo"
+	"pk95ticket/internal/graph"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/routine"
 	"pk95ticket/internal/store"
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
-var version = "0.16.0"
+var version = "0.17.0"
 
 //go:embed web
 var web embed.FS
@@ -144,7 +145,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	helper := &assist.Service{Store: st, Demo: isDemo}
-	worker := &inbox.Worker{Store: st, AI: helper, Off: isDemo}
+	worker := &inbox.Worker{Store: st, AI: helper, Graph: graph.New(), Off: isDemo}
 	saver := &backup.Runner{Store: st, Dir: env("PK95TICKET_BACKUP_DIR", filepath.Join(dir, "backups")), Off: isDemo}
 	files, err := fs.Sub(web, "web")
 	if err != nil {

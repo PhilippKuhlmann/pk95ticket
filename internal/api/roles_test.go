@@ -38,6 +38,11 @@ func TestRights(t *testing.T) {
 		tech, dispo, bill, admin bool
 	}{
 		{"GET", "/api/tickets", true, true, true, true},
+		{"POST", "/api/settings/check-microsoft", false, false, false, true},
+		{"POST", "/api/microsoft/signin", false, false, false, true},
+		{"GET", "/api/microsoft/signin", false, false, false, true},
+		{"DELETE", "/api/microsoft/signin", false, false, false, true},
+		{"GET", "/api/microsoft/setup", false, false, false, true},
 		{"GET", "/api/tickets/1", true, true, true, true},
 		{"GET", "/api/appointments?from=2026-01-01&to=2026-01-02", true, true, true, true},
 		{"POST", "/api/tickets", true, true, false, true},

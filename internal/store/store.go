@@ -517,6 +517,8 @@ type Settings struct {
 	MailFolder   string `json:"mail_folder"`
 	MailMinutes  int    `json:"mail_minutes"`
 	MailMarkSeen bool   `json:"mail_mark_seen"`
+	MailVia      string `json:"mail_via"` // ViaIMAP or ViaGraph
+	MailBox      string `json:"mail_box"` // the address of the mailbox at Microsoft, for the app
 
 	PublicURL     string `json:"public_url"` // address of the app, for links in notifications
 	NotifyNew     bool   `json:"notify_new"`
@@ -549,7 +551,17 @@ type Settings struct {
 	SMTPSecurity string `json:"smtp_security"` // as MailSecurity
 	SMTPUser     string `json:"smtp_user"`
 	SMTPFrom     string `json:"smtp_from"`
+	SMTPVia      string `json:"smtp_via"`   // ViaSMTP or ViaGraph
+	SMTPReply    string `json:"smtp_reply"` // where answers go, "" = to the sender
 	Signature    string `json:"signature"`
+
+	GraphSignIn  string `json:"graph_sign_in"` // GraphApp or GraphPerson
+	GraphTenant  string `json:"graph_tenant"`
+	GraphClient  string `json:"graph_client"`  // the id of the app at Microsoft
+	GraphAccount string `json:"graph_account"` // who signed in, set by the server
+	GraphObject  string `json:"graph_object"`  // of an app the server has made itself, "" = a person made it
+	GraphExpires string `json:"graph_expires"` // the day its secret ends, if we know it
+	GraphLimited bool   `json:"graph_limited"` // it has no rights yet: they are given in Exchange, for one mailbox
 
 	AIOn       bool              `json:"ai_on"`
 	AIURL      string            `json:"ai_url"`
@@ -604,6 +616,34 @@ func hetznerPrices() map[string]Price {
 	}
 }
 
+// Ways to fetch and to send, and ways into Microsoft 365.
+const (
+	ViaSMTP     = "smtp"
+	ViaIMAP     = "imap"
+	ViaGraph    = "graph"
+	GraphApp    = "app"    // of the company, with a secret
+	GraphPerson = "person" // somebody signed in once
+)
+
+// Sender is the address our mails come from.
+func (s Settings) Sender() string {
+	if s.SMTPVia == ViaGraph && s.GraphSignIn == GraphPerson {
+		return s.GraphAccount
+	}
+	return s.SMTPFrom
+}
+
+// Mailbox is whose mailbox is fetched; for IMAP the name to sign in with, mostly the address.
+func (s Settings) Mailbox() string {
+	switch {
+	case s.MailVia != ViaGraph:
+		return s.MailUser
+	case s.GraphSignIn == GraphPerson:
+		return s.GraphAccount
+	}
+	return s.MailBox
+}
+
 // DefaultSettings are the settings of a new installation.
 func DefaultSettings() Settings {
 	day := worktime.Span{From: "08:00", To: "17:00"}
@@ -611,7 +651,7 @@ func DefaultSettings() Settings {
 		SLA: map[string]int{"urgent": 60, "high": 240, "normal": 540, "low": 1080}, SLAWarn: 30, Hours: [7]worktime.Span{day, day, day, day, day}, Holidays: true, DaysOff: []string{}, NotifyLate: true,
 		MailPort: 993, MailSecurity: "tls", MailFolder: "INBOX", MailMinutes: 5,
 		AIURL: "https://inference.hetzner.com/v1", AIModel: "Aleph-Alpha/Bienenelfe-1", AIFilter: true, AIServices: true, AIImages: true, AIKeep: 30, RemindDays: 5,
-		SMTPPort: 465, SMTPSecurity: "tls", MapKind: "osm", MapFind: "https://nominatim.openstreetmap.org", MapRoute: "https://routing.openstreetmap.de/routed-car", MapURL: "https://api.heigit.org", MapTiles: true,
+		SMTPPort: 465, SMTPSecurity: "tls", SMTPVia: ViaSMTP, MailVia: ViaIMAP, GraphSignIn: GraphApp, MapKind: "osm", MapFind: "https://nominatim.openstreetmap.org", MapRoute: "https://routing.openstreetmap.de/routed-car", MapURL: "https://api.heigit.org", MapTiles: true,
 		AITasks:      map[string]AITask{AIMail: {On: true}, AIReply: {On: true}, AIAsk: {On: true}, AIPolish: {On: true}, AISolve: {On: true}, AISummary: {On: true}, AIChatNote: {On: true}, AIRemind: {On: true}, AIPhone: {On: true}},
 		NumberFormat: DefaultNumber, ReviewNew: true, NotifyNew: true, NotifyAnswer: true, NotifyTrouble: true, NotifyWake: true, NotifyMention: true, BackupOn: true, BackupHour: 2, BackupKeep: 14, OutsidePort: 23, OutsideDir: "pk95ticket", OutsideKeep: 30}
 }
@@ -666,6 +706,8 @@ const (
 	NtfyToken     = "secret.ntfy_token"
 	TelegramToken = "secret.telegram_token"
 	MapKey        = "secret.map_key"
+	GraphSecret   = "secret.graph_secret" // of the app
+	GraphToken    = "secret.graph_token"  // of the person who signed in
 
 	OutsidePassword = "secret.outside_password"
 	OutsideCipher   = "secret.outside_cipher" // what the copies are encrypted with

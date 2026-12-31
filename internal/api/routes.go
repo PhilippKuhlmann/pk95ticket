@@ -145,6 +145,12 @@ func (s *Server) routes() {
 	s.handle("PUT /api/settings", admins, s.saveSettings)
 	s.handle("POST /api/settings/check-mail", admins, s.checkMail)
 	s.handle("POST /api/settings/check-smtp", admins, s.checkSMTP)
+	s.handle("POST /api/settings/check-microsoft", admins, s.checkMicrosoft)
+	s.handle("POST /api/microsoft/signin", admins, s.beginMicrosoft)
+	s.handle("GET /api/microsoft/signin", admins, s.awaitMicrosoft)
+	s.handle("DELETE /api/microsoft/signin", admins, s.leaveMicrosoft)
+	s.handle("POST /api/microsoft/setup", admins, s.beginSetup)
+	s.handle("GET /api/microsoft/setup", admins, s.awaitSetup)
 	s.handle("POST /api/settings/check-ai", admins, s.checkAI)
 	s.handle("GET /api/ai/log", admins, s.aiLog)
 	s.handle("GET /api/ai/log.csv", admins, s.aiLogCSV)
@@ -481,7 +487,16 @@ func (s *Server) overview(r *request) (any, error) {
 	}
 	today := time.Now()
 	dates, err := s.Store.Appointments(r.Context(), today.Format(time.DateOnly), today.AddDate(0, 0, 7).Format(time.DateOnly), r.user.ID)
-	return object{"counts": counts, "mine": mine, "unassigned": free, "mail_error": cur.Error, "appointments": dates}, err
+	out := object{"counts": counts, "mine": mine, "unassigned": free, "mail_error": cur.Error, "appointments": dates}
+	if err == nil && r.user.Can(store.RightAdmin) {
+		var set store.Settings
+		if set, err = s.Store.Settings(r.Context()); err == nil && (set.SMTPOn && set.SMTPVia == store.ViaGraph || set.MailOn && set.MailVia == store.ViaGraph) && set.GraphSignIn == store.GraphApp {
+			if ends, bad := time.Parse(time.DateOnly, set.GraphExpires); bad == nil && time.Until(ends) < 30*24*time.Hour {
+				out["microsoft_ends"] = set.GraphExpires
+			}
+		}
+	}
+	return out, err
 }
 
 func filterOf(r *request) store.Filter {
@@ -1366,8 +1381,12 @@ func (s *Server) settings(r *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	app, err := s.Store.Secret(r.Context(), store.GraphSecret)
+	if err != nil {
+		return nil, err
+	}
 	next, err := s.Store.NextNumbers(r.Context())
-	return object{"number_next": next, "map_key_set": mapKey != "", "outside_password_set": outside != "", "outside_cipher_set": cipher != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
+	return object{"graph_secret_set": app != "", "number_next": next, "map_key_set": mapKey != "", "outside_password_set": outside != "", "outside_cipher_set": cipher != "", "ntfy_token_set": ntfy != "", "telegram_token_set": telegram != "", "settings": set, "tasks": assist.Tasks, "mail_password_set": password != "", "smtp_password_set": smtp != "", "ai_token_set": token != ""}, err
 }
 
 // settingsInput are the settings with new secrets; an empty secret keeps the stored one.
@@ -1376,6 +1395,8 @@ type settingsInput struct {
 	MailPassword string `json:"mail_password"`
 	SMTPPassword string `json:"smtp_password"`
 	AIToken      string `json:"ai_token"`
+	GraphSecret  string `json:"graph_secret"`
+	TestTo       string `json:"test_to"` // only for a test
 
 	NtfyToken     string `json:"ntfy_token"`
 	TelegramToken string `json:"telegram_token"`
@@ -1509,6 +1530,9 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 	}
 	c.add(in.BackupHour >= 0 && in.BackupHour <= 23, "backup_hour", "Bitte eine Stunde von 0 bis 23 eingeben.")
 	c.add(in.BackupKeep >= 1 && in.BackupKeep <= 365, "backup_keep", "Bitte 1 bis 365 eingeben.")
+	if err := s.readGraph(r, c, &in, old); err != nil {
+		return nil, err
+	}
 	if err := s.readOutside(r, c, &in, old); err != nil {
 		return nil, err
 	}
@@ -1529,13 +1553,13 @@ func (s *Server) readSettings(r *request) (*settingsInput, error) {
 		c.add(in.TelegramToken != "", "telegram_token", "Bitte das Token des Bots eingeben.")
 		c.add(in.TelegramChat != "", "telegram_chat", "Bitte die Chat-ID eingeben.")
 	}
-	if in.MailOn {
+	if in.MailOn && in.MailVia == store.ViaIMAP {
 		c.add(in.MailHost != "", "mail_host", "Bitte den Mailserver eingeben.")
 		c.add(in.MailUser != "", "mail_user", "Bitte den Benutzernamen eingeben.")
 		c.add(in.MailFolder != "", "mail_folder", "Bitte den Ordner eingeben, meist INBOX.")
 		c.add(in.MailPassword != "", "mail_password", "Bitte das Passwort eingeben. Nach einer Änderung am Server ist es noch einmal nötig.")
 	}
-	if in.SMTPOn {
+	if in.SMTPOn && in.SMTPVia == store.ViaSMTP {
 		c.add(in.SMTPHost != "", "smtp_host", "Bitte den Mailserver eingeben.")
 		c.add(in.SMTPUser != "", "smtp_user", "Bitte den Benutzernamen eingeben.")
 		c.add(in.SMTPFrom != "", "smtp_from", "Bitte die Absenderadresse eingeben.")
@@ -1585,6 +1609,15 @@ func (s *Server) saveSettings(r *request) (any, error) {
 	if err := s.Store.SetSecret(r.Context(), store.SMTPPassword, in.SMTPPassword); err != nil {
 		return nil, err
 	}
+	if err := s.Store.SetSecret(r.Context(), store.GraphSecret, in.GraphSecret); err != nil {
+		return nil, err
+	}
+	if in.GraphAccount == "" { // the person belonged to another app
+		if err := s.Store.SetSecret(r.Context(), store.GraphToken, ""); err != nil {
+			return nil, err
+		}
+	}
+	s.Inbox.Graph.Forget()
 	if err := s.Store.SetSecret(r.Context(), store.AIToken, in.AIToken); err != nil {
 		return nil, err
 	}
@@ -1611,6 +1644,16 @@ func (s *Server) checkMail(r *request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
+	if in.MailVia == store.ViaGraph {
+		if in.Mailbox() == "" || !connected(in) {
+			return nil, bad(http.StatusUnprocessableEntity, "Verbinde zuerst Microsoft 365 und trag die Adresse des Postfachs ein.")
+		}
+		n, err := s.Inbox.CheckGraph(ctx, in.Settings, in.GraphSecret)
+		if err != nil {
+			return nil, bad(http.StatusBadGateway, err.Error())
+		}
+		return object{"messages": n}, nil
+	}
 	n, err := inbox.Check(ctx, inbox.AccountOf(in.Settings, in.MailPassword))
 	if err != nil {
 		return nil, bad(http.StatusBadGateway, err.Error())

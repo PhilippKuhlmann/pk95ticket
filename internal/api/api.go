@@ -57,6 +57,9 @@ type Server struct {
 	open    ceremonies
 	static  map[string]asset
 	asking  questions // to the map service
+
+	microsoftMu sync.Mutex
+	microsoft   *signIn
 }
 
 type asset struct {

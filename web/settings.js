@@ -3,10 +3,11 @@ import * as c from './core.js';
 import { reload } from './tickets.js';
 import { slaFields, slaValues } from './pages.js';
 import { editHours } from './week.js';
+import { microsoft, bindVia, connection, connected } from './microsoft.js';
 import { passkeyProblem, createPasskey, deviceName } from './passkey.js';
 const { html, icon, api, state, isAdmin, field, input, area, select, check, dialog, toast, oops } = c;
 
-const areas = [['', 'cog', 'Allgemein', general, true], ['setup', 'check', 'Einrichtung', setup, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['map', 'rocket', 'Fahrweg', roads, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
+const areas = [['', 'cog', 'Allgemein', general, true], ['setup', 'check', 'Einrichtung', setup, true], ['response', 'clock', 'Reaktionszeiten', response, true], ['portal', 'globe', 'Kundenportal', portal, true], ['map', 'rocket', 'Fahrweg', roads, true], ['backup', 'archive', 'Sicherung', backup, true], ['notify', 'signal', 'Benachrichtigungen', notifications, true], ['mailbox', 'mail', 'Postfach', mailbox, true], ['microsoft', 'link', 'Microsoft 365', (el) => microsoft(el, { panel, secret, save, tester }), true], ['ai', 'sparkles', 'KI', ai, true], ['roles', 'shield', 'Rollen', roles, true], ['users', 'user', 'Benutzer', users, true], ['account', 'key', 'Mein Konto', account]];
 
 export async function page(el, { params, title }) {
   const name = params[0] || (isAdmin() ? '' : 'account');
@@ -187,24 +188,39 @@ async function notifications(el) {
 }
 
 async function mailbox(el) {
-  const { settings: s, mail_password_set: isSet, smtp_password_set: outSet } = await api('GET', '/settings');
+  const all = await api('GET', '/settings'), { settings: s, mail_password_set: isSet, smtp_password_set: outSet } = all, person = s.graph_sign_in === 'person', there = connected(all);
+  const fetched = s.mail_via === 'graph' ? (person ? s.graph_account : s.mail_box) : s.mail_user; // whose mailbox comes in
   // most mailboxes send through the server they are read from
   if (!s.smtp_host && s.mail_host) Object.assign(s, { smtp_host: s.mail_host, smtp_user: s.mail_user, smtp_from: s.mail_user.includes('@') ? s.mail_user : '' });
   el.innerHTML = html`${panel('Support-Postfach', html`<p class="pk-muted pk-form__wide">Neue E-Mails werden abgerufen und werden von selbst zu Tickets. Beim ersten Abruf bleibt alles liegen, was schon im Postfach ist. Gelöscht wird dort nie etwas.</p>
-      ${check('mail_on', 'Postfach abrufen', s.mail_on)}${field('Mailserver (IMAP)', input('mail_host', s.mail_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('mail_port', s.mail_port, { type: 'number', min: 1, max: 65535 }))}
+      ${check('mail_on', 'Postfach abrufen', s.mail_on)}${field('Wo liegt das Postfach?', select('mail_via', [['imap', 'Mailserver (IMAP)'], ['graph', 'Microsoft 365']], s.mail_via), { wide: true })}
+      <div class="pk-form pk-form__wide" data-via="imap">${field('Mailserver (IMAP)', input('mail_host', s.mail_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('mail_port', s.mail_port, { type: 'number', min: 1, max: 65535 }))}
       ${field('Benutzername', input('mail_user', s.mail_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('mail_password', 'Passwort', isSet)}
-      ${field('Verschlüsselung', select('mail_security', [['tls', 'SSL/TLS (Port 993)'], ['starttls', 'STARTTLS (Port 143)'], ...(s.mail_security === 'none' ? [['none', 'Keine']] : [])], s.mail_security))}${field('Ordner', input('mail_folder', s.mail_folder))}
-      ${field('Abrufen alle (Minuten)', input('mail_minutes', s.mail_minutes, { type: 'number', min: 1, max: 1440 }))}${check('mail_mark_seen', 'Abgerufene E-Mails als gelesen markieren', s.mail_mark_seen, 'Sonst bleibt das Postfach ganz unverändert.')}`,
+      ${field('Verschlüsselung', select('mail_security', [['tls', 'SSL/TLS (Port 993)'], ['starttls', 'STARTTLS (Port 143)'], ...(s.mail_security === 'none' ? [['none', 'Keine']] : [])], s.mail_security))}</div>
+      <div class="pk-form pk-form__wide" data-via="graph">${connection(s, there, 'Abgerufen')}${person ? '' : field('Adresse des Postfachs', input('mail_box', s.mail_box, { type: 'email', placeholder: 'support@example.com' }), { wide: true, help: 'Es darf auch ein gemeinsames Postfach sein.' })}</div>
+      ${field('Ordner', input('mail_folder', s.mail_folder), { help: html`<span data-via="graph">Posteingang, oder ein eigener wie „Posteingang/Support“. Was du dorthin verschiebst, wird auch zum Ticket.</span>` })}
+      ${field('Abrufen alle (Minuten)', input('mail_minutes', s.mail_minutes, { type: 'number', min: 1, max: 1440 }))}<div class="pk-form__wide" data-via="imap">${check('mail_mark_seen', 'Abgerufene E-Mails als gelesen markieren', s.mail_mark_seen, 'Sonst bleibt das Postfach ganz unverändert.')}</div>`,
   html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`)}
   ${panel('Antworten verschicken', html`<p class="pk-muted pk-form__wide">Damit antwortest du dem Kunden direkt aus dem Ticket. Seine Antwort darauf landet wieder im Ticket. Von selbst verschickt PK95 Ticket nie etwas.</p>
-      ${check('smtp_on', 'Antworten aus dem Ticket erlauben', s.smtp_on)}${field('Mailserver (SMTP)', input('smtp_host', s.smtp_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('smtp_port', s.smtp_port, { type: 'number', min: 1, max: 65535 }))}
+      ${check('smtp_on', 'Antworten aus dem Ticket erlauben', s.smtp_on)}${field('Versand über', select('smtp_via', [['smtp', 'Mailserver (SMTP)'], ['graph', 'Microsoft 365']], s.smtp_via), { wide: true })}
+      <div class="pk-form pk-form__wide" data-via="smtp">${field('Mailserver (SMTP)', input('smtp_host', s.smtp_host, { placeholder: 'mail.example.com', autocapitalize: 'none' }))}${field('Port', input('smtp_port', s.smtp_port, { type: 'number', min: 1, max: 65535 }))}
       ${field('Benutzername', input('smtp_user', s.smtp_user, { placeholder: 'support@example.com', autocomplete: 'off', autocapitalize: 'none' }))}${secret('smtp_password', 'Passwort', outSet, 'Leer lassen, wenn Server und Benutzername dieselben sind wie beim Postfach oben.')}
-      ${field('Verschlüsselung', select('smtp_security', [['tls', 'SSL/TLS (Port 465)'], ['starttls', 'STARTTLS (Port 587)'], ...(s.smtp_security === 'none' ? [['none', 'Keine']] : [])], s.smtp_security))}${field('Absenderadresse', input('smtp_from', s.smtp_from, { type: 'email', placeholder: 'support@example.com' }), { help: 'Am besten die des Support-Postfachs, sonst kommen Antworten dort nicht an.' })}
+      ${field('Verschlüsselung', select('smtp_security', [['tls', 'SSL/TLS (Port 465)'], ['starttls', 'STARTTLS (Port 587)'], ...(s.smtp_security === 'none' ? [['none', 'Keine']] : [])], s.smtp_security))}</div>
+      <div class="pk-form pk-form__wide" data-via="graph">${connection(s, there, 'Verschickt')}</div>
+      <div class="pk-form__wide" data-via="${person ? 'smtp' : 'smtp graph'}">${field('Absenderadresse', input('smtp_from', s.smtp_from, { type: 'email', placeholder: 'support@example.com' }), { help: html`<span data-via="smtp">Am besten die des Support-Postfachs, sonst kommen Antworten dort nicht an.</span><span data-via="graph">Dieses Postfach muss es bei Microsoft 365 geben. Es darf auch ein gemeinsames sein.</span>` })}</div>
+      <div class="pk-form pk-form__wide" data-via="graph">${field('Antworten gehen an', input('smtp_reply', s.smtp_reply || (s.smtp_via !== 'graph' && s.mail_on && fetched.includes('@') ? fetched : ''), { type: 'email', placeholder: 'support@example.com' }), { help: 'Nur nötig, wenn PK95 Ticket ein anderes Postfach abruft als das des Absenders. Leer: an den Absender.' })}
+        ${field('Testmail an', input('test_to', '', { type: 'email', placeholder: 'du@example.com' }), { help: 'Nur für „Testmail verschicken“. Gespeichert wird das nicht.' })}
+        <p class="pk-help pk-form__wide">Anhänge gehen über Microsoft 365 nur bis zusammen etwa 2 MB. Eine Kopie jeder Antwort liegt dort unter „Gesendet“.</p></div>
       ${field('Signatur', area('signature', s.signature, { rows: 4 }), { wide: true, help: 'Steht unter jeder Antwort, mit Grußformel.' })}`,
   html`<button type="button" class="pk-btn pk-btn--plain" data-test>Verbindung prüfen</button>`)}`;
   const [form, out] = el.querySelectorAll('form'), readOut = () => ({ ...c.values(out), smtp_port: Number(out.elements.smtp_port.value), smtp_password: out.elements.smtp_password.value });
   out.elements.smtp_security.addEventListener('change', (e) => { out.elements.smtp_port.value = e.target.value === 'tls' ? 465 : 587; });
-  tester(out, '/settings/check-smtp', readOut, () => ({ text: 'Die Anmeldung klappt. Verschickt wurde nichts.' }));
+  bindVia(out, 'smtp_via');
+  bindVia(form, 'mail_via');
+  const label = () => { out.querySelector('[data-test]').textContent = out.elements.smtp_via.value === 'graph' ? 'Testmail verschicken' : 'Verbindung prüfen'; };
+  out.elements.smtp_via.addEventListener('change', label);
+  label();
+  tester(out, '/settings/check-smtp', readOut, (r) => ({ text: r.sent ? html`Microsoft hat die Testmail an <b>${r.sent}</b> angenommen. Schau nach, ob sie ankommt.` : 'Die Anmeldung klappt. Verschickt wurde nichts.' }));
   c.onSubmit(out, async () => { await save(readOut()); reload(); });
   const read = () => { const f = c.values(form); return { ...f, mail_port: Number(f.mail_port), mail_minutes: Number(f.mail_minutes), mail_password: form.elements.mail_password.value }; };
   form.elements.mail_security.addEventListener('change', (e) => { form.elements.mail_port.value = e.target.value === 'tls' ? 993 : 143; });

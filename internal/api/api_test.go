@@ -23,6 +23,7 @@ import (
 
 	"pk95ticket/internal/assist"
 	"pk95ticket/internal/backup"
+	"pk95ticket/internal/graph"
 	"pk95ticket/internal/inbox"
 	"pk95ticket/internal/store"
 )
@@ -38,6 +39,7 @@ type client struct {
 	http   *http.Client
 	st     *store.Store
 	origin string // of the page, if it matters
+	server *Server
 }
 
 func newServer(t *testing.T) (*client, *client) {
@@ -55,7 +57,7 @@ func newServer(t *testing.T) (*client, *client) {
 			t.Fatal(err)
 		}
 	}
-	s, err := New(Config{Version: "test", Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, Backup: &backup.Runner{Store: st, Dir: dir + "/backups"}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	s, err := New(Config{Version: "test", Store: st, Inbox: &inbox.Worker{Store: st, Graph: graph.New()}, AI: &assist.Service{Store: st}, Backup: &backup.Runner{Store: st, Dir: dir + "/backups"}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,7 @@ func newServer(t *testing.T) (*client, *client) {
 	t.Cleanup(srv.Close)
 	login := func(name string) *client {
 		jar, _ := cookiejar.New(nil)
-		c := &client{T: t, url: srv.URL, http: &http.Client{Jar: jar}, st: st}
+		c := &client{T: t, url: srv.URL, http: &http.Client{Jar: jar}, st: st, server: s}
 		c.do("POST", "/api/login", object{"login": name, "password": "password-1"}, 200)
 		return c
 	}
@@ -260,7 +262,7 @@ func TestSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st}, AI: &assist.Service{Store: st}, Backup: &backup.Runner{Store: st, Dir: dir + "/backups"}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
+	s, err := New(Config{Store: st, Inbox: &inbox.Worker{Store: st, Graph: graph.New()}, AI: &assist.Service{Store: st}, Backup: &backup.Runner{Store: st, Dir: dir + "/backups"}, DataDir: dir, Web: fstest.MapFS{"index.html": {Data: []byte("app")}}})
 	if err != nil {
 		t.Fatal(err)
 	}

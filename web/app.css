@@ -516,3 +516,10 @@ summary.tk-card__head > .pk-icon { width: 18px; height: 18px; flex: none; color:
 .tk-traypart { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: baseline; gap: 6px 12px; }
 .tk-traypart b { font-weight: 600; }
 @media (max-width: 700px) { .tk-traypart { grid-template-columns: 1fr; } .tk-arrange .tk-stacked { display: block; } .tk-arrange .pk-iconbtn.tk-stacked { display: inline-grid; } .tk-arrange :is(.tk-corner, .tk-grip) { display: none; } .tk-tilebar b { padding-left: 10px; } }
+
+/* signing in at Microsoft */
+.tk-signin { margin: 6px 0 10px; font-family: var(--pk-mono, ui-monospace, monospace); font-size: 26px; font-weight: 600; letter-spacing: .12em; }
+.tk-guide summary { cursor: pointer; color: var(--pk-blue-text); }
+.tk-guide .pk-stack { margin-top: 12px; }
+.tk-guide ol { display: grid; gap: 6px; margin: 10px 0 0; padding-left: 22px; list-style: decimal; }
+.tk-command { margin: 0; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel-2); }

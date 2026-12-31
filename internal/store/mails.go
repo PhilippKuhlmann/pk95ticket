@@ -57,6 +57,10 @@ type Cursor struct {
 	Time     int64  `json:"time"` // the last successful fetch
 	Error    string `json:"error"`
 	Failed   int    `json:"failed"` // fetches in a row
+
+	Link  string   `json:"link,omitempty"`  // Microsoft: where to go on
+	Done  []string `json:"done,omitempty"`  // of the page at Link
+	Since int64    `json:"since,omitempty"` // older ones are passed over
 }
 
 // Cursor returns how far the mailbox has been read.
